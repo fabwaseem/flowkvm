@@ -10,100 +10,65 @@ use flowkvm_core::{
     Config, DiagnosticsSnapshot, Engine, EngineEvent, EngineOptions, StatusSnapshot,
 };
 use std::sync::Arc;
-use std::sync::Mutex;
-use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
-use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::broadcast::error::RecvError;
 
-struct AppState {
-    engine: Arc<Engine>,
+mod updates;
+
+pub(crate) struct AppState {
+    pub(crate) engine: Arc<Engine>,
     tray_status: MenuItem<Wry>,
     tray_sharing: CheckMenuItem<Wry>,
     tray_update: MenuItem<Wry>,
-    /// Update found by the last check, kept so "install" doesn't need to check again.
-    pending_update: Mutex<Option<Update>>,
     mica: bool,
 }
 
-#[derive(Clone, serde::Serialize)]
-struct UpdateView {
-    current_version: String,
-    version: String,
-    notes: Option<String>,
-    date: Option<String>,
-}
-
-fn update_view(u: &Update) -> UpdateView {
-    UpdateView {
-        current_version: u.current_version.clone(),
-        version: u.version.clone(),
-        notes: u.body.clone(),
-        date: u.date.map(|d| d.to_string()),
-    }
-}
-
-/// Query the release feed. Stores and announces an available update.
-async fn check_for_update(app: &AppHandle) -> Res<Option<UpdateView>> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let found = updater.check().await.map_err(|e| e.to_string())?;
-    let s = app.state::<AppState>();
-    let view = found.as_ref().map(update_view);
-    *s.pending_update.lock().unwrap() = found;
-    match &view {
-        Some(v) => {
-            let _ = s
-                .tray_update
-                .set_text(format!("Install update {}…", v.version));
-            let _ = s.tray_update.set_enabled(true);
-            let _ = app.emit("update-available", v);
-        }
-        None => {
-            let _ = s.tray_update.set_text("FlowKVM is up to date");
-            let _ = s.tray_update.set_enabled(false);
-        }
-    }
-    Ok(view)
-}
-
-/// Download, verify (minisign signature) and install the pending update, then the installer
-/// restarts FlowKVM. Input is released before the process is replaced.
-async fn install_pending_update(app: &AppHandle) -> Res<()> {
-    let update = app
-        .state::<AppState>()
-        .pending_update
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("no update available — check first")?;
-    let mut done: u64 = 0;
-    let bytes = update
-        .download(
-            |chunk, total| {
-                done += chunk as u64;
-                let _ = app.emit("update-progress", (done, total));
+/// Tray item mirrors the update state: check, progress, or "Restart to update".
+pub(crate) fn refresh_update_tray(app: &AppHandle, s: &updates::UpdateState) {
+    let Some(st) = app.try_state::<AppState>() else {
+        return;
+    };
+    use updates::Phase::*;
+    let (text, enabled) = match s.phase {
+        Checking => ("Checking for updates…".to_string(), false),
+        Downloading => (
+            match s.total {
+                Some(t) if t > 0 => format!("Downloading update… {}%", s.downloaded * 100 / t),
+                _ => "Downloading update…".to_string(),
             },
-            || {},
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    // Release every remote key and stop the hooks before the installer takes over.
-    app.state::<AppState>().engine.stop();
-    update.install(bytes).map_err(|e| e.to_string())?;
-    app.restart();
+            false,
+        ),
+        Ready => (
+            format!(
+                "Restart to update to {}",
+                s.version.as_deref().unwrap_or("the new version")
+            ),
+            true,
+        ),
+        Installing => ("Installing update…".to_string(), false),
+        _ => ("Check for updates".to_string(), true),
+    };
+    let _ = st.tray_update.set_text(text);
+    let _ = st.tray_update.set_enabled(enabled);
 }
 
 #[tauri::command]
-async fn check_update(app: AppHandle) -> Res<Option<UpdateView>> {
-    check_for_update(&app).await
+fn get_update_state(u: State<'_, updates::Updates>) -> updates::UpdateState {
+    u.state()
+}
+
+/// User asked: check now (and download if there is something new).
+#[tauri::command]
+async fn check_update(app: AppHandle) -> updates::UpdateState {
+    updates::check_and_download(&app).await
 }
 
 #[tauri::command]
-async fn install_update(app: AppHandle) -> Res<()> {
-    install_pending_update(&app).await
+fn install_update(app: AppHandle) -> Res<()> {
+    updates::install(&app)
 }
 
 #[tauri::command]
@@ -277,6 +242,9 @@ fn show_main(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+    if let Some(u) = app.try_state::<updates::Updates>() {
+        u.on_window_shown();
+    }
 }
 
 fn refresh_tray(s: &AppState) {
@@ -310,6 +278,7 @@ pub fn run() {
             show_main(app);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
@@ -337,7 +306,7 @@ pub fn run() {
             let emergency =
                 MenuItem::with_id(app, "emergency", "Emergency release", true, None::<&str>)?;
             let update_item =
-                MenuItem::with_id(app, "update", "FlowKVM is up to date", false, None::<&str>)?;
+                MenuItem::with_id(app, "update", "Check for updates", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Exit FlowKVM", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
@@ -373,8 +342,10 @@ pub fn run() {
                         "emergency" => s.engine.emergency_release(),
                         "update" => {
                             let app = app.clone();
-                            tauri::async_runtime::spawn(async move {
-                                if let Err(e) = install_pending_update(&app).await {
+                            let ready = app.state::<updates::Updates>().state().phase
+                                == updates::Phase::Ready;
+                            if ready {
+                                if let Err(e) = updates::install(&app) {
                                     let _ = app.emit(
                                         "engine-event",
                                         EngineEvent::Error {
@@ -382,7 +353,12 @@ pub fn run() {
                                         },
                                     );
                                 }
-                            });
+                            } else {
+                                show_main(&app);
+                                tauri::async_runtime::spawn(async move {
+                                    updates::check_and_download(&app).await;
+                                });
+                            }
                         }
                         "quit" => {
                             s.engine.stop();
@@ -430,28 +406,19 @@ pub fn run() {
                 tray_status: status,
                 tray_sharing: sharing,
                 tray_update: update_item,
-                pending_update: Mutex::new(None),
                 mica,
             });
 
-            // Background update checks: shortly after start, then every 6 hours.
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(20)).await;
-                loop {
-                    let enabled = handle
-                        .state::<AppState>()
-                        .engine
-                        .config()
-                        .app
-                        .auto_check_updates;
-                    if enabled {
-                        if let Err(e) = check_for_update(&handle).await {
-                            tracing::info!(error = %e, "update check failed");
-                        }
-                    }
-                    tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
-                }
+            // Updates: checked and downloaded in the background (see updates.rs).
+            app.manage(updates::Updates::new(
+                app.package_info().version.to_string(),
+            ));
+            updates::spawn_scheduler(app.handle().clone(), |app| {
+                app.state::<AppState>()
+                    .engine
+                    .config()
+                    .app
+                    .auto_check_updates
             });
             refresh_tray(&app.state::<AppState>());
             if !start_minimized {
@@ -495,6 +462,7 @@ pub fn run() {
             ui_info,
             check_update,
             install_update,
+            get_update_state,
             app_version,
         ])
         .build(tauri::generate_context!())

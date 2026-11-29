@@ -162,3 +162,46 @@ async fn clipboard_roundtrip_without_echo() {
     .await
     .unwrap();
 }
+
+/// Forgetting a PC on one side removes the pairing on the other too, so the other side does
+/// not keep reconnecting (and the host does not keep reporting "unpaired device").
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forgetting_on_the_host_unpairs_the_client() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_until("connected", T, || {
+        h.client.hub.conn.read().state == ConnState::Connected
+    })
+    .await
+    .unwrap();
+    let client_id = h.client_store.machine_id;
+    h.host_store.remove_peer(&client_id).unwrap();
+    h.host.broadcast(Control::Disconnect(
+        flowkvm_protocol::DisconnectReason::Unpaired,
+    ));
+    wait_until("client dropped the pairing", T, || {
+        h.client_store.peers().is_empty()
+    })
+    .await
+    .unwrap();
+    assert!(h.host_store.peers().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn client_drops_a_host_that_no_longer_knows_it() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_until("connected", T, || {
+        h.client.hub.conn.read().state == ConnState::Connected
+    })
+    .await
+    .unwrap();
+    // The host forgets the client while it is offline (no Disconnect message reaches it).
+    let client_id = h.client_store.machine_id;
+    h.host_store.remove_peer(&client_id).unwrap();
+    h.kill_connections();
+    wait_until("client dropped the pairing after the refusal", T, || {
+        h.client_store.peers().is_empty()
+    })
+    .await
+    .unwrap();
+    assert_ne!(h.client.hub.conn.read().state, ConnState::Error);
+}

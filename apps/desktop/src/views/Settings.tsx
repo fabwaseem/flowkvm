@@ -10,13 +10,11 @@ import {
   Shield01Icon,
   Wifi01Icon,
 } from "@hugeicons/core-free-icons";
-import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import {
   Button,
   Expander,
   Ico,
-  InfoBar,
   NumberBox,
   ProgressRing,
   SectionTitle,
@@ -27,7 +25,8 @@ import {
   TextBox,
   Toggle,
 } from "@/components/ui/fluent";
-import { api, errorText, type StatusSnapshot, type UpdateInfo } from "@/lib/api";
+import { ago, fmtBytes, ReleaseNotes, useUpdates } from "@/components/Updates";
+import { api, type StatusSnapshot } from "@/lib/api";
 import { useConfig, type Push } from "@/lib/hooks";
 
 export function Settings({ status, refresh, push }: { status: StatusSnapshot; refresh: () => void; push: Push }) {
@@ -197,85 +196,75 @@ function CommitText({ value, onCommit, placeholder, className }: { value: string
 
 /* ───────────────────────────── Updates ───────────────────────────── */
 
-type Phase = "idle" | "checking" | "current" | "available" | "downloading" | "error";
-
 function UpdatesSection({ autoCheck, onAutoCheck }: { autoCheck: boolean; onAutoCheck: (v: boolean) => void }) {
-  const [phase, setPhase] = useState<Phase>("idle");
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  const [progress, setProgress] = useState<{ done: number; total: number | null }>({ done: 0, total: null });
-  const [error, setError] = useState<string | null>(null);
-
+  const { state, check, restart } = useUpdates();
+  const [, tick] = useState(0);
   useEffect(() => {
-    const un1 = listen<UpdateInfo>("update-available", (e) => {
-      setUpdate(e.payload);
-      setPhase((p) => (p === "downloading" ? p : "available"));
-    });
-    const un2 = listen<[number, number | null]>("update-progress", (e) => setProgress({ done: e.payload[0], total: e.payload[1] }));
-    return () => {
-      un1.then((f) => f());
-      un2.then((f) => f());
-    };
+    const id = window.setInterval(() => tick((n) => n + 1), 30_000); // refresh "x min ago"
+    return () => window.clearInterval(id);
   }, []);
+  const phase = state?.phase ?? "idle";
+  const pct = state?.total ? state.downloaded / state.total : undefined;
+  const busy = phase === "checking" || phase === "downloading" || phase === "installing";
 
-  const check = async () => {
-    setPhase("checking");
-    setError(null);
-    try {
-      const u = await api.checkUpdate();
-      setUpdate(u);
-      setPhase(u ? "available" : "current");
-    } catch (e) {
-      setError(errorText(e));
-      setPhase("error");
-    }
-  };
-  const install = async () => {
-    setPhase("downloading");
-    setError(null);
-    try {
-      await api.installUpdate(); // restarts the app on success
-    } catch (e) {
-      setError(errorText(e));
-      setPhase("error");
-    }
-  };
-  const pct = progress.total ? progress.done / progress.total : undefined;
+  const title =
+    phase === "ready"
+      ? `FlowKVM ${state?.version} is ready to install`
+      : phase === "downloading"
+        ? `Downloading FlowKVM ${state?.version}`
+        : phase === "checking"
+          ? "Checking for updates…"
+          : phase === "installing"
+            ? "Installing…"
+            : phase === "up_to_date"
+              ? "You're up to date"
+              : phase === "error"
+                ? "Couldn't check for updates"
+                : "Updates";
+  const description =
+    phase === "ready"
+      ? "Downloaded and verified. Restart FlowKVM to finish; it takes a few seconds."
+      : phase === "downloading"
+        ? `${state?.total ? `${fmtBytes(state.downloaded)} of ${fmtBytes(state.total)}` : "Starting download…"} · Installs with one click when done`
+        : phase === "error"
+          ? (state?.error ?? "Unknown error")
+          : `Version ${state?.current_version ?? ""} · Last checked ${ago(state?.last_checked ?? null)}`;
 
   return (
     <Stack>
       <SettingsCard
-        icon={<span className="text-accent-text">{phase === "checking" || phase === "downloading" ? <ProgressRing size={20} value={phase === "downloading" ? pct : undefined} /> : <UpdateGlyph />}</span>}
-        title={
-          phase === "available" || phase === "downloading"
-            ? `FlowKVM ${update?.version} is available`
-            : phase === "current"
-              ? "You're up to date"
-              : phase === "checking"
-                ? "Checking for updates…"
-                : "Updates"
+        icon={
+          <span className={phase === "error" ? "text-danger" : "text-accent-text"}>
+            {busy ? <ProgressRing size={20} value={phase === "downloading" ? pct : undefined} /> : <UpdateGlyph />}
+          </span>
         }
-        description={
-          phase === "downloading"
-            ? `Downloading${pct !== undefined ? ` · ${Math.round(pct * 100)}%` : "…"} FlowKVM restarts when it's done.`
-            : "Signed releases from GitHub. Keys held on other PCs are released before restarting."
-        }
+        title={title}
+        description={description}
       >
-        {phase === "available" || phase === "downloading" ? (
-          <Button variant="accent" onClick={install} disabled={phase === "downloading"}>
-            Install and restart
+        {phase === "ready" ? (
+          <Button variant="accent" onClick={restart}>
+            Restart to update
           </Button>
         ) : (
-          <Button onClick={check} disabled={phase === "checking"}>
-            Check for updates
+          <Button onClick={check} disabled={busy}>
+            {phase === "error" ? "Try again" : "Check for updates"}
           </Button>
         )}
       </SettingsCard>
-      {update?.notes && (phase === "available" || phase === "downloading") && (
-        <div className="surface-card max-h-48 overflow-auto px-4 py-3 text-caption whitespace-pre-wrap text-fg-2 selectable">{update.notes}</div>
+      {phase === "downloading" && (
+        <div className="h-1 overflow-hidden rounded-full bg-divider">
+          <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${Math.round((pct ?? 0) * 100)}%` }} />
+        </div>
       )}
-      {error && <InfoBar severity="error" title="Update failed">{error}</InfoBar>}
-      <SettingsCard icon={RefreshIcon} title="Check automatically" description="Look for new versions in the background">
-        <Toggle checked={autoCheck} onChange={onAutoCheck} label="Check for updates automatically" />
+      {state?.notes && (phase === "ready" || phase === "downloading") && (
+        <Expander icon={InformationCircleIcon} title={`What's new in ${state.version}`} description="Release notes" defaultOpen={phase === "ready"}>
+          <div className="max-h-72 overflow-y-auto px-[52px] py-4">
+            <ReleaseNotes text={state.notes} />
+          </div>
+        </Expander>
+      )}
+      <SettingsCard icon={RefreshIcon} title="Update automatically" description="Check every few hours and download new versions in the background. You choose when to restart.">
+        <Toggle checked={autoCheck} onChange={onAutoCheck} label="Update automatically" />
       </SettingsCard>
     </Stack>
   );

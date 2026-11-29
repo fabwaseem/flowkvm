@@ -15,7 +15,7 @@ use flowkvm_networking::discovery::BeaconRole;
 use flowkvm_networking::framed::{FrameReader, FrameWriter};
 use flowkvm_networking::transport::{TcpTlsTransport, Transport};
 use flowkvm_networking::{diagnose, NetError};
-use flowkvm_protocol::{ClipboardUpdate, Message, Role};
+use flowkvm_protocol::{ClipboardUpdate, DisconnectReason, Message, Role};
 use parking_lot::{Mutex, RwLock};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::Arc;
@@ -176,7 +176,7 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
                 Duration::from_secs(10),
             )
             .await
-            .map_err(Attempt::Handshake)?;
+            .map_err(|e| Attempt::Handshake(e, conn.peer_fingerprint))?;
             Ok::<_, Attempt>((hs, r, w, conn.local_addr))
         };
         match attempt.await {
@@ -221,7 +221,34 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
                 );
                 ctx.hub.conn.write().last_error = Some(msg);
             }
-            Err(Attempt::Handshake(e)) => {
+            Err(Attempt::Handshake(HandshakeError::NotPaired, host_fp)) if pairing.is_none() => {
+                // The host forgot this PC (or was reinstalled). The refusal came over TLS from
+                // the certificate we pinned, so it is genuine: forget it here too instead of
+                // retrying forever, and tell the user once.
+                ctx.hub.diag.handshake_failures.inc();
+                let gone = ctx.store.find_by_fingerprint(&host_fp);
+                if let Some(p) = &gone {
+                    let _ = ctx.store.remove_peer(&p.machine_id);
+                    tracing::info!(host = %p.name, "host no longer recognises this PC; pairing removed");
+                    ctx.hub.emit(EngineEvent::Notice {
+                        message: format!(
+                            "{} removed this PC, so the pairing was removed here too. Connect them again from Home.",
+                            p.name
+                        ),
+                    });
+                }
+                ctx.hub
+                    .set_state(ConnState::Discovering, "Not connected to another PC yet.");
+                ctx.hub.emit(EngineEvent::Status);
+                if gone.is_none() {
+                    tokio::select! {
+                        _ = ctx.kick.notified() => {}
+                        _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                    }
+                }
+                continue;
+            }
+            Err(Attempt::Handshake(e, _)) => {
                 ctx.hub.diag.handshake_failures.inc();
                 match e {
                     HandshakeError::PairingFailed
@@ -264,7 +291,8 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
 
 enum Attempt {
     Net(NetError),
-    Handshake(HandshakeError),
+    /// With the host's TLS-verified certificate fingerprint.
+    Handshake(HandshakeError, [u8; 32]),
 }
 
 fn forward(ctx: &ClientCtx, cmd: InjectCmd) -> Result<(), NetError> {
@@ -353,6 +381,8 @@ pub async fn run_session<R, W>(
         Ok(())
     };
     let rctx = ctx.clone();
+    let host_id = hs.peer.machine_id;
+    let host_name = hs.peer.name.clone();
     let reader = async move {
         loop {
             let f = match tokio::time::timeout(Duration::from_millis(timeout_ms), r.read_frame())
@@ -396,7 +426,13 @@ pub async fn run_session<R, W>(
                         }
                     }
                 }
-                Message::Disconnect(_) => {
+                Message::Disconnect(reason) => {
+                    if reason == DisconnectReason::Unpaired {
+                        let _ = rctx.store.remove_peer(&host_id);
+                        rctx.hub.emit(EngineEvent::Notice {
+                            message: format!("{host_name} removed this PC. Connect them again from Home to use it."),
+                        });
+                    }
                     let _ = forward(
                         &rctx,
                         InjectCmd::Seen {

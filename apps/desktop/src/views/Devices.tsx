@@ -77,7 +77,7 @@ export function Devices({ status, refresh, push }: { status: StatusSnapshot; ref
         }
       >
         <p className="text-body text-fg-2">
-          The connection closes and this PC stops trusting {forget?.name}. To use it again, connect it again with a new code.
+          The connection closes and both PCs forget each other ({forget?.name} is told now, or the next time it comes online). To use it again, connect them again from Home.
         </p>
       </Dialog>
     </div>

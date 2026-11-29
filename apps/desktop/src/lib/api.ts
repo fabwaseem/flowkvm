@@ -241,11 +241,19 @@ export interface LayoutMachine {
   monitors: MonitorInfo[];
 }
 
-export interface UpdateInfo {
+export type UpdatePhase = "idle" | "checking" | "up_to_date" | "downloading" | "ready" | "installing" | "error";
+
+/** Background updater state (apps/desktop/src-tauri/src/updates.rs). */
+export interface UpdateState {
+  phase: UpdatePhase;
   current_version: string;
-  version: string;
+  version: string | null;
   notes: string | null;
   date: string | null;
+  downloaded: number;
+  total: number | null;
+  last_checked: number | null;
+  error: string | null;
 }
 
 export type EngineEvent =
@@ -280,7 +288,8 @@ export const api = {
   saveLayout: (placements: { id: string; x: number; y: number }[], disabledEdges: DisabledEdge[]) =>
     invoke<void>("save_layout", { placements, disabledEdges }),
   openConfigDir: () => invoke<void>("open_config_dir"),
-  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
+  updateState: () => invoke<UpdateState>("get_update_state"),
+  checkUpdate: () => invoke<UpdateState>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
   appVersion: () => invoke<string>("app_version"),
 };
