@@ -1,16 +1,16 @@
 name: Release
 
-# Pushing a version tag publishes a release:
-#   ./scripts/release.ps1 -Version 0.2.0   (bumps versions, prints the commands below)
-#   git commit -am "Release v0.2.0"; git tag -a v0.2.0 -m "FlowKVM v0.2.0"; git push --follow-tags
-# Builds the signed installer and latest.json, which installed copies poll for updates.
+# Builds the signed installer and latest.json (which installed copies poll for updates) and
+# publishes a GitHub release. Called by CI after every successful push to main; can also be
+# started by hand from the Actions tab.
 #
-# Why a tag and not "after CI on main": runs started by a workflow_run event are refused
-# permission to create releases even with contents: write. Tag pushes and manual runs work.
+# Version: the version in tauri.conf.json if it is newer than the latest release (bumped with
+# scripts/release.ps1, notes taken from that CHANGELOG section); otherwise the next patch version
+# after the latest release (notes = commit subjects since then). Put [skip release] in a commit
+# message to push to main without releasing.
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -26,6 +26,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v7
@@ -34,22 +36,54 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
 
-      - name: Check version
+      - name: Choose version and notes
         id: v
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          "version=$version" >> $env:GITHUB_OUTPUT
-          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$version") {
-            throw "Tag ${{ github.ref_name }} does not match tauri.conf.json version $version. Run scripts/release.ps1 first."
+          $ErrorActionPreference = "Stop"
+          $confPath = "apps/desktop/src-tauri/tauri.conf.json"
+          $fileVersion = (Get-Content $confPath -Raw | ConvertFrom-Json).version
+          $latestTag = gh release list --repo "${{ github.repository }}" --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName'
+          $global:LASTEXITCODE = 0
+          $latest = if ($latestTag) { [version]$latestTag.TrimStart("v") } else { [version]"0.0.0" }
+
+          if ([version]$fileVersion -gt $latest) {
+            $version = $fileVersion
+            # Notes: this version's CHANGELOG section.
+            $log = Get-Content CHANGELOG.md -Raw
+            $m = [regex]::Match($log, "(?s)## \[$([regex]::Escape($version))\][^\n]*\n(.*?)(?=\n## \[|\z)")
+            $notes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "" }
+          } else {
+            $version = "$($latest.Major).$($latest.Minor).$($latest.Build + 1)"
+            $notes = ""
+          }
+          if (-not $notes) {
+            $range = if ($latestTag) { "$latestTag..HEAD" } else { "HEAD" }
+            $notes = (git log $range --no-merges --pretty="- %s" | Where-Object { $_ -notmatch "^- Build\(deps\)" }) -join "`n"
           }
           gh release view "v$version" --repo "${{ github.repository }}" *> $null
-          if ($LASTEXITCODE -eq 0) {
-            throw "v$version is already released. Bump the version with scripts/release.ps1."
-          }
+          if ($LASTEXITCODE -eq 0) { throw "v$version already exists" }
           $global:LASTEXITCODE = 0
+
+          if ($version -ne $fileVersion) {
+            # Stamp the build only (not committed): installer name, updater version, About page.
+            $utf8 = New-Object Text.UTF8Encoding $false
+            $conf = [IO.File]::ReadAllText((Resolve-Path $confPath))
+            $conf = [regex]::Replace($conf, '("version":\s*")[^"]+(")', "`${1}$version`${2}", 1)
+            [IO.File]::WriteAllText((Resolve-Path $confPath), $conf, $utf8)
+            $cargo = [IO.File]::ReadAllText((Resolve-Path Cargo.toml))
+            $cargo = [regex]::Replace($cargo, '(\[workspace\.package\]\s*\r?\nversion = ")[^"]+(")', "`${1}$version`${2}")
+            [IO.File]::WriteAllText((Resolve-Path Cargo.toml), $cargo, $utf8)
+            Push-Location apps/desktop
+            npm version $version --no-git-tag-version --allow-same-version | Out-Null
+            Pop-Location
+          }
+          Write-Host "Releasing v$version (previous: $latestTag)"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          $delim = "NOTES_$([guid]::NewGuid().ToString('N'))"
+          "notes<<$delim`n$notes`n$delim" >> $env:GITHUB_OUTPUT
 
       - name: Install frontend dependencies
         working-directory: apps/desktop
@@ -64,10 +98,13 @@ jobs:
           projectPath: apps/desktop
           tagName: v__VERSION__
           releaseName: FlowKVM v__VERSION__
+          commitish: ${{ github.sha }}
           releaseBody: |
-            Download the **FlowKVM_…_x64-setup.exe** below and run it on both PCs.
+            ${{ steps.v.outputs.notes }}
+
+            ---
+            Download **FlowKVM_${{ steps.v.outputs.version }}_x64-setup.exe** below and run it on both PCs.
             Installed copies update themselves (Settings → Updates).
-            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for what changed.
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

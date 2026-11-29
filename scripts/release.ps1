@@ -1,7 +1,7 @@
-# Prepare a release: set the version everywhere and stamp the changelog.
-#   ./scripts/release.ps1 -Version 0.2.0
-# Then review, commit, tag and push (commands printed at the end). The pushed tag runs
-# .github/workflows/release.yml, which publishes the signed installer and update manifest.
+# Every push to main is released by CI automatically (next patch version, notes from commits).
+# Use this script for a minor/major version or to publish CHANGELOG notes:
+#   ./scripts/release.ps1 -Version 0.3.0
+# It sets the version everywhere and stamps the changelog; then commit and push.
 param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -39,6 +39,5 @@ if ($log -notmatch "## \[$([regex]::Escape($Version))\]") {
 
 Write-Host "Version set to $Version. Review the diff, then:" -ForegroundColor Green
 Write-Host "  git commit -am `"Release v$Version`""
-Write-Host "  git tag -a v$Version -m `"FlowKVM v$Version`""
-Write-Host "  git push --follow-tags"
-Write-Host "The tag push publishes v$Version on GitHub; installed copies then update themselves."
+Write-Host "  git push"
+Write-Host "CI publishes v$Version once the checks pass; installed copies then update themselves."
