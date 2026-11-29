@@ -6,6 +6,13 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Add a PC**: install FlowKVM on another PC from this one. The dialog shows a short link; the
+  other PC opens it in any browser and downloads the installer straight from this PC (no internet
+  needed). The dialog follows the download and offers **Connect** as soon as FlowKVM runs there.
+  The installer now keeps a copy of itself next to the app for this, and opens TCP 47802 (private
+  networks only) in Windows Firewall.
+
 ### Changed
 - Connecting needs no code any more: the other PC shows **Accept / Decline** and one click
   connects. Pairing is bound to each PC's certificate, and both dialogs show the same six-digit

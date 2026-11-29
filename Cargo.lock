@@ -1133,8 +1133,12 @@ dependencies = [
 name = "flowkvm-desktop"
 version = "0.2.0"
 dependencies = [
+ "base64 0.22.1",
  "flowkvm-core",
  "flowkvm-protocol",
+ "minisign-verify",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",

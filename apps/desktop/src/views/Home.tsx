@@ -1,5 +1,6 @@
 import { ArrowRight01Icon, Copy01Icon, Mouse01Icon, PlusSignIcon, Wifi01Icon } from "@hugeicons/core-free-icons";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
+import { useAddPc } from "@/components/AddPc";
 import { NearbyList } from "@/components/NearbyList";
 import { Button, Dot, Ico, SectionTitle, SettingsCard, Stack, Toggle } from "@/components/ui/fluent";
 import type { View } from "@/App";
@@ -20,6 +21,7 @@ export function Home({
   onNavigate: (v: View) => void;
 }) {
   const devices = myDevices(status);
+  const addPc = useAddPc();
   const available = availableDevices(status);
   const { cfg, update } = useConfig(push, refresh);
   const h = headline(status);
@@ -36,7 +38,11 @@ export function Home({
 
   return (
     <div className="space-y-1">
-      <Stage status={status} devices={devices} onAdd={() => document.getElementById("available")?.scrollIntoView({ behavior: "smooth" })} />
+      <Stage
+        status={status}
+        devices={devices}
+        onAdd={() => (available.length ? document.getElementById("available")?.scrollIntoView({ behavior: "smooth" }) : addPc.open())}
+      />
 
       <div className="flex items-center gap-4 px-1 pt-4 pb-2">
         <div className="min-w-0 flex-1">

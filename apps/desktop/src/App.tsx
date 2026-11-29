@@ -7,6 +7,7 @@ import {
   UnavailableIcon,
 } from "@hugeicons/core-free-icons";
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { AddPcProvider } from "@/components/AddPc";
 import { ConnectFlowProvider, useConnect } from "@/components/ConnectFlow";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { UpdatesProvider, useUpdates } from "@/components/Updates";
@@ -48,36 +49,38 @@ export default function App() {
   return (
     <UpdatesProvider status={status}>
       <ConnectFlowProvider status={status} refresh={refresh} onArrange={() => setView("layout")}>
-        <ErrorToasts push={push} />
-        <div className="flex h-full">
-          <Sidebar view={view} setView={setView} status={status} refresh={refresh} push={push} />
-          <main className="relative min-w-0 flex-1 overflow-hidden rounded-tl-[var(--radius-overlay)] border-t border-l border-layer-stroke bg-layer">
-            <div className="h-full overflow-y-auto [scrollbar-gutter:stable]">
-              <div key={view} className="anim-page mx-auto max-w-[1060px] px-10 pt-7 pb-12">
-                <h1 className="mb-6 text-title">{TITLES[view]}</h1>
-                <UpdateBar onOpen={() => setView("settings")} hidden={view === "settings"} />
-                <ErrorBoundary>
-                  {!status ? (
-                    <div className="flex items-center gap-3 text-fg-2">
-                      <ProgressRing size={20} /> Starting FlowKVM…
-                    </div>
-                  ) : view === "home" ? (
-                    <Home status={status} refresh={refresh} push={push} onNavigate={setView} />
-                  ) : view === "devices" ? (
-                    <Devices status={status} refresh={refresh} push={push} />
-                  ) : view === "layout" ? (
-                    <Arrangement status={status} push={push} />
-                  ) : view === "diagnostics" ? (
-                    <Diagnostics status={status} />
-                  ) : (
-                    <Settings status={status} refresh={refresh} push={push} />
-                  )}
-                </ErrorBoundary>
+        <AddPcProvider status={status}>
+          <ErrorToasts push={push} />
+          <div className="flex h-full">
+            <Sidebar view={view} setView={setView} status={status} refresh={refresh} push={push} />
+            <main className="relative min-w-0 flex-1 overflow-hidden rounded-tl-[var(--radius-overlay)] border-t border-l border-layer-stroke bg-layer">
+              <div className="h-full overflow-y-auto [scrollbar-gutter:stable]">
+                <div key={view} className="anim-page mx-auto max-w-[1060px] px-10 pt-7 pb-12">
+                  <h1 className="mb-6 text-title">{TITLES[view]}</h1>
+                  <UpdateBar onOpen={() => setView("settings")} hidden={view === "settings"} />
+                  <ErrorBoundary>
+                    {!status ? (
+                      <div className="flex items-center gap-3 text-fg-2">
+                        <ProgressRing size={20} /> Starting FlowKVM…
+                      </div>
+                    ) : view === "home" ? (
+                      <Home status={status} refresh={refresh} push={push} onNavigate={setView} />
+                    ) : view === "devices" ? (
+                      <Devices status={status} refresh={refresh} push={push} />
+                    ) : view === "layout" ? (
+                      <Arrangement status={status} push={push} />
+                    ) : view === "diagnostics" ? (
+                      <Diagnostics status={status} />
+                    ) : (
+                      <Settings status={status} refresh={refresh} push={push} />
+                    )}
+                  </ErrorBoundary>
+                </div>
               </div>
-            </div>
-          </main>
-        </div>
-        <Toasts toasts={toasts} dismiss={dismiss} />
+            </main>
+          </div>
+          <Toasts toasts={toasts} dismiss={dismiss} />
+        </AddPcProvider>
       </ConnectFlowProvider>
     </UpdatesProvider>
   );
