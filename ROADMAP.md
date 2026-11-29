@@ -23,7 +23,7 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | **Stay on this PC** | Toggle (hotkey, tray, sidebar) that stops edge switching for games or precise work; optionally automatic while a full-screen game or video is in front | S |
 | **Fewer accidental switches** | Optional edge rules: push harder, wait a moment at the edge, or hold a modifier to cross; per-edge and per-PC | S |
 | **Show where the pointer went** | Brief highlight on the PC that takes control; tray icon shows which PC has control | S |
-| **Code signing** | Removes "Windows protected your PC" (SignPath Foundation, free for open source); signing step in the release workflow; unlocks the Microsoft Store | S (+ approval wait) |
+| **Code signing** | Removes "Windows protected your PC" and unlocks an EXE listing in the Microsoft Store; needs a paid certificate in Anjum Labs' name (SignPath's free programme was ruled out because it would show SignPath Foundation as the publisher); signing step in the release workflow | S (+ certificate cost) |
 | **Microsoft Store** | EXE listing after code signing; Store updates from CI via the submission API | S |
 | **Lock and wake together** | Locking one PC (Win+L) locks the others; moving onto a sleeping PC wakes it; Wake-on-LAN for PCs that are fully asleep | M |
 | **Laptop status on the main PC** | Battery level, charging, Wi-Fi signal and latency of each connected PC on Home | S |
