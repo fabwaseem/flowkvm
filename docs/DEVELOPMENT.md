@@ -132,6 +132,35 @@ Failure drills worth doing on real hardware: pull the laptop's cable while holdi
 FlowKVM on the host with Task Manager mid-drag; sleep/resume the laptop; change the main PC's
 display arrangement in Windows settings while connected.
 
+## Wi-Fi
+
+FlowKVM works over Wi-Fi as long as both PCs are on the same LAN (not a guest network, no AP/client
+isolation). Two things make Wi-Fi feel laggy, and FlowKVM addresses both while a session is up:
+
+* **Radio power saving and background scans.** The adapter sleeps between beacons (~100 ms) and
+  periodically scans other channels, producing RTT spikes of 100–600 ms. FlowKVM enables WLAN
+  *media streaming mode* (`WlanSetInterface`, the switch game-streaming apps use) and disables
+  background scans on connected adapters, re-applying every 3 s, and turns it off when no session
+  is connected. Windows reverts it automatically if FlowKVM exits or crashes (verified). Toggle:
+  Settings → Network → Wi-Fi low-latency mode.
+* **Process power throttling.** Windows 11 throttles background processes (EcoQoS), which slows
+  the injector waking up. FlowKVM opts out at startup and runs the injector and network threads
+  at high priority.
+
+Measured on the development PC (desktop on mains power, 2.4 GHz 802.11n, 100 pings at 250 ms
+to the router): mode off p50 2 / p99 11 ms, mode on p50 2 / p99 18 ms, so no difference there,
+because a mains-powered desktop doesn't power-save its radio. The benefit is expected on laptops
+on battery. Measure your own with:
+
+```powershell
+./scripts/wifi-latency.ps1 -Count 100          # with FlowKVM disconnected (mode off)
+./scripts/wifi-latency.ps1 -Count 100          # again while connected (mode on)
+```
+
+Beyond software: use **5 GHz or 6 GHz** rather than 2.4 GHz, keep the laptop plugged in or on the
+*Best performance* power mode, and set the adapter's *MIMO power save* / *roaming aggressiveness*
+options (Device Manager → adapter → Advanced) to the lowest-latency values.
+
 ## Troubleshooting
 
 | symptom | cause / fix |

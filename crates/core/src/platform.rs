@@ -31,6 +31,21 @@ pub trait Platform: Send + Sync {
     fn input_sink(&self) -> Box<dyn InputSink>;
     /// Register the system-event callback (display, power, session, clipboard).
     fn start_system_events(&self, cb: SysEventCallback) -> Result<(), String>;
+    /// Opt the process out of OS power throttling (EcoQoS). Returns whether it applied.
+    fn disable_power_throttling(&self) -> bool {
+        false
+    }
+    /// Put connected Wi-Fi adapters into low-latency (media streaming) mode while the returned
+    /// guard lives. `None` if there is no connected Wi-Fi adapter.
+    fn wifi_low_latency(&self) -> Option<LowLatencyGuard> {
+        None
+    }
+}
+
+/// Keeps a platform low-latency setting active until dropped.
+pub struct LowLatencyGuard {
+    pub adapters: Vec<String>,
+    pub _inner: Box<dyn Send + Sync>,
 }
 
 /// Cursor control used by the router.
@@ -172,6 +187,16 @@ mod win {
         }
         fn input_sink(&self) -> Box<dyn InputSink> {
             Box::new(WinSink(w::Injector::new()))
+        }
+        fn disable_power_throttling(&self) -> bool {
+            w::disable_power_throttling()
+        }
+        fn wifi_low_latency(&self) -> Option<LowLatencyGuard> {
+            let g = w::WifiLowLatency::enable()?;
+            Some(LowLatencyGuard {
+                adapters: g.adapters(),
+                _inner: Box::new(g),
+            })
         }
         fn start_system_events(&self, cb: SysEventCallback) -> Result<(), String> {
             let t = w::SysEventsThread::spawn(Box::new(cb)).map_err(|e| e.to_string())?;

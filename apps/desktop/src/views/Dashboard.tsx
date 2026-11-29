@@ -172,6 +172,9 @@ export function Dashboard({ status, onNavigate }: { status: StatusSnapshot; onNa
           <Row label="Fingerprint">
             <span className="font-mono text-xs">{status.fingerprint}</span>
           </Row>
+          <Row label="Wi-Fi low-latency">
+            {status.wifi_low_latency.length ? <span className="text-lime">on</span> : "off / not on Wi-Fi"}
+          </Row>
           <Row label="Engine uptime">{fmtDuration(status.uptime_secs)}</Row>
           {!status.elevated && !isHost && (
             <p className="mt-2 text-xs text-muted-foreground">

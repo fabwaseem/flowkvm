@@ -161,6 +161,15 @@ export function Diagnostics({ status }: { status: StatusSnapshot }) {
         <CardHeader title="Process & hooks" />
         <CardBody>
           <Row label="CPU (all cores)">{d ? `${d.cpu_percent.toFixed(2)} %` : "—"}</Row>
+          <Row label="Wi-Fi low-latency mode">
+            {status.wifi_low_latency.length ? (
+              <span className="text-lime" title={status.wifi_low_latency.join(", ")}>
+                on · {status.wifi_low_latency.length} adapter{status.wifi_low_latency.length > 1 ? "s" : ""}
+              </span>
+            ) : (
+              "off"
+            )}
+          </Row>
           <Row label="Working set">{d ? `${d.working_set_mb.toFixed(1)} MB` : "—"}</Row>
           <Row label="Private memory">{d ? `${d.private_mb.toFixed(1)} MB` : "—"}</Row>
           {d?.hook ? (

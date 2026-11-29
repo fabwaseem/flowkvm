@@ -106,6 +106,8 @@ pub struct StatusSnapshot {
     pub interfaces: Vec<InterfaceInfo>,
     pub emergency_hotkey: String,
     pub config_dir: String,
+    /// Wi-Fi adapters in low-latency mode right now (empty when off or not on Wi-Fi).
+    pub wifi_low_latency: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
@@ -187,10 +189,18 @@ impl Engine {
             }
         }
         let log_guard = crate::logging::init(&opts.home, &cfg.app.log_level);
+        if !opts.platform.disable_power_throttling() {
+            tracing::debug!("power throttling opt-out not applied");
+        }
         let store = Arc::new(Store::open(&opts.home).map_err(|e| e.to_string())?);
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("flowkvm-net")
+            .on_thread_start(|| {
+                // Network readers forward input to the injector: keep their wake-up latency low.
+                #[cfg(windows)]
+                flowkvm_input_windows::raise_current_thread_priority();
+            })
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
@@ -502,6 +512,7 @@ impl Engine {
             interfaces: list_interfaces(),
             emergency_hotkey: cfg.input.emergency_hotkey.clone(),
             config_dir: i.store.dir().display().to_string(),
+            wifi_low_latency: i.hub.wifi_low_latency.read().clone(),
         }
     }
 
@@ -755,6 +766,7 @@ impl Inner {
                 }
             }
         }));
+        tasks.push(self.spawn_wifi_keeper());
         Ok(Service::Host { ctx, tasks })
     }
 
@@ -789,10 +801,57 @@ impl Inner {
             let port = cfg.network.discovery_port;
             tasks.push(self.rt.spawn(run_discovery(c, port)));
         }
+        tasks.push(self.spawn_wifi_keeper());
         Ok(Service::Client {
             ctx,
             tasks,
             injector,
+        })
+    }
+
+    /// Keep Wi-Fi low-latency mode on exactly while at least one session is connected.
+    /// Re-applies every few seconds because Windows only accepts it on a connected adapter
+    /// (it is lost when Wi-Fi reconnects).
+    fn spawn_wifi_keeper(self: &Arc<Self>) -> JoinHandle<()> {
+        let inner = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            let mut guard: Option<crate::platform::LowLatencyGuard> = None;
+            let mut tick = tokio::time::interval(Duration::from_secs(3));
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                let want = i.cfg.read().network.wifi_low_latency && i.hub.session_count() > 0;
+                if want {
+                    // Refresh: covers adapters that reconnected since the last apply. The old
+                    // guard is released first (it switches the mode off), then re-enabled, so
+                    // the gap is a few microseconds and no WLAN handle accumulates.
+                    let platform = i.platform.clone();
+                    let old = guard.take();
+                    guard = tokio::task::spawn_blocking(move || {
+                        drop(old);
+                        platform.wifi_low_latency()
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                    let names = guard
+                        .as_ref()
+                        .map(|g| g.adapters.clone())
+                        .unwrap_or_default();
+                    let mut cur = i.hub.wifi_low_latency.write();
+                    if *cur != names {
+                        if names.is_empty() {
+                            tracing::debug!("no connected Wi-Fi adapter to tune");
+                        } else {
+                            tracing::info!(adapters = ?names, "Wi-Fi low-latency mode on");
+                        }
+                        *cur = names;
+                    }
+                } else if guard.take().is_some() {
+                    tracing::info!("Wi-Fi low-latency mode off");
+                    i.hub.wifi_low_latency.write().clear();
+                }
+            }
         })
     }
 

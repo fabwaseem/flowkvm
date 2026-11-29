@@ -139,6 +139,9 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
           <Field label="Automatic reconnect">
             <Toggle checked={cfg.network.auto_reconnect} onChange={(v) => set((c) => (c.network.auto_reconnect = v))} />
           </Field>
+          <Field label="Wi-Fi low-latency mode" hint="While connected: disables Wi-Fi power saving and background scans (uses a little more battery)">
+            <Toggle checked={cfg.network.wifi_low_latency} onChange={(v) => set((c) => (c.network.wifi_low_latency = v))} />
+          </Field>
           <Field label="Heartbeat (ms)" hint="Liveness probe interval">
             <Input type="number" value={cfg.network.heartbeat_ms} onChange={(e) => set((c) => (c.network.heartbeat_ms = num(e.target.value, c.network.heartbeat_ms)))} />
           </Field>

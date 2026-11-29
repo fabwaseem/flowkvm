@@ -121,6 +121,10 @@ fn run(
     stats: Arc<InjectStats>,
     wd: Duration,
 ) {
+    // Injection latency is dominated by how fast this thread wakes up; don't let it queue
+    // behind ordinary-priority work on a busy laptop.
+    #[cfg(windows)]
+    flowkvm_input_windows::raise_current_thread_priority();
     let mut rs = ReceiverSession::new();
     let mut dog = Watchdog::new(wd, Instant::now());
     let release = |sink: &mut Box<dyn InputSink>, ev: Vec<InputEvent>, stats: &InjectStats| {

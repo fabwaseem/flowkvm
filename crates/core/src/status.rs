@@ -136,6 +136,8 @@ pub struct StatusHub {
     pub events: broadcast::Sender<EngineEvent>,
     pub role: RwLock<Role>,
     pub local_monitors: RwLock<Vec<MonitorInfo>>,
+    /// Wi-Fi adapters currently in low-latency mode (empty = off / not applicable).
+    pub wifi_low_latency: RwLock<Vec<String>>,
 }
 
 impl StatusHub {
@@ -152,6 +154,7 @@ impl StatusHub {
             events: broadcast::channel(256).0,
             role: RwLock::new(role),
             local_monitors: RwLock::new(Vec::new()),
+            wifi_low_latency: RwLock::new(Vec::new()),
         }
     }
 

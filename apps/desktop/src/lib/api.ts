@@ -108,6 +108,7 @@ export interface StatusSnapshot {
   interfaces: InterfaceInfo[];
   emergency_hotkey: string;
   config_dir: string;
+  wifi_low_latency: string[];
 }
 
 export interface HookStats {
@@ -170,6 +171,7 @@ export interface Config {
     heartbeat_ms: number;
     session_timeout_ms: number;
     watchdog_ms: number;
+    wifi_low_latency: boolean;
   };
   input: {
     sharing_enabled: boolean;

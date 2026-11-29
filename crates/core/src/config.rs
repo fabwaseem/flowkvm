@@ -51,6 +51,8 @@ pub struct NetworkConfig {
     pub session_timeout_ms: u64,
     /// Client: release all injected input if nothing arrives for this long.
     pub watchdog_ms: u64,
+    /// Put Wi-Fi adapters into low-latency mode while a session is connected.
+    pub wifi_low_latency: bool,
 }
 
 impl Default for NetworkConfig {
@@ -65,6 +67,7 @@ impl Default for NetworkConfig {
             heartbeat_ms: 250,
             session_timeout_ms: 2000,
             watchdog_ms: 1500,
+            wifi_low_latency: true,
         }
     }
 }
