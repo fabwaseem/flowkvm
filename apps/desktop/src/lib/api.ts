@@ -280,7 +280,7 @@ export interface ShareState {
   downloads: { ip: string; started: number; sent: number; done: boolean }[];
 }
 
-export type UpdatePhase = "idle" | "checking" | "up_to_date" | "downloading" | "ready" | "installing" | "error";
+export type UpdatePhase = "idle" | "checking" | "up_to_date" | "downloading" | "ready" | "installing" | "error" | "managed";
 
 /** Background updater state (apps/desktop/src-tauri/src/updates.rs). */
 export interface UpdateState {
@@ -293,6 +293,8 @@ export interface UpdateState {
   total: number | null;
   last_checked: number | null;
   error: string | null;
+  /** Package manager that owns this install ("Scoop"): FlowKVM only reports updates. */
+  managed_by: string | null;
 }
 
 export type EngineEvent =

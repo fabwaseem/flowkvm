@@ -50,6 +50,14 @@ pub(crate) fn refresh_update_tray(app: &AppHandle, s: &updates::UpdateState) {
             true,
         ),
         Installing => ("Installing update…".to_string(), false),
+        Managed => (
+            format!(
+                "Update {} with {}",
+                s.version.as_deref().unwrap_or(""),
+                s.managed_by.as_deref().unwrap_or("your package manager")
+            ),
+            false,
+        ),
         _ => ("Check for updates".to_string(), true),
     };
     let _ = st.tray_update.set_text(text);

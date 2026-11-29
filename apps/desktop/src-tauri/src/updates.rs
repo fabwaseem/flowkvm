@@ -42,6 +42,8 @@ pub enum Phase {
     Ready,
     Installing,
     Error,
+    /// A newer version exists, but a package manager owns this install (see `managed_by`).
+    Managed,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -56,6 +58,17 @@ pub struct UpdateState {
     /// Unix seconds of the last completed check (successful or not).
     pub last_checked: Option<u64>,
     pub error: Option<String>,
+    /// Package manager that updates this copy ("Scoop"); FlowKVM then only reports updates.
+    pub managed_by: Option<String>,
+}
+
+/// A package manager that owns this install. Scoop unpacks FlowKVM into its own folder; running
+/// the regular installer from there would create a second copy, so updates are left to Scoop.
+/// (winget and Chocolatey run the regular installer, so in-app updates are fine for them.)
+pub fn managed_by() -> Option<&'static str> {
+    let exe = std::env::current_exe().ok()?;
+    let p = exe.to_string_lossy().to_lowercase();
+    p.contains("\\scoop\\apps\\").then_some("Scoop")
 }
 
 pub struct Updates {
@@ -71,6 +84,7 @@ impl Updates {
         Self {
             state: Mutex::new(UpdateState {
                 current_version,
+                managed_by: managed_by().map(String::from),
                 ..Default::default()
             }),
             ready: Mutex::new(None),
@@ -174,6 +188,16 @@ async fn run(app: &AppHandle) -> Result<(), String> {
         });
         return Ok(());
     };
+    if let Some(pm) = managed_by() {
+        tracing::info!(version = %update.version, manager = pm, "update available via package manager");
+        set(app, |s| {
+            s.phase = Phase::Managed;
+            s.version = Some(update.version.clone());
+            s.notes = update.body.clone();
+            s.last_checked = Some(now_secs());
+        });
+        return Ok(());
+    }
     tracing::info!(version = %update.version, "update found; downloading");
     set(app, |s| {
         s.phase = Phase::Downloading;

@@ -6,6 +6,16 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Published beyond GitHub: a website (https://fabwaseem.github.io/flowkvm/), a Scoop bucket in
+  this repository, winget (`AnjumLabs.FlowKVM`, first version in review) and a Chocolatey package.
+  CI publishes every release to all of them; see docs/DISTRIBUTION.md.
+
+### Changed
+- Scoop installs leave updates to `scoop update flowkvm` instead of installing a second copy.
+- Publisher is now Anjum Labs (by fabwaseem, https://fabwaseem.com) in the installer, Windows'
+  installed-apps list and every package.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added

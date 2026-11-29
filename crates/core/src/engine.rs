@@ -886,6 +886,12 @@ impl Inner {
     }
 
     fn device(&self) -> DeviceKind {
+        // Development only: lets a test instance on a desktop appear as a laptop (and back).
+        match std::env::var("FLOWKVM_DEVICE").as_deref() {
+            Ok("laptop") => return DeviceKind::Laptop,
+            Ok("desktop") => return DeviceKind::Desktop,
+            _ => {}
+        }
         if self.machine.portable {
             DeviceKind::Laptop
         } else {

@@ -11,6 +11,10 @@ name: Release
 
 on:
   workflow_call:
+    outputs:
+      version:
+        description: The version that was released
+        value: ${{ jobs.release.outputs.version }}
   workflow_dispatch:
 
 permissions:
@@ -24,6 +28,8 @@ jobs:
   release:
     name: Build, sign and publish
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:

@@ -32,7 +32,9 @@
     "targets": [
       "nsis"
     ],
-    "publisher": "FlowKVM",
+    "publisher": "Anjum Labs",
+    "copyright": "Copyright (c) 2026 Anjum Labs",
+    "homepage": "https://fabwaseem.github.io/flowkvm/",
     "category": "Utility",
     "shortDescription": "Ultra-low-latency software KVM for Windows",
     "icon": [

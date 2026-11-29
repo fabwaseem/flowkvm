@@ -13,6 +13,7 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | 0.2 | Windows 11 style UI (Mica, settings cards); PCs find each other automatically; no host/client roles to choose; one-click connect with Accept / Decline and a matching security number; forgetting a PC removes it on both sides; background updates with one-click restart and "What's new"; every push to `main` releases automatically |
 | 0.2.3 | **Add a PC**: install FlowKVM on another PC from a link served by this one, no internet needed |
 | 0.3 | **Shared clipboard for pictures and files** (second encrypted connection; progress, size limit, safe receive folder) |
+| 0.3.x | Website, Scoop, winget and Chocolatey publishing from CI |
 
 ## Next (Windows)
 
@@ -22,7 +23,8 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | **Stay on this PC** | Toggle (hotkey, tray, sidebar) that stops edge switching for games or precise work; optionally automatic while a full-screen game or video is in front | S |
 | **Fewer accidental switches** | Optional edge rules: push harder, wait a moment at the edge, or hold a modifier to cross; per-edge and per-PC | S |
 | **Show where the pointer went** | Brief highlight on the PC that takes control; tray icon shows which PC has control | S |
-| **Code signing** | Removes "Windows protected your PC" (SignPath Foundation, free for open source); signing step in the release workflow | S (+ approval wait) |
+| **Code signing** | Removes "Windows protected your PC" (SignPath Foundation, free for open source); signing step in the release workflow; unlocks the Microsoft Store | S (+ approval wait) |
+| **Microsoft Store** | EXE listing after code signing; Store updates from CI via the submission API | S |
 | **Lock and wake together** | Locking one PC (Win+L) locks the others; moving onto a sleeping PC wakes it; Wake-on-LAN for PCs that are fully asleep | M |
 | **Laptop status on the main PC** | Battery level, charging, Wi-Fi signal and latency of each connected PC on Home | S |
 | **Diagnostics bundle** | One click collects logs, settings (no keys) and a connection test into a zip for bug reports | S |

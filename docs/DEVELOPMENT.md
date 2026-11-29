@@ -57,7 +57,9 @@ up in the dev app as `TEST-PEER` and takes commands (`nearby`, `connect YOUR-PC 
 ```
 
 Both set `FLOWKVM_SHARED_DISCOVERY=1`, a development-only switch that lets two instances on one
-PC share the discovery port. `FLOWKVM_HOME` selects any other data folder.
+PC share the discovery port. `FLOWKVM_HOME` selects any other data folder, and
+`FLOWKVM_DEVICE=laptop` (or `desktop`) overrides how the PC presents itself, for example to make a
+test peer show up as a laptop.
 
 `FLOWKVM_LOG_STDERR=1` mirrors logs to the console. Logs live in `%APPDATA%\FlowKVM\logs`.
 
