@@ -133,7 +133,9 @@ export function ReleaseNotes({ text, className }: { text: string; className?: st
   const blocks: { kind: "h" | "li" | "p"; text: string }[] = [];
   for (const raw of text.replace(/\r/g, "").split("\n")) {
     const line = raw.trimEnd();
-    if (!line.trim() || /^-{3,}$/.test(line.trim())) continue;
+    // Release text after a "---" line is for the GitHub page (download instructions), not the app.
+    if (/^-{3,}$/.test(line.trim())) break;
+    if (!line.trim()) continue;
     if (/^#{1,6}\s/.test(line)) blocks.push({ kind: "h", text: line.replace(/^#+\s*/, "") });
     else if (/^\s*[-*]\s/.test(line)) blocks.push({ kind: "li", text: line.replace(/^\s*[-*]\s/, "") });
     else if (blocks.length && blocks[blocks.length - 1].kind === "li" && /^\s{2,}/.test(raw)) blocks[blocks.length - 1].text += " " + line.trim();

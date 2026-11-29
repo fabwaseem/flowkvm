@@ -103,8 +103,8 @@ jobs:
             ${{ steps.v.outputs.notes }}
 
             ---
-            Download **FlowKVM_${{ steps.v.outputs.version }}_x64-setup.exe** below and run it on both PCs.
-            Installed copies update themselves (Settings → Updates).
+            **New to FlowKVM?** Download **FlowKVM_${{ steps.v.outputs.version }}_x64-setup.exe** below and install it on one PC,
+            then use **Add a PC** in the app to install it on the other. Installed copies update themselves.
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
