@@ -4,3 +4,7 @@ apps/desktop/dist/
 apps/desktop/src-tauri/gen/
 *.tmp
 .flowkvm/
+
+# Local secrets (never commit)
+.env
+.env.*

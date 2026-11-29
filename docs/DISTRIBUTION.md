@@ -13,7 +13,7 @@ one at a time.
 | Website: https://fabwaseem.github.io/flowkvm/ | Live | Yes (`pages.yml` on changes to `site/`; always shows the newest release) | Nothing |
 | Scoop (bucket in this repo) | Live | Yes (CI updates `bucket/flowkvm.json`) | Nothing |
 | winget | First version submitted: [microsoft/winget-pkgs#492506](https://github.com/microsoft/winget-pkgs/pull/492506) | Yes, with `WINGET_TOKEN` | Accept the CLA on that PR; add the token |
-| Chocolatey | Ready | Yes, with `CHOCO_API_KEY` | Create an account; add the key |
+| Chocolatey | 0.3.1 pushed, in moderation | Yes (`CHOCO_API_KEY` is set) | Done |
 | SourceForge: https://sourceforge.net/projects/flowkvm/ | Live | Yes (SourceForge's own GitHub sync) | Done |
 | UniGetUI, WingetUI-style front-ends | Automatic | Yes | Nothing (they read winget, Scoop and Chocolatey) |
 | Microsoft Store | Blocked on code signing | Partly | Code signing first, then a Partner Center account |
