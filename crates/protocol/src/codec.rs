@@ -103,6 +103,10 @@ impl<'a> ByteReader<'a> {
             .map(|s| s.to_owned())
             .map_err(|_| ProtocolError::InvalidUtf8)
     }
+    /// Bytes not read yet.
+    pub fn remaining(&self) -> usize {
+        self.buf.len() - self.pos
+    }
     /// Fails if unread bytes remain.
     pub fn finish(self) -> Result<()> {
         if self.pos != self.buf.len() {

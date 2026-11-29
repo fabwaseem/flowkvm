@@ -205,3 +205,120 @@ async fn client_drops_a_host_that_no_longer_knows_it() {
     .unwrap();
     assert_ne!(h.client.hub.conn.read().state, ConnState::Error);
 }
+
+async fn wait_links(h: &Harness) {
+    wait_until("transfer links", T, || {
+        h.host.transfers.link_count() > 0 && h.client.transfers.link_count() > 0
+    })
+    .await
+    .unwrap();
+}
+
+/// A picture copied on the host arrives on the client's clipboard over the transfer
+/// connection, with the text that was copied alongside it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn picture_reaches_the_other_clipboard() {
+    use flowkvm_input_windows::ClipboardContent;
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    let png: Vec<u8> = (0..700_000u32).map(|i| (i * 31 % 251) as u8).collect(); // > 2 chunks
+    let sent = ClipboardContent::Image {
+        png: png.clone(),
+        text: Some("cell A1".into()),
+    };
+    let t = h.host.transfers.clone();
+    let c = sent.clone();
+    tokio::task::spawn_blocking(move || t.share_local(c))
+        .await
+        .unwrap();
+    wait_until("picture on the client clipboard", T, || {
+        h.client_fake.rich.lock().as_ref() == Some(&sent)
+    })
+    .await
+    .unwrap();
+    // The sender's view ends as done; the receiver keeps no copy of a picture on disk.
+    wait_until("sender done", T, || {
+        h.host
+            .transfers
+            .views()
+            .first()
+            .is_some_and(|v| v.state == crate::transfer::TransferState::Done)
+    })
+    .await
+    .unwrap();
+}
+
+/// Copied files and folders arrive intact (names, nesting, bytes, empty files and folders) and
+/// the receiving clipboard points at the received copies.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_and_folders_arrive_intact() {
+    use flowkvm_input_windows::ClipboardContent;
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    let src = std::env::temp_dir().join(format!("flowkvm-src-{}", uuid::Uuid::new_v4()));
+    let tree = src.join("Project ünï");
+    std::fs::create_dir_all(tree.join("docs/empty dir")).unwrap();
+    let big: Vec<u8> = (0..1_300_000u32).map(|i| (i % 253) as u8).collect();
+    std::fs::write(tree.join("docs/big.bin"), &big).unwrap();
+    std::fs::write(tree.join("readme.txt"), b"hello").unwrap();
+    std::fs::write(tree.join("empty.txt"), b"").unwrap();
+    let single = src.join("note.md");
+    std::fs::write(&single, b"# note").unwrap();
+
+    let t = h.client.transfers.clone();
+    let c = ClipboardContent::Files(vec![tree.clone(), single.clone()]);
+    tokio::task::spawn_blocking(move || t.share_local(c))
+        .await
+        .unwrap();
+    wait_until("files on the host clipboard", T, || {
+        matches!(
+            h.host_fake.rich.lock().as_ref(),
+            Some(ClipboardContent::Files(_))
+        )
+    })
+    .await
+    .unwrap();
+    let Some(ClipboardContent::Files(paths)) = h.host_fake.rich.lock().clone() else {
+        unreachable!()
+    };
+    assert_eq!(paths.len(), 2);
+    let inbox = h.host.transfers.inbox().to_path_buf();
+    assert!(paths.iter().all(|p| p.starts_with(&inbox)), "{paths:?}");
+    let got = paths.iter().find(|p| p.ends_with("Project ünï")).unwrap();
+    assert_eq!(
+        std::fs::read(got.join("docs").join("big.bin")).unwrap(),
+        big
+    );
+    assert_eq!(std::fs::read(got.join("readme.txt")).unwrap(), b"hello");
+    assert_eq!(std::fs::read(got.join("empty.txt")).unwrap(), b"");
+    assert!(got.join("docs").join("empty dir").is_dir());
+    let note = paths.iter().find(|p| p.ends_with("note.md")).unwrap();
+    assert_eq!(std::fs::read(note).unwrap(), b"# note");
+    let _ = std::fs::remove_dir_all(src);
+}
+
+/// A receiver with a smaller limit refuses the offer: nothing is written or put on its
+/// clipboard, and the sender stops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_transfer_is_refused_by_the_receiver() {
+    use flowkvm_input_windows::ClipboardContent;
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    h.client.cfg.write().clipboard.max_transfer_mb = 1;
+    let png: Vec<u8> = vec![7; 3 << 20];
+    let t = h.host.transfers.clone();
+    tokio::task::spawn_blocking(move || t.share_local(ClipboardContent::Image { png, text: None }))
+        .await
+        .unwrap();
+    wait_until("sender stopped", T, || {
+        h.host.transfers.views().first().is_some_and(|v| {
+            matches!(
+                v.state,
+                crate::transfer::TransferState::Cancelled | crate::transfer::TransferState::Failed
+            )
+        })
+    })
+    .await
+    .unwrap();
+    assert!(h.client_fake.rich.lock().is_none());
+}

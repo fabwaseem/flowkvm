@@ -19,6 +19,20 @@ pub trait Platform: Send + Sync {
     fn machine_info(&self) -> MachineInfo;
     fn clipboard_read(&self, max_bytes: usize) -> Option<String>;
     fn clipboard_write(&self, text: String);
+    /// Read text, a picture or a file list from the clipboard.
+    fn clipboard_read_content(
+        &self,
+        limits: flowkvm_input_windows::ClipLimits,
+    ) -> Option<flowkvm_input_windows::ClipboardContent> {
+        self.clipboard_read(limits.max_text_bytes)
+            .map(flowkvm_input_windows::ClipboardContent::Text)
+    }
+    /// Put text, a picture or a file list on the clipboard.
+    fn clipboard_write_content(&self, content: flowkvm_input_windows::ClipboardContent) {
+        if let flowkvm_input_windows::ClipboardContent::Text(t) = content {
+            self.clipboard_write(t);
+        }
+    }
     fn process_sample(&self) -> ProcessSample;
     fn input_devices(&self) -> Vec<flowkvm_input_windows::InputDeviceInfo>;
     fn hook_stats(&self) -> Option<flowkvm_input_windows::HookStats>;
@@ -151,6 +165,14 @@ mod win {
                 s.set_clipboard_text(text);
             }
         }
+        fn clipboard_read_content(&self, limits: w::ClipLimits) -> Option<w::ClipboardContent> {
+            w::read_clipboard(limits).ok().flatten()
+        }
+        fn clipboard_write_content(&self, content: w::ClipboardContent) {
+            if let Some(s) = self.sys.lock().as_ref() {
+                s.set_clipboard(content);
+            }
+        }
         fn process_sample(&self) -> ProcessSample {
             w::process_sample()
         }
@@ -213,6 +235,8 @@ pub type SharedRouter = Arc<RouterShared>;
 pub struct FakePlatform {
     pub monitors: parking_lot::Mutex<Vec<MonitorInfo>>,
     pub clipboard: parking_lot::Mutex<Option<String>>,
+    /// Pictures and file lists (text stays in `clipboard`).
+    pub rich: parking_lot::Mutex<Option<flowkvm_input_windows::ClipboardContent>>,
 }
 
 impl FakePlatform {
@@ -220,6 +244,7 @@ impl FakePlatform {
         Self {
             monitors: parking_lot::Mutex::new(monitors),
             clipboard: parking_lot::Mutex::new(None),
+            rich: parking_lot::Mutex::new(None),
         }
     }
 }
@@ -253,6 +278,21 @@ impl Platform for FakePlatform {
     }
     fn clipboard_write(&self, text: String) {
         *self.clipboard.lock() = Some(text);
+    }
+    fn clipboard_read_content(
+        &self,
+        limits: flowkvm_input_windows::ClipLimits,
+    ) -> Option<flowkvm_input_windows::ClipboardContent> {
+        self.rich.lock().clone().or_else(|| {
+            self.clipboard_read(limits.max_text_bytes)
+                .map(flowkvm_input_windows::ClipboardContent::Text)
+        })
+    }
+    fn clipboard_write_content(&self, content: flowkvm_input_windows::ClipboardContent) {
+        match content {
+            flowkvm_input_windows::ClipboardContent::Text(t) => self.clipboard_write(t),
+            other => *self.rich.lock() = Some(other),
+        }
     }
     fn process_sample(&self) -> ProcessSample {
         ProcessSample::default()

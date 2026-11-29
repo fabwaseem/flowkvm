@@ -19,6 +19,7 @@ pub mod session;
 pub mod status;
 pub mod store;
 pub mod sync;
+pub mod transfer;
 
 #[cfg(test)]
 mod loopback_tests;

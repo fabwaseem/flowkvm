@@ -21,6 +21,8 @@ on the laptop. Only input events travel over the network — no video.
   DPAPI-protected keys, no inbound injection endpoint on the laptop.
 * **Never a stuck key**: ownership-at-press routing, state snapshots, watchdog, release-all on
   every disconnect path, emergency hotkey (Ctrl+Alt+Shift+F12).
+* **Shared clipboard**: copy text, screenshots, pictures and whole files or folders on one PC and
+  paste them on the other. Files travel on their own encrypted connection, so typing never lags.
 * **Multi-monitor aware**: any arrangement, negative coordinates, mixed resolutions and DPI,
   visual arrangement editor with per-edge enable/disable.
 * **Measured**: live p50/p95/p99 for every pipeline stage; benchmark tool for 125–8000 Hz.
@@ -43,6 +45,10 @@ controlled is decided by how you connect them; FlowKVM switches roles automatica
 
 The engine keeps running when the window is closed (tray icon). Tray → Emergency release, **Release control** in
 the sidebar or the hotkey (Ctrl+Alt+Shift+F12) always returns control to the main PC.
+
+## Roadmap
+
+What's next (switch hotkeys, code signing, macOS and Linux, and more): see [ROADMAP.md](ROADMAP.md).
 
 ## Updates
 

@@ -58,6 +58,29 @@ pub struct HookStats {
     pub max_callback_us: u64,
 }
 
+/// What the clipboard holds, in the forms FlowKVM can move between PCs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipboardContent {
+    Text(String),
+    /// A picture as PNG, plus any text copied with it (spreadsheets put both on the clipboard).
+    Image {
+        png: Vec<u8>,
+        text: Option<String>,
+    },
+    /// Files and folders (Explorer "Copy").
+    Files(Vec<std::path::PathBuf>),
+}
+
+/// What [`ClipboardContent`] reading may return, and how big it may be.
+#[derive(Debug, Clone, Copy)]
+pub struct ClipLimits {
+    pub max_text_bytes: usize,
+    /// Largest PNG to produce; bigger pictures are skipped.
+    pub max_image_bytes: usize,
+    pub images: bool,
+    pub files: bool,
+}
+
 /// Events from the system-events window thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SysEvent {

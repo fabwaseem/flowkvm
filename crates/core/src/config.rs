@@ -102,8 +102,15 @@ impl Default for InputConfig {
 #[serde(default)]
 pub struct ClipboardConfig {
     pub enabled: bool,
+    /// Largest text shared, in bytes.
     pub max_bytes: usize,
     pub debounce_ms: u64,
+    /// Share pictures (screenshots, copied images). Needs FlowKVM 0.3+ on both PCs.
+    pub images: bool,
+    /// Share copied files and folders. Needs FlowKVM 0.3+ on both PCs.
+    pub files: bool,
+    /// Largest picture or set of files sent or accepted, in megabytes.
+    pub max_transfer_mb: u64,
 }
 
 impl Default for ClipboardConfig {
@@ -112,6 +119,9 @@ impl Default for ClipboardConfig {
             enabled: true,
             max_bytes: 256 * 1024,
             debounce_ms: 150,
+            images: true,
+            files: true,
+            max_transfer_mb: 1024,
         }
     }
 }
@@ -193,6 +203,9 @@ impl Config {
         }
         if self.network.watchdog_ms < self.network.heartbeat_ms * 2 {
             return Err("watchdog must be at least 2 heartbeats".into());
+        }
+        if self.clipboard.max_transfer_mb == 0 || self.clipboard.max_transfer_mb > 64 * 1024 {
+            return Err("file sharing limit must be between 1 MB and 64 GB".into());
         }
         if self.clipboard.max_bytes > flowkvm_protocol::MAX_CLIPBOARD_BYTES {
             return Err("clipboard limit too large".into());

@@ -86,6 +86,8 @@ struct Inner {
     beacon: tokio::sync::watch::Sender<Beacon>,
     /// Discovery listener + announcer + beacon keeper (independent of the role service).
     discovery_tasks: Mutex<Vec<JoinHandle<()>>>,
+    /// Pictures and files on the shared clipboard (lives across role switches).
+    transfers: Arc<crate::transfer::Transfers>,
 }
 
 pub struct Engine {
@@ -129,6 +131,12 @@ pub struct StatusSnapshot {
     pub config_dir: String,
     /// Wi-Fi adapters in low-latency mode right now (empty when off or not on Wi-Fi).
     pub wifi_low_latency: Vec<String>,
+    /// Recent picture/file transfers (newest first).
+    pub transfers: Vec<crate::transfer::TransferView>,
+    /// PCs that can exchange pictures and files with this one right now.
+    pub transfer_links: usize,
+    /// Where pictures and files received from other PCs are kept.
+    pub received_dir: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
@@ -237,7 +245,12 @@ impl Engine {
             invite: None,
             version: flowkvm_networking::discovery::BEACON_V2,
         };
+        let hub = Arc::new(StatusHub::new(cfg.role));
+        let cfg = Arc::new(RwLock::new(cfg));
+        let transfers =
+            crate::transfer::Transfers::new(opts.platform.clone(), hub.clone(), cfg.clone());
         let inner = Arc::new(Inner {
+            transfers,
             discovered: Default::default(),
             invites: Default::default(),
             beacon: tokio::sync::watch::channel(beacon).0,
@@ -245,8 +258,8 @@ impl Engine {
             rt: rt.handle().clone(),
             config_path,
             store,
-            hub: Arc::new(StatusHub::new(cfg.role)),
-            cfg: Arc::new(RwLock::new(cfg)),
+            hub,
+            cfg,
             platform: opts.platform.clone(),
             router_shared: Arc::new(RouterShared::default()),
             service: Mutex::new(None),
@@ -698,6 +711,9 @@ impl Engine {
             emergency_hotkey: cfg.input.emergency_hotkey.clone(),
             config_dir: i.store.dir().display().to_string(),
             wifi_low_latency: i.hub.wifi_low_latency.read().clone(),
+            transfers: i.transfers.views(),
+            transfer_links: i.transfers.link_count(),
+            received_dir: i.transfers.inbox().display().to_string(),
         }
     }
 
@@ -1185,6 +1201,7 @@ impl Inner {
             clipboard: ClipboardSync::default(),
             epoch: self.epoch,
             name: self.name(),
+            transfers: self.transfers.clone(),
         });
         ctx.set_host_monitors(self.platform.monitors());
         let bind_ip: Ipv4Addr = cfg
@@ -1243,6 +1260,7 @@ impl Inner {
             epoch: self.epoch,
             name: self.name(),
             paused: std::sync::atomic::AtomicBool::new(false),
+            transfers: self.transfers.clone(),
         });
         *self.hub.local_monitors.write() = self.platform.monitors();
         let mut tasks = Vec::new();
@@ -1409,25 +1427,54 @@ async fn schedule_clipboard(inner: Arc<Inner>) {
     let platform = inner.platform.clone();
     let i2 = inner.clone();
     let _ = tokio::task::spawn_blocking(move || {
-        let svc = i2.service.lock();
-        match &*svc {
-            Some(Service::Host { ctx, .. }) => {
-                if ctx.clipboard.debounce_generation.load(Relaxed) != sync_gen {
-                    return;
+        use flowkvm_input_windows::ClipboardContent;
+        let current = || {
+            let svc = i2.service.lock();
+            match &*svc {
+                Some(Service::Host { ctx, .. }) => {
+                    ctx.clipboard.debounce_generation.load(Relaxed) == sync_gen
                 }
-                if let Some(t) = ctx.clipboard.local_changed(&*platform, max) {
-                    crate::host::on_local_clipboard(ctx, t);
+                Some(Service::Client { ctx, .. }) => {
+                    ctx.clipboard.debounce_generation.load(Relaxed) == sync_gen
                 }
+                None => false,
             }
-            Some(Service::Client { ctx, .. }) => {
-                if ctx.clipboard.debounce_generation.load(Relaxed) != sync_gen {
-                    return;
+        };
+        if !current() {
+            return; // a newer change is pending
+        }
+        let mut limits = i2.transfers.limits();
+        limits.max_text_bytes = max;
+        let Some(content) = platform.clipboard_read_content(limits) else {
+            return;
+        };
+        // Text (also the text copied with a picture) goes over the input session: small, and
+        // understood by every FlowKVM version.
+        let text = match &content {
+            ClipboardContent::Text(t) => Some(t.clone()),
+            ClipboardContent::Image { text, .. } => text.clone(),
+            ClipboardContent::Files(_) => None,
+        };
+        if let Some(t) = text {
+            let svc = i2.service.lock();
+            match &*svc {
+                Some(Service::Host { ctx, .. }) => {
+                    if let Some(t) = ctx.clipboard.accept_local_text(t) {
+                        crate::host::on_local_clipboard(ctx, t);
+                    }
                 }
-                if let Some(t) = ctx.clipboard.local_changed(&*platform, max) {
-                    ctx.send_control(Control::Clipboard(t));
+                Some(Service::Client { ctx, .. }) => {
+                    if let Some(t) = ctx.clipboard.accept_local_text(t) {
+                        ctx.send_control(Control::Clipboard(t));
+                    }
                 }
+                None => {}
             }
-            None => {}
+        }
+        // Pictures and files: second connection (peers 0.3+). Folder walking happens here,
+        // outside the service lock.
+        if !matches!(content, ClipboardContent::Text(_)) && i2.transfers.link_count() > 0 {
+            i2.transfers.share_local(content);
         }
     })
     .await;

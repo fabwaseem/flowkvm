@@ -142,6 +142,23 @@ export interface StatusSnapshot {
   emergency_hotkey: string;
   config_dir: string;
   wifi_low_latency: string[];
+  transfers: TransferView[];
+  transfer_links: number;
+  received_dir: string;
+}
+
+/** A picture or set of files moving between PCs (crates/core/src/transfer.rs). */
+export interface TransferView {
+  key: string;
+  direction: "send" | "receive";
+  peer: string;
+  kind: "image" | "files";
+  label: string;
+  done: number;
+  total: number;
+  state: "active" | "done" | "cancelled" | "failed";
+  error: string | null;
+  ended_secs_ago: number | null;
 }
 
 export interface HookStats {
@@ -215,7 +232,14 @@ export interface Config {
     lock_while_button_held: boolean;
     mouse_mode: "absolute" | "relative";
   };
-  clipboard: { enabled: boolean; max_bytes: number; debounce_ms: number };
+  clipboard: {
+    enabled: boolean;
+    max_bytes: number;
+    debounce_ms: number;
+    images: boolean;
+    files: boolean;
+    max_transfer_mb: number;
+  };
   app: {
     start_with_windows: boolean;
     minimize_to_tray: boolean;
@@ -303,6 +327,7 @@ export const api = {
   saveLayout: (placements: { id: string; x: number; y: number }[], disabledEdges: DisabledEdge[]) =>
     invoke<void>("save_layout", { placements, disabledEdges }),
   openConfigDir: () => invoke<void>("open_config_dir"),
+  openReceivedDir: () => invoke<void>("open_received_dir"),
   shareStart: () => invoke<ShareState>("share_start"),
   shareStop: () => invoke<void>("share_stop"),
   shareState: () => invoke<ShareState>("get_share_state"),

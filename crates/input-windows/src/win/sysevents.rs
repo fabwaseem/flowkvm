@@ -1,7 +1,7 @@
 //! Hidden top-level window on its own thread receiving display, power, session and clipboard
 //! notifications. Kept separate from the hook thread so slow work never delays input hooks.
 
-use crate::{api_err, write_clipboard_text, SysEvent, WinError, WinResult};
+use crate::{api_err, write_clipboard, ClipboardContent, SysEvent, WinError, WinResult};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use windows::core::w;
@@ -30,7 +30,7 @@ type Callback = Box<dyn Fn(SysEvent) + Send>;
 
 struct State {
     cb: Callback,
-    pending_clip: Arc<Mutex<Option<String>>>,
+    pending_clip: Arc<Mutex<Option<ClipboardContent>>>,
     /// Clipboard sequence number right after our own write (to suppress the echo).
     own_seq: Arc<std::sync::atomic::AtomicU32>,
 }
@@ -42,7 +42,7 @@ thread_local! {
 pub struct SysEventsThread {
     hwnd: isize,
     join: Option<std::thread::JoinHandle<()>>,
-    pending_clip: Arc<Mutex<Option<String>>>,
+    pending_clip: Arc<Mutex<Option<ClipboardContent>>>,
     own_seq: Arc<std::sync::atomic::AtomicU32>,
 }
 
@@ -68,7 +68,12 @@ impl SysEventsThread {
 
     /// Set clipboard text (executed on the window thread, which owns the clipboard).
     pub fn set_clipboard_text(&self, text: String) {
-        *self.pending_clip.lock().unwrap() = Some(text);
+        self.set_clipboard(ClipboardContent::Text(text));
+    }
+
+    /// Set any clipboard content (text, picture or files) on the window thread.
+    pub fn set_clipboard(&self, content: ClipboardContent) {
+        *self.pending_clip.lock().unwrap() = Some(content);
         // SAFETY: posting to a window handle; failure only means the thread exited.
         unsafe {
             let _ = PostMessageW(HWND(self.hwnd as _), WM_SET_CLIPBOARD, WPARAM(0), LPARAM(0));
@@ -135,7 +140,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     .and_then(|st| st.pending_clip.lock().unwrap().take())
             });
             if let Some(t) = text {
-                if write_clipboard_text(hwnd, &t).is_ok() {
+                if write_clipboard(hwnd, &t).is_ok() {
                     let seq = crate::clipboard_sequence();
                     STATE.with(|s| {
                         if let Some(st) = s.borrow().as_ref() {
@@ -156,7 +161,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 fn thread_main(
     cb: Callback,
-    pending_clip: Arc<Mutex<Option<String>>>,
+    pending_clip: Arc<Mutex<Option<ClipboardContent>>>,
     own_seq: Arc<std::sync::atomic::AtomicU32>,
     ready: std::sync::mpsc::Sender<WinResult<isize>>,
 ) {

@@ -3,6 +3,7 @@
 //! Everything in this crate is `cfg(windows)`; on other platforms only the portable type
 //! definitions compile so the rest of the workspace can be type-checked anywhere.
 
+pub mod dib;
 mod types;
 pub use types::*;
 

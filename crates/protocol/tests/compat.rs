@@ -86,7 +86,7 @@ fn header_is_24_bytes_and_type_ids_are_stable() {
         ids,
         vec![
             0x01, 0x02, 0x03, 0x04, 0x10, 0x11, 0x12, 0x13, 0x14, 0x20, 0x21, 0x30, 0x31, 0x40,
-            0x41, 0x42
+            0x41, 0x42, 0x50, 0x51, 0x52, 0x53
         ]
     );
 }
@@ -101,7 +101,56 @@ fn roundtrip_all_messages() {
         nonce: [3; 32],
         name: "LAPTOP-Ü".into(),
         app_version: "0.1.0".into(),
+        purpose: 0,
     }));
+    roundtrip(Message::Hello(Hello {
+        min_version: 1,
+        max_version: 1,
+        role: Role::Client,
+        machine_id: [9; 16],
+        nonce: [3; 32],
+        name: "LAPTOP".into(),
+        app_version: "0.3.0".into(),
+        purpose: PURPOSE_TRANSFER,
+    }));
+    roundtrip(Message::ClipOffer(ClipOffer {
+        id: 77,
+        kind: ClipKind::Files,
+        total: 12345,
+        text: String::new(),
+        entries: vec![
+            ClipEntry {
+                path: "Photos".into(),
+                size: 0,
+                dir: true,
+            },
+            ClipEntry {
+                path: "Photos/ünï cødé.jpg".into(),
+                size: 12345,
+                dir: false,
+            },
+        ],
+    }));
+    roundtrip(Message::ClipOffer(ClipOffer {
+        id: 78,
+        kind: ClipKind::Image,
+        total: 3,
+        text: "cell text".into(),
+        entries: vec![ClipEntry {
+            path: "image.png".into(),
+            size: 3,
+            dir: false,
+        }],
+    }));
+    roundtrip(Message::ClipChunk {
+        id: 77,
+        data: vec![1, 2, 3],
+    });
+    roundtrip(Message::ClipDone { id: 77 });
+    roundtrip(Message::ClipCancel {
+        id: 77,
+        reason: cancel_reason::SUPERSEDED,
+    });
     roundtrip(Message::PairRequest(PairRequest {
         spake_msg: vec![1, 2, 3, 4, 5],
         name: "laptop".into(),
@@ -364,4 +413,43 @@ fn key_slots() {
         extended: false,
     };
     assert_eq!(media.slot(), KeySlot::Vk(0xB3));
+}
+
+/// The input-session Hello stays byte-identical to 0.2 (no purpose byte), so older peers keep
+/// accepting it; a transfer Hello adds exactly one trailing byte.
+#[test]
+fn hello_purpose_byte_only_for_transfer_connections() {
+    let mut h = Hello {
+        min_version: 1,
+        max_version: 1,
+        role: Role::Client,
+        machine_id: [1; 16],
+        nonce: [2; 32],
+        name: "PC".into(),
+        app_version: "0.3.0".into(),
+        purpose: 0,
+    };
+    let plain = encode(0, 0, &Message::Hello(h.clone()));
+    h.purpose = PURPOSE_TRANSFER;
+    let transfer = encode(0, 0, &Message::Hello(h));
+    assert_eq!(transfer.len(), plain.len() + 1);
+    assert_eq!(*transfer.last().unwrap(), PURPOSE_TRANSFER);
+}
+
+#[test]
+fn clip_offer_limits_are_enforced() {
+    let mut bytes = encode(
+        0,
+        0,
+        &Message::ClipOffer(ClipOffer {
+            id: 1,
+            kind: ClipKind::Files,
+            total: 0,
+            text: String::new(),
+            entries: vec![],
+        }),
+    );
+    // Corrupt the kind byte (header 24 + id 8).
+    bytes[24 + 8] = 9;
+    assert!(decode_from_slice(&bytes).is_err());
 }

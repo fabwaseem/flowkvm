@@ -85,6 +85,8 @@ pub struct HandshakeOk {
     pub session_id: u64,
     pub peer: Peer,
     pub peer_version: String,
+    /// Connection purpose sent by the client (0 = input session, 1 = transfer connection).
+    pub purpose: u8,
     pub newly_paired: bool,
 }
 
@@ -128,7 +130,7 @@ async fn send_error<W: AsyncWrite + Unpin>(w: &mut FrameWriter<W>, code: u16, ms
         .await;
 }
 
-fn hello(role: Role, machine_id: [u8; 16], nonce: [u8; 32], name: &str) -> Message {
+fn hello(role: Role, machine_id: [u8; 16], nonce: [u8; 32], name: &str, purpose: u8) -> Message {
     Message::Hello(Hello {
         min_version: MIN_PROTOCOL_VERSION,
         max_version: PROTOCOL_VERSION,
@@ -137,6 +139,7 @@ fn hello(role: Role, machine_id: [u8; 16], nonce: [u8; 32], name: &str) -> Messa
         nonce,
         name: name.into(),
         app_version: APP_VERSION.into(),
+        purpose,
     })
 }
 
@@ -183,7 +186,7 @@ where
         return Err(HandshakeError::WrongRole);
     }
     let nonce_h = random_bytes::<32>();
-    w.send(&hello(Role::Host, store.machine_id, nonce_h, my_name))
+    w.send(&hello(Role::Host, store.machine_id, nonce_h, my_name, 0))
         .await?;
 
     let mut newly_paired = false;
@@ -282,6 +285,7 @@ where
         session_id,
         peer,
         peer_version: ch.app_version,
+        purpose: ch.purpose,
         newly_paired,
     })
 }
@@ -301,10 +305,36 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    client_handshake_for(r, w, peer_fp, store, pairing_code, my_name, timeout, 0).await
+}
+
+/// Client side with an explicit connection purpose. A non-zero purpose adds a byte to HELLO
+/// that hosts older than 0.3 reject, so only use it with hosts known to be 0.3+.
+#[allow(clippy::too_many_arguments)]
+pub async fn client_handshake_for<R, W>(
+    r: &mut FrameReader<R>,
+    w: &mut FrameWriter<W>,
+    peer_fp: &Fingerprint,
+    store: &Store,
+    pairing_code: Option<&str>,
+    my_name: &str,
+    timeout: Duration,
+    purpose: u8,
+) -> Result<HandshakeOk, HandshakeError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     let my_fp = store.identity.fingerprint;
     let nonce_c = random_bytes::<32>();
-    w.send(&hello(Role::Client, store.machine_id, nonce_c, my_name))
-        .await?;
+    w.send(&hello(
+        Role::Client,
+        store.machine_id,
+        nonce_c,
+        my_name,
+        purpose,
+    ))
+    .await?;
     let hh = match read(r, timeout).await? {
         Message::Hello(h) => h,
         m => return Err(HandshakeError::Unexpected(format!("{:?}", m.msg_type()))),
@@ -380,6 +410,7 @@ where
         session_id: a.session_id,
         peer,
         peer_version: hh.app_version,
+        purpose,
         newly_paired,
     })
 }
