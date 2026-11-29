@@ -230,7 +230,7 @@ impl Harness {
             platform: Arc::new(FakePlatform::new(vec![mon(o.client_monitor)])),
             inject: injector.sender(),
             inject_stats: injector.stats.clone(),
-            discovered: Mutex::new(Default::default()),
+            discovered: Default::default(),
             kick: tokio::sync::Notify::new(),
             pending_pair: Mutex::new(Some(PendingPair { code, target: None })),
             control: Mutex::new(None),

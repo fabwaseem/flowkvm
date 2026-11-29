@@ -14,13 +14,13 @@
       {
         "label": "main",
         "title": "FlowKVM",
-        "width": 1200,
-        "height": 780,
-        "minWidth": 980,
-        "minHeight": 640,
+        "width": 1120,
+        "height": 760,
+        "minWidth": 900,
+        "minHeight": 620,
         "center": true,
         "visible": false,
-        "backgroundColor": "#121212"
+        "transparent": true
       }
     ],
     "security": {

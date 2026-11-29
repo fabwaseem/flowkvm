@@ -245,6 +245,7 @@ impl Platform for FakePlatform {
             name: "TEST".into(),
             os: "test".into(),
             elevated: false,
+            portable: false,
         }
     }
     fn clipboard_read(&self, _max: usize) -> Option<String> {

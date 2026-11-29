@@ -1,5 +1,5 @@
 ; FlowKVM NSIS hooks: Windows Defender Firewall rules.
-; The host needs inbound TCP 47800; the client needs inbound UDP 47801 (discovery beacons).
+; Every PC needs inbound TCP 47800 (when sharing its keyboard) and UDP 47801 (discovery beacons).
 ; Rules are scoped to the FlowKVM executable and to private/domain networks only.
 ; Adding rules needs elevation; on a per-user install without elevation this silently fails
 ; and Windows shows its normal firewall prompt on first use instead.

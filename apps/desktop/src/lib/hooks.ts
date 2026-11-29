@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type EngineEvent, type StatusSnapshot } from "./api";
+import { api, errorText, type Config, type EngineEvent, type StatusSnapshot } from "./api";
 
 /** Poll a command while the window is visible. */
 export function usePoll<T>(fn: () => Promise<T>, intervalMs: number) {
@@ -13,7 +13,7 @@ export function usePoll<T>(fn: () => Promise<T>, intervalMs: number) {
       setData(await fnRef.current());
       setError(null);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   }, []);
   useEffect(() => {
@@ -31,28 +31,70 @@ export interface Toast {
   kind: "info" | "error" | "success";
   text: string;
 }
+export type Push = (kind: Toast["kind"], text: string) => void;
+
+/** Subscribe to engine events for the lifetime of a component. */
+export function useEngineEvent(cb: (e: EngineEvent) => void) {
+  const ref = useRef(cb);
+  ref.current = cb;
+  useEffect(() => {
+    const un = listen<EngineEvent>("engine-event", (e) => ref.current(e.payload));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+}
 
 /** Engine status (1 s poll + immediate refresh on engine events) and toast notifications. */
 export function useEngine() {
   const status = usePoll<StatusSnapshot>(api.status, 1000);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextId = useRef(1);
-  const push = useCallback((kind: Toast["kind"], text: string) => {
-    const id = nextId.current++;
-    setToasts((t) => [...t.slice(-3), { id, kind, text }]);
-    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5000);
-  }, []);
+  const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const push = useCallback<Push>(
+    (kind, text) => {
+      const id = nextId.current++;
+      setToasts((t) => [...t.filter((x) => x.text !== text).slice(-2), { id, kind, text }]);
+      window.setTimeout(() => dismiss(id), kind === "error" ? 8000 : 4500);
+    },
+    [dismiss],
+  );
+  useEngineEvent((ev) => {
+    status.refresh();
+    if (ev.type === "notice") push("info", ev.message);
+  });
+  return { status: status.data, refresh: status.refresh, toasts, push, dismiss };
+}
+
+/**
+ * Settings that apply as soon as they change (Windows convention: no Save button).
+ * Updates are optimistic; a rejected change is rolled back with an error toast.
+ */
+export function useConfig(push: Push, onSaved?: () => void) {
+  const [cfg, setCfg] = useState<Config | null>(null);
+  const saving = useRef(Promise.resolve());
   useEffect(() => {
-    const un = listen<EngineEvent>("engine-event", (e) => {
-      const ev = e.payload;
-      status.refresh();
-      if (ev.type === "error") push("error", ev.message);
-      if (ev.type === "notice") push("info", ev.message);
-      if (ev.type === "paired") push("success", `Paired with ${ev.name}`);
-    });
-    return () => {
-      un.then((f) => f());
-    };
-  }, [push, status.refresh]);
-  return { status: status.data, refresh: status.refresh, toasts, push };
+    api.config().then(setCfg).catch((e) => push("error", errorText(e)));
+  }, [push]);
+  const update = useCallback(
+    (mutate: (c: Config) => void) => {
+      setCfg((prev) => {
+        if (!prev) return prev;
+        const next = structuredClone(prev);
+        mutate(next);
+        saving.current = saving.current.then(async () => {
+          try {
+            await api.saveConfig(next);
+            onSaved?.();
+          } catch (e) {
+            push("error", errorText(e));
+            setCfg(await api.config());
+          }
+        });
+        return next;
+      });
+    },
+    [push, onSaved],
+  );
+  return { cfg, update, reload: () => api.config().then(setCfg) };
 }

@@ -54,13 +54,40 @@ export interface SessionView {
   client_stats: ClientStats;
 }
 
-export interface DiscoveredView {
+export type DeviceKind = "desktop" | "laptop";
+export type InviteKind = "offer" | "request";
+
+/** Another FlowKVM PC on the network. */
+export interface NearbyView {
   machine_id: string;
   name: string;
   address: string;
   fingerprint: string;
-  paired: boolean;
+  role: Role;
+  device: DeviceKind;
+  sessions: number;
+  online: boolean;
   seen_secs_ago: number;
+  paired: boolean;
+  connected: boolean;
+  legacy: boolean;
+}
+
+/** A PC asking to connect with this one. */
+export interface InviteView {
+  machine_id: string;
+  name: string;
+  device: DeviceKind;
+  kind: InviteKind;
+  nonce: number;
+  answers_ours: boolean;
+}
+
+export interface OutgoingView {
+  machine_id: string;
+  name: string;
+  kind: InviteKind;
+  expires_in_secs: number;
 }
 
 export interface PeerView {
@@ -100,7 +127,10 @@ export interface StatusSnapshot {
   control_is_local: boolean;
   peers: PeerView[];
   sessions: SessionView[];
-  discovered: DiscoveredView[];
+  device: DeviceKind;
+  nearby: NearbyView[];
+  invites: InviteView[];
+  outgoing: OutgoingView | null;
   pairing: PairingView | null;
   pairing_in_progress: boolean;
   uptime_secs: number;
@@ -222,6 +252,7 @@ export type EngineEvent =
   | { type: "status" }
   | { type: "control_changed"; owner: string; reason: string }
   | { type: "paired"; name: string }
+  | { type: "invite"; name: string; kind: InviteKind }
   | { type: "error"; message: string }
   | { type: "notice"; message: string };
 
@@ -234,6 +265,13 @@ export const api = {
   startPairing: () => invoke<PairingView>("start_pairing"),
   cancelPairing: () => invoke<void>("cancel_pairing"),
   pairWith: (code: string, target: string | null) => invoke<void>("pair_with", { code, target }),
+  connectDevice: (machineId: string, shareFromHere: boolean) =>
+    invoke<PairingView | null>("connect_device", { machineId, shareFromHere }),
+  cancelConnect: () => invoke<void>("cancel_connect"),
+  acceptInvite: (machineId: string, code: string | null) =>
+    invoke<PairingView | null>("accept_invite", { machineId, code }),
+  declineInvite: (machineId: string) => invoke<void>("decline_invite", { machineId }),
+  uiInfo: () => invoke<{ mica: boolean }>("ui_info"),
   unpair: (machineId: string) => invoke<void>("unpair", { machineId }),
   disconnect: () => invoke<void>("disconnect"),
   reconnect: () => invoke<void>("reconnect"),

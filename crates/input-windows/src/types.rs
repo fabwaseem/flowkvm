@@ -74,6 +74,8 @@ pub struct MachineInfo {
     pub name: String,
     pub os: String,
     pub elevated: bool,
+    /// Has a system battery (laptop/tablet). Used to show the right device icon.
+    pub portable: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]

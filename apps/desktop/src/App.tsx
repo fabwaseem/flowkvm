@@ -1,164 +1,308 @@
 import {
   Activity01Icon,
-  Alert02Icon,
-  DashboardSquare01Icon,
-  DragDropIcon,
-  Link01Icon,
-  Settings02Icon,
+  Home01Icon,
+  LaptopIcon,
+  DashboardSquare02Icon,
+  Settings01Icon,
+  UnavailableIcon,
 } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useState } from "react";
-import lockup from "@/assets/flowkvm-lockup.svg";
-import { StatePill } from "@/components/status";
-import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/primitives";
-import { api, errorText } from "@/lib/api";
-import { useEngine } from "@/lib/hooks";
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ConnectFlowProvider, useConnect } from "@/components/ConnectFlow";
+import { DeviceGlyph } from "@/components/DeviceGlyph";
+import { Button, Dot, Ico, InfoBar, ProgressRing, type Icon } from "@/components/ui/fluent";
+import { api, errorText, type StatusSnapshot } from "@/lib/api";
+import { headline } from "@/lib/describe";
+import { useEngine, useEngineEvent, type Push, type Toast } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { Arrangement } from "@/views/Arrangement";
-import { Dashboard } from "@/views/Dashboard";
 import { Devices } from "@/views/Devices";
 import { Diagnostics } from "@/views/Diagnostics";
+import { Home } from "@/views/Home";
 import { Settings } from "@/views/Settings";
 
-type View = "dashboard" | "arrangement" | "devices" | "diagnostics" | "settings";
+export type View = "home" | "devices" | "layout" | "diagnostics" | "settings";
 
-const NAV: { id: View; label: string; icon: typeof DashboardSquare01Icon }[] = [
-  { id: "dashboard", label: "Dashboard", icon: DashboardSquare01Icon },
-  { id: "arrangement", label: "Arrangement", icon: DragDropIcon },
-  { id: "devices", label: "Devices", icon: Link01Icon },
+const NAV: { id: View; label: string; icon: Icon }[] = [
+  { id: "home", label: "Home", icon: Home01Icon },
+  { id: "devices", label: "Devices", icon: LaptopIcon },
+  { id: "layout", label: "Screen layout", icon: DashboardSquare02Icon },
   { id: "diagnostics", label: "Diagnostics", icon: Activity01Icon },
-  { id: "settings", label: "Settings", icon: Settings02Icon },
+  { id: "settings", label: "Settings", icon: Settings01Icon },
 ];
 
-export default function App() {
-  const [view, setView] = useState<View>("dashboard");
-  const { status, refresh, toasts, push } = useEngine();
-  const [updateVersion, setUpdateVersion] = useState<string | null>(null);
-  useEffect(() => {
-    const un = listen<{ version: string }>("update-available", (e) => setUpdateVersion(e.payload.version));
-    return () => {
-      un.then((f) => f());
-    };
-  }, []);
+const TITLES: Record<View, string> = {
+  home: "Home",
+  devices: "Devices",
+  layout: "Screen layout",
+  diagnostics: "Diagnostics",
+  settings: "Settings",
+};
 
-  const toggleSharing = async (on: boolean) => {
+export default function App() {
+  const [view, setView] = useState<View>("home");
+  const { status, refresh, toasts, push, dismiss } = useEngine();
+
+  useNativeFeel();
+
+  return (
+    <ConnectFlowProvider status={status} refresh={refresh} onArrange={() => setView("layout")}>
+      <ErrorToasts push={push} />
+      <div className="flex h-full">
+        <Sidebar view={view} setView={setView} status={status} refresh={refresh} push={push} />
+        <main className="relative min-w-0 flex-1 overflow-hidden rounded-tl-[var(--radius-overlay)] border-t border-l border-layer-stroke bg-layer">
+          <div className="h-full overflow-y-auto [scrollbar-gutter:stable]">
+            <div key={view} className="anim-page mx-auto max-w-[1060px] px-10 pt-7 pb-12">
+              <h1 className="mb-6 text-title">{TITLES[view]}</h1>
+              <UpdateBar onOpen={() => setView("settings")} hidden={view === "settings"} />
+              <ErrorBoundary>
+                {!status ? (
+                  <div className="flex items-center gap-3 text-fg-2">
+                    <ProgressRing size={20} /> Starting FlowKVM…
+                  </div>
+                ) : view === "home" ? (
+                  <Home status={status} refresh={refresh} push={push} onNavigate={setView} />
+                ) : view === "devices" ? (
+                  <Devices status={status} refresh={refresh} push={push} />
+                ) : view === "layout" ? (
+                  <Arrangement status={status} push={push} />
+                ) : view === "diagnostics" ? (
+                  <Diagnostics status={status} />
+                ) : (
+                  <Settings status={status} refresh={refresh} push={push} />
+                )}
+              </ErrorBoundary>
+            </div>
+          </div>
+        </main>
+      </div>
+      <Toasts toasts={toasts} dismiss={dismiss} />
+    </ConnectFlowProvider>
+  );
+}
+
+/* ───────────────────────────── Sidebar ───────────────────────────── */
+
+function Sidebar({
+  view,
+  setView,
+  status,
+  refresh,
+  push,
+}: {
+  view: View;
+  setView: (v: View) => void;
+  status: StatusSnapshot | null;
+  refresh: () => void;
+  push: Push;
+}) {
+  const h = status ? headline(status) : null;
+  const release = async () => {
     try {
-      await api.setSharing(on);
+      await api.emergencyRelease();
       refresh();
     } catch (e) {
       push("error", errorText(e));
     }
   };
-
   return (
-    <div className="flex h-full">
-      <aside className="flex w-[200px] shrink-0 flex-col border-r bg-card">
-        <div className="flex h-14 items-center px-4">
-          <img src={lockup} alt="FlowKVM" className="h-7 w-auto" draggable={false} />
+    <nav className="flex w-[272px] shrink-0 flex-col px-2 pt-1 pb-3" aria-label="Main">
+      {/* This PC */}
+      <div className="mx-1 mb-3 flex items-center gap-3 rounded-[var(--radius-card)] px-2 py-3">
+        <div className="flex h-14 w-16 items-center justify-center">
+          {status && <DeviceGlyph kind={status.device} size={60} active={status.role === "host" ? status.control_is_local : false} />}
         </div>
-        <nav className="flex flex-col gap-0.5 px-2">
-          {NAV.map((n) => (
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-body-strong">{status?.machine_name ?? "FlowKVM"}</div>
+          {h && (
+            <div className="mt-0.5 flex items-center gap-1.5 text-caption text-fg-2">
+              <Dot tone={h.tone} pulse={h.tone === "warning"} />
+              <span className="truncate">{h.title}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-0.5" role="tablist" aria-orientation="vertical">
+        {NAV.map((n) => {
+          const selected = view === n.id;
+          return (
             <button
               key={n.id}
+              role="tab"
+              aria-selected={selected}
               onClick={() => setView(n.id)}
               className={cn(
-                "flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors",
-                view === n.id
-                  ? "bg-accent text-foreground"
-                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                "relative flex h-9 items-center gap-3.5 rounded-[var(--radius-control)] px-3 text-body transition-colors",
+                selected ? "bg-subtle-hover" : "hover:bg-subtle-hover active:bg-subtle-press",
               )}
             >
-              <HugeiconsIcon
-                icon={n.icon}
-                size={16}
-                strokeWidth={1.6}
-                className={view === n.id ? "text-lime" : undefined}
+              <span
+                className={cn(
+                  "absolute top-1/2 left-0 w-[3px] -translate-y-1/2 rounded-full bg-accent transition-all duration-200",
+                  selected ? "h-4 opacity-100" : "h-2 opacity-0",
+                )}
               />
+              <Ico icon={n.icon} size={18} strokeWidth={1.6} className={selected ? "text-accent-text" : "text-fg"} />
               {n.label}
             </button>
-          ))}
-        </nav>
-        <div className="mt-auto space-y-1 border-t px-4 py-3 text-[11px] text-subtle">
-          <div className="truncate text-muted-foreground">{status?.machine_name ?? "…"}</div>
-          <div>
-            {status ? (status.role === "host" ? "Host · shares input" : "Client · receives input") : ""}
-          </div>
-          <div>v{status?.app_version ?? ""}</div>
-        </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b px-5">
-          <h1 className="font-display text-[15px] font-semibold capitalize">{view}</h1>
-          <div className="ml-auto flex items-center gap-3">
-            {status && <StatePill state={status.state} />}
-            {status?.role === "host" && (
-              <label className="flex h-7 items-center gap-2 rounded-md border border-border-strong bg-elevated px-2.5 text-xs">
-                <span className="text-muted-foreground">Sharing</span>
-                <Switch checked={status.sharing_enabled} onCheckedChange={toggleSharing} />
-              </label>
-            )}
-            <Button
-              variant="destructive"
-              size="sm"
-              title={status ? `Emergency release (${status.emergency_hotkey})` : "Emergency release"}
-              onClick={async () => {
-                await api.emergencyRelease();
-                refresh();
-              }}
-            >
-              <HugeiconsIcon icon={Alert02Icon} size={14} strokeWidth={1.8} />
-              Release
-            </Button>
-          </div>
-        </header>
-
-        {updateVersion && view !== "settings" && (
-          <div className="flex items-center gap-3 border-b border-lime/30 bg-lime/[0.06] px-5 py-2 text-[13px]">
-            <span>
-              FlowKVM <span className="font-medium text-lime">{updateVersion}</span> is available.
-            </span>
-            <Button size="sm" className="ml-auto" onClick={() => setView("settings")}>
-              Update
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setUpdateVersion(null)}>
-              Later
-            </Button>
-          </div>
-        )}
-        <main className="min-h-0 flex-1 overflow-y-auto p-5">
-          {!status ? (
-            <div className="text-muted-foreground">Starting engine…</div>
-          ) : view === "dashboard" ? (
-            <Dashboard status={status} onNavigate={setView} />
-          ) : view === "arrangement" ? (
-            <Arrangement status={status} push={push} />
-          ) : view === "devices" ? (
-            <Devices status={status} refresh={refresh} push={push} />
-          ) : view === "diagnostics" ? (
-            <Diagnostics status={status} />
-          ) : (
-            <Settings status={status} refresh={refresh} push={push} />
-          )}
-        </main>
+          );
+        })}
       </div>
 
-      <div className="pointer-events-none fixed right-4 bottom-4 flex w-[340px] flex-col gap-2">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className={cn(
-              "pointer-events-auto rounded-md border bg-elevated px-3 py-2.5 text-[13px] shadow-lg shadow-black/40",
-              t.kind === "error" && "border-destructive/50",
-              t.kind === "success" && "border-lime/50",
-            )}
+      <div className="mt-auto space-y-1">
+        <button
+          onClick={release}
+          title={status ? `Return the pointer to this PC and release all keys (${status.emergency_hotkey})` : undefined}
+          className="flex h-9 w-full items-center gap-3.5 rounded-[var(--radius-control)] px-3 text-body text-fg-2 transition-colors hover:bg-subtle-hover hover:text-fg"
+        >
+          <Ico icon={UnavailableIcon} size={18} strokeWidth={1.6} />
+          <span className="flex-1 truncate text-left whitespace-nowrap">Release control</span>
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+/* ───────────────────────────── Update banner ───────────────────────────── */
+
+function UpdateBar({ onOpen, hidden }: { onOpen: () => void; hidden: boolean }) {
+  const [version, setVersion] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    const un = listen<{ version: string }>("update-available", (e) => setVersion(e.payload.version));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+  if (!version || dismissed || hidden) return null;
+  return (
+    <InfoBar
+      severity="info"
+      title="Update available"
+      className="mb-5"
+      onClose={() => setDismissed(true)}
+      action={
+        <Button size="compact" variant="accent" onClick={onOpen}>
+          Install {version}
+        </Button>
+      }
+    >
+      FlowKVM {version} is ready to install.
+    </InfoBar>
+  );
+}
+
+/* ───────────────────────────── Notifications ───────────────────────────── */
+
+/** Engine errors as toasts, except while the connect dialog shows them itself. */
+function ErrorToasts({ push }: { push: Push }) {
+  const { busy } = useConnect();
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  useEngineEvent((ev) => {
+    if (ev.type === "error" && !busyRef.current) push("error", ev.message);
+  });
+  return null;
+}
+
+function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) => void }) {
+  return (
+    <div className="pointer-events-none fixed right-5 bottom-5 z-30 flex w-[380px] flex-col gap-2" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} className="anim-toast pointer-events-auto rounded-[var(--radius-card)] bg-flyout shadow-flyout">
+          <InfoBar
+            severity={t.kind === "error" ? "error" : t.kind === "success" ? "success" : "info"}
+            onClose={() => dismiss(t.id)}
+            className="border-0"
           >
             {t.text}
-          </div>
-        ))}
-      </div>
+          </InfoBar>
+        </div>
+      ))}
     </div>
   );
+}
+
+/* ───────────────────────────── Native behaviour ───────────────────────────── */
+
+/** Behave like a desktop app, not a web page. */
+function useNativeFeel() {
+  const apply = useCallback(async () => {
+    try {
+      const info = await api.uiInfo();
+      document.documentElement.classList.toggle("mica", info.mica);
+    } catch {
+      /* not in Tauri */
+    }
+  }, []);
+  useEffect(() => {
+    apply();
+    const noMenu = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (!t.closest("input, textarea, .selectable")) e.preventDefault();
+    };
+    const keys = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      const blocked =
+        (!import.meta.env.DEV && (k === "f5" || ((e.ctrlKey || e.metaKey) && k === "r"))) ||
+        ((e.ctrlKey || e.metaKey) && ["p", "f", "g", "u", "j", "s"].includes(k)) ||
+        k === "f3" ||
+        k === "f7" ||
+        (e.altKey && (k === "arrowleft" || k === "arrowright"));
+      if (blocked) e.preventDefault();
+    };
+    const noDrop = (e: DragEvent) => e.preventDefault();
+    window.addEventListener("contextmenu", noMenu);
+    window.addEventListener("keydown", keys);
+    window.addEventListener("dragover", noDrop);
+    window.addEventListener("drop", noDrop);
+    return () => {
+      window.removeEventListener("contextmenu", noMenu);
+      window.removeEventListener("keydown", keys);
+      window.removeEventListener("dragover", noDrop);
+      window.removeEventListener("drop", noDrop);
+    };
+  }, [apply]);
+}
+
+export class ErrorBoundary extends Component<{ children: ReactNode; root?: boolean }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error && this.props.root)
+      return (
+        <div className="flex h-full items-center justify-center p-10">
+          <InfoBar
+            severity="error"
+            title="FlowKVM hit a problem"
+            className="max-w-[560px]"
+            action={
+              <Button size="compact" onClick={() => window.location.reload()}>
+                Reload
+              </Button>
+            }
+          >
+            {this.state.error.message}. Input sharing keeps running; reloading only restarts this window.
+          </InfoBar>
+        </div>
+      );
+    if (this.state.error)
+      return (
+        <InfoBar
+          severity="error"
+          title="This page hit a problem"
+          action={
+            <Button size="compact" onClick={() => this.setState({ error: null })}>
+              Retry
+            </Button>
+          }
+        >
+          {this.state.error.message}
+        </InfoBar>
+      );
+    return this.props.children;
+  }
 }

@@ -25,10 +25,24 @@ pub enum ConnState {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EngineEvent {
     Status,
-    ControlChanged { owner: String, reason: String },
-    Paired { name: String },
-    Error { message: String },
-    Notice { message: String },
+    ControlChanged {
+        owner: String,
+        reason: String,
+    },
+    Paired {
+        name: String,
+    },
+    /// Another PC asks to connect with this one (show the window and the prompt).
+    Invite {
+        name: String,
+        kind: flowkvm_networking::discovery::InviteKind,
+    },
+    Error {
+        message: String,
+    },
+    Notice {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -96,7 +96,20 @@ pub fn machine_info() -> MachineInfo {
         name: machine_name(),
         os: os_description(),
         elevated: is_elevated(),
+        portable: has_battery(),
     }
+}
+
+/// True when Windows reports a system battery (laptops, tablets).
+fn has_battery() -> bool {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut st = SYSTEM_POWER_STATUS::default();
+    // SAFETY: valid out pointer.
+    if unsafe { GetSystemPowerStatus(&mut st) }.is_err() {
+        return false;
+    }
+    // 128 = no system battery, 255 = unknown status.
+    st.BatteryFlag != 128 && st.BatteryFlag != 255
 }
 
 fn ft_us(ft: &FILETIME) -> u64 {

@@ -29,7 +29,7 @@ tools/protocol-test    flowkvm-protocol-test: round trip, fuzz, throughput
 ```powershell
 cargo fmt --all
 cargo clippy --workspace --all-targets      # must be warning-free
-cargo test --workspace                       # 91 tests incl. TLS loopback end-to-end
+cargo test --workspace                       # incl. TLS loopback end-to-end
 ```
 
 UI:
@@ -41,11 +41,23 @@ npx tauri dev          # hot-reloading app (engine runs for real: hooks are inst
 npx tauri build        # release exe + NSIS installer in target/release/bundle/nsis
 ```
 
-Use a throwaway data folder while developing so you don't touch your real pairing:
+The easy way, safe next to an installed FlowKVM (own app id, data folder `%APPDATA%\FlowKVM-dev`
+and ports 47810/47811):
 
 ```powershell
-$env:FLOWKVM_HOME = "$env:TEMP\flowkvm-dev"
+./scripts/dev.ps1
 ```
+
+To try the connect flow on one PC, run a headless second instance in another terminal. It shows
+up in the dev app as `TEST-PEER` and takes commands (`nearby`, `connect YOUR-PC share|receive`,
+`accept NAME CODE`, `decline NAME`, `quit`); its own sharing is off so it never takes your input:
+
+```powershell
+./scripts/peer.ps1
+```
+
+Both set `FLOWKVM_SHARED_DISCOVERY=1`, a development-only switch that lets two instances on one
+PC share the discovery port. `FLOWKVM_HOME` selects any other data folder.
 
 `FLOWKVM_LOG_STDERR=1` mirrors logs to the console. Logs live in `%APPDATA%\FlowKVM\logs`.
 

@@ -1,55 +1,205 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:is(.dark *));
+/*
+ * FlowKVM desktop design tokens. Modelled on Windows 11 (Fluent) materials so the app feels
+ * native: Mica window backdrop, translucent layers and cards, 4 px control radius, Segoe UI
+ * Variable type ramp. Brand: the lime accent. Light and dark follow the system theme.
+ */
+:root {
+  color-scheme: light dark;
 
-/* FlowKVM tokens: charcoal surfaces, off-white type, one lime accent. */
-@theme {
-  --color-background: #121212;
-  --color-foreground: #ededE6;
-  --color-card: #171717;
-  --color-card-foreground: #ededE6;
-  --color-elevated: #1d1d1d;
-  --color-muted: #1f1f1f;
-  --color-muted-foreground: #8e8e87;
-  --color-subtle: #5d5d58;
-  --color-border: #262626;
-  --color-border-strong: #333333;
-  --color-input: #2a2a2a;
-  --color-ring: #cfff1a;
-  --color-primary: #cfff1a;
-  --color-primary-foreground: #121212;
-  --color-secondary: #222222;
-  --color-secondary-foreground: #ededE6;
-  --color-accent: #232323;
-  --color-accent-foreground: #ededE6;
-  --color-destructive: #ff5a4f;
-  --color-warning: #ffb547;
-  --color-lime: #cfff1a;
+  /* Dark (default) */
+  --window: #202020;
+  --layer: rgba(58, 58, 58, 0.3);
+  --layer-stroke: rgba(0, 0, 0, 0.18);
+  --card: rgba(255, 255, 255, 0.051);
+  --card-hover: rgba(255, 255, 255, 0.075);
+  --card-stroke: rgba(0, 0, 0, 0.12);
+  --card-stroke-2: rgba(255, 255, 255, 0.05);
+  --solid: #2c2c2c;
+  --solid-2: #252525;
+  --flyout: #2c2c2c;
+  --smoke: rgba(0, 0, 0, 0.36);
 
-  --font-sans: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, sans-serif;
-  --font-display: "Segoe UI Variable Display", "Segoe UI", Inter, system-ui, sans-serif;
+  --fg: #ffffff;
+  --fg-2: rgba(255, 255, 255, 0.786);
+  --fg-3: rgba(255, 255, 255, 0.544);
+  --fg-4: rgba(255, 255, 255, 0.36);
+
+  --control: rgba(255, 255, 255, 0.061);
+  --control-hover: rgba(255, 255, 255, 0.084);
+  --control-press: rgba(255, 255, 255, 0.033);
+  --control-stroke: rgba(255, 255, 255, 0.07);
+  --control-stroke-bottom: rgba(255, 255, 255, 0.03);
+  --control-strong: rgba(255, 255, 255, 0.544);
+  --subtle-hover: rgba(255, 255, 255, 0.061);
+  --subtle-press: rgba(255, 255, 255, 0.042);
+  --divider: rgba(255, 255, 255, 0.084);
+  --input-line: rgba(255, 255, 255, 0.54);
+
+  --accent: #cfff1a;
+  --accent-hover: #c3f20f;
+  --accent-press: #b2de0c;
+  --on-accent: #151b00;
+  --accent-text: #d6ff4d;
+  --accent-soft: rgba(207, 255, 26, 0.12);
+
+  --success: #6ccb5f;
+  --caution: #fce100;
+  --danger: #ff99a4;
+  --danger-fill: #c42b1c;
+  --info: #60cdff;
+  --success-bg: rgba(57, 61, 27, 0.6);
+  --caution-bg: rgba(67, 53, 25, 0.6);
+  --danger-bg: rgba(68, 39, 38, 0.6);
+  --info-bg: rgba(255, 255, 255, 0.035);
+
+  --shadow-flyout: 0 8px 16px rgba(0, 0, 0, 0.26), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-dialog: 0 32px 64px rgba(0, 0, 0, 0.37), 0 2px 21px rgba(0, 0, 0, 0.37),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+  --focus-outer: #ffffff;
+  --focus-inner: rgba(0, 0, 0, 0.7);
+  --canvas-dot: rgba(255, 255, 255, 0.07);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --window: #f3f3f3;
+    --layer: rgba(255, 255, 255, 0.5);
+    --layer-stroke: rgba(0, 0, 0, 0.0578);
+    --card: rgba(255, 255, 255, 0.7);
+    --card-hover: rgba(249, 249, 249, 0.5);
+    --card-stroke: rgba(0, 0, 0, 0.0578);
+    --card-stroke-2: rgba(0, 0, 0, 0);
+    --solid: #fbfbfb;
+    --solid-2: #f3f3f3;
+    --flyout: #f9f9f9;
+    --smoke: rgba(0, 0, 0, 0.3);
+
+    --fg: rgba(0, 0, 0, 0.896);
+    --fg-2: rgba(0, 0, 0, 0.606);
+    --fg-3: rgba(0, 0, 0, 0.446);
+    --fg-4: rgba(0, 0, 0, 0.3);
+
+    --control: rgba(255, 255, 255, 0.7);
+    --control-hover: rgba(249, 249, 249, 0.5);
+    --control-press: rgba(249, 249, 249, 0.3);
+    --control-stroke: rgba(0, 0, 0, 0.0578);
+    --control-stroke-bottom: rgba(0, 0, 0, 0.1622);
+    --control-strong: rgba(0, 0, 0, 0.446);
+    --subtle-hover: rgba(0, 0, 0, 0.037);
+    --subtle-press: rgba(0, 0, 0, 0.024);
+    --divider: rgba(0, 0, 0, 0.0803);
+    --input-line: rgba(0, 0, 0, 0.446);
+
+    --accent: #bdf000;
+    --accent-hover: #b2e300;
+    --accent-press: #a3d100;
+    --on-accent: #182000;
+    --accent-text: #4a6800;
+    --accent-soft: rgba(126, 170, 0, 0.12);
+
+    --success: #0f7b0f;
+    --caution: #9d5d00;
+    --danger: #c42b1c;
+    --success-bg: #dff6dd;
+    --caution-bg: #fff4ce;
+    --danger-bg: #fde7e9;
+    --info-bg: rgba(246, 246, 246, 0.5);
+
+    --shadow-flyout: 0 8px 16px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.06);
+    --shadow-dialog: 0 32px 64px rgba(0, 0, 0, 0.19), 0 2px 21px rgba(0, 0, 0, 0.15),
+      0 0 0 1px rgba(0, 0, 0, 0.06);
+    --focus-outer: rgba(0, 0, 0, 0.896);
+    --focus-inner: #ffffff;
+    --canvas-dot: rgba(0, 0, 0, 0.08);
+  }
+}
+
+@theme inline {
+  --color-window: var(--window);
+  --color-layer: var(--layer);
+  --color-layer-stroke: var(--layer-stroke);
+  --color-card: var(--card);
+  --color-card-hover: var(--card-hover);
+  --color-card-stroke: var(--card-stroke);
+  --color-solid: var(--solid);
+  --color-solid-2: var(--solid-2);
+  --color-flyout: var(--flyout);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-fg-4: var(--fg-4);
+  --color-control: var(--control);
+  --color-control-hover: var(--control-hover);
+  --color-control-press: var(--control-press);
+  --color-control-stroke: var(--control-stroke);
+  --color-control-strong: var(--control-strong);
+  --color-subtle-hover: var(--subtle-hover);
+  --color-subtle-press: var(--subtle-press);
+  --color-divider: var(--divider);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-press: var(--accent-press);
+  --color-on-accent: var(--on-accent);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-caution: var(--caution);
+  --color-danger: var(--danger);
+  --color-danger-fill: var(--danger-fill);
+  --color-info: var(--info);
+  --color-success-bg: var(--success-bg);
+  --color-caution-bg: var(--caution-bg);
+  --color-danger-bg: var(--danger-bg);
+  --color-info-bg: var(--info-bg);
+
+  --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui,
+    sans-serif;
   --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
 
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
+  --radius-control: 4px;
+  --radius-card: 7px;
+  --radius-overlay: 8px;
+
+  --shadow-flyout: var(--shadow-flyout);
+  --shadow-dialog: var(--shadow-dialog);
 }
 
 @layer base {
-  * {
-    @apply border-border;
-  }
   html,
   body,
   #root {
     height: 100%;
   }
+  html {
+    background: var(--window);
+  }
+  /* With Mica the window itself is the backdrop. */
+  html.mica {
+    background: transparent;
+  }
   body {
-    @apply bg-background text-foreground font-sans antialiased;
-    font-size: 13px;
+    margin: 0;
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 20px;
+    -webkit-font-smoothing: antialiased;
     -webkit-user-select: none;
     user-select: none;
     overflow: hidden;
+    cursor: default;
+  }
+  button,
+  [role="button"],
+  [role="switch"],
+  [role="menuitem"],
+  label,
+  select,
+  a {
+    cursor: default;
   }
   input,
   textarea,
@@ -57,27 +207,181 @@
     -webkit-user-select: text;
     user-select: text;
   }
+  img,
+  svg {
+    -webkit-user-drag: none;
+  }
   ::selection {
-    background: color-mix(in srgb, var(--color-lime) 35%, transparent);
+    background: color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  /* Fluent focus visual: 2 px outer, 1 px inner. Keyboard only. */
+  :focus {
+    outline: none;
   }
   :focus-visible {
-    outline: 2px solid var(--color-ring);
-    outline-offset: 2px;
+    outline: 2px solid var(--focus-outer);
+    outline-offset: 1px;
+    box-shadow: 0 0 0 1px var(--focus-inner) inset;
   }
   ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+    width: 12px;
+    height: 12px;
   }
   ::-webkit-scrollbar-thumb {
-    background: #2b2b2b;
+    background: color-mix(in srgb, var(--fg) 30%, transparent);
     border-radius: 999px;
-    border: 3px solid var(--color-background);
+    border: 4px solid transparent;
+    background-clip: content-box;
   }
-  ::-webkit-scrollbar-track {
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in srgb, var(--fg) 50%, transparent);
+    border-width: 3px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
     background: transparent;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      transition-duration: 0.001ms !important;
+    }
   }
 }
 
 @utility tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* Type ramp (Windows 11). */
+@utility text-caption {
+  font-size: 12px;
+  line-height: 16px;
+}
+@utility text-body {
+  font-size: 14px;
+  line-height: 20px;
+}
+@utility text-body-strong {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+@utility text-subtitle {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+@utility text-title {
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 600;
+}
+@utility text-display {
+  font-family: var(--font-display);
+  font-size: 40px;
+  line-height: 52px;
+  font-weight: 600;
+}
+
+/* Card surface used everywhere content sits on the layer. */
+@utility surface-card {
+  background: var(--card);
+  border: 1px solid var(--card-stroke);
+  box-shadow: inset 0 1px 0 var(--card-stroke-2);
+  border-radius: var(--radius-card);
+}
+
+@keyframes fk-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fk-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
+@keyframes fk-flyout-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+@keyframes fk-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes fk-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes fk-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes fk-dash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+@keyframes fk-pulse {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+@keyframes fk-pop {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes fk-check {
+  from {
+    stroke-dashoffset: 30;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.anim-page {
+  animation: fk-page-in 0.28s cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+.anim-fade {
+  animation: fk-fade-in 0.15s linear;
+}
+.anim-dialog {
+  animation: fk-dialog-in 0.22s cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+.anim-flyout {
+  animation: fk-flyout-in 0.18s cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+.anim-toast {
+  animation: fk-toast-in 0.25s cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+.anim-pop {
+  animation: fk-pop 0.4s cubic-bezier(0.1, 0.9, 0.2, 1);
 }

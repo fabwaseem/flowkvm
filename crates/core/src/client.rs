@@ -3,33 +3,25 @@
 
 use crate::config::{Config, DEFAULT_PORT};
 use crate::injector::{InjectCmd, InjectStats};
+use crate::nearby::{Discovered, DiscoveredMap};
 use crate::platform::Platform;
 use crate::session::{client_handshake, HandshakeError};
-use crate::status::{ConnState, DiscoveredView, EngineEvent, LiveSession, StatusHub};
+use crate::status::{ConnState, EngineEvent, LiveSession, StatusHub};
 use crate::store::Store;
 use crate::sync::{ClipboardSync, Control};
 use crossbeam_channel::{Sender, TrySendError};
 use flowkvm_networking::backoff::Backoff;
-use flowkvm_networking::discovery::{Beacon, DiscoveryListener};
+use flowkvm_networking::discovery::BeaconRole;
 use flowkvm_networking::framed::{FrameReader, FrameWriter};
 use flowkvm_networking::transport::{TcpTlsTransport, Transport};
 use flowkvm_networking::{diagnose, NetError};
 use flowkvm_protocol::{ClipboardUpdate, Message, Role};
-use flowkvm_security::{fingerprint_display, hex};
 use parking_lot::{Mutex, RwLock};
-use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, Notify};
-
-#[derive(Debug, Clone)]
-pub struct Discovered {
-    pub beacon: Beacon,
-    pub addr: SocketAddr,
-    pub last_seen: Instant,
-}
 
 #[derive(Debug, Clone)]
 pub struct PendingPair {
@@ -46,7 +38,7 @@ pub struct ClientCtx {
     pub platform: Arc<dyn Platform>,
     pub inject: Sender<InjectCmd>,
     pub inject_stats: Arc<InjectStats>,
-    pub discovered: Mutex<HashMap<[u8; 16], Discovered>>,
+    pub discovered: DiscoveredMap,
     pub kick: Notify,
     pub pending_pair: Mutex<Option<PendingPair>>,
     pub control: Mutex<Option<mpsc::Sender<Control>>>,
@@ -58,24 +50,6 @@ pub struct ClientCtx {
 }
 
 impl ClientCtx {
-    pub fn discovered_views(&self) -> Vec<DiscoveredView> {
-        self.discovered
-            .lock()
-            .values()
-            .map(|d| DiscoveredView {
-                machine_id: hex(&d.beacon.machine_id),
-                name: d.beacon.name.clone(),
-                address: d.addr.to_string(),
-                fingerprint: fingerprint_display(&d.beacon.fingerprint),
-                paired: self
-                    .store
-                    .find_by_machine(&d.beacon.machine_id)
-                    .is_some_and(|p| p.fingerprint == d.beacon.fingerprint),
-                seen_secs_ago: d.last_seen.elapsed().as_secs(),
-            })
-            .collect()
-    }
-
     pub fn send_control(&self, c: Control) {
         if let Some(tx) = self.control.lock().as_ref() {
             let _ = tx.try_send(c);
@@ -96,7 +70,11 @@ impl ClientCtx {
             return Some(a);
         }
         let d = self.discovered.lock();
-        let fresh = |x: &&Discovered| x.last_seen.elapsed() < Duration::from_secs(30);
+        let fresh = |x: &&Discovered| {
+            x.last_seen.elapsed() < Duration::from_secs(30)
+                && x.beacon.role == BeaconRole::Host
+                && x.beacon.tcp_port != 0
+        };
         // Prefer a paired host whose beacon fingerprint matches what we pinned.
         let paired = d
             .values()
@@ -141,54 +119,6 @@ pub fn parse_host_address(s: &str, default_port: u16) -> Option<SocketAddr> {
     (s, port).to_socket_addrs().ok()?.next()
 }
 
-/// Listen for host beacons. Runs until aborted.
-pub async fn run_discovery(ctx: Arc<ClientCtx>, port: u16) {
-    let mut l = match DiscoveryListener::bind(port).await {
-        Ok(l) => l,
-        Err(e) => {
-            tracing::warn!(error = %e, "discovery listener unavailable");
-            ctx.hub.emit(EngineEvent::Notice {
-                message: format!(
-                    "Discovery disabled (UDP {port} unavailable). Use a manual host address."
-                ),
-            });
-            return;
-        }
-    };
-    loop {
-        let Ok((beacon, from)) = l.recv().await else {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            continue;
-        };
-        let addr = SocketAddr::new(from.ip(), beacon.tcp_port);
-        let id = beacon.machine_id;
-        let is_paired = ctx
-            .store
-            .find_by_machine(&id)
-            .is_some_and(|p| p.fingerprint == beacon.fingerprint);
-        let changed = {
-            let mut d = ctx.discovered.lock();
-            let prev = d.insert(
-                id,
-                Discovered {
-                    beacon,
-                    addr,
-                    last_seen: Instant::now(),
-                },
-            );
-            prev.is_none_or(|p| p.addr != addr)
-        };
-        let state = ctx.hub.conn.read().state;
-        if changed {
-            ctx.hub.emit(EngineEvent::Status);
-        }
-        if is_paired && state != ConnState::Connected {
-            // A paired host just announced itself: retry now instead of waiting for backoff.
-            ctx.kick.notify_one();
-        }
-    }
-}
-
 /// Connection manager. Runs until aborted.
 pub async fn run_client(ctx: Arc<ClientCtx>) {
     let client_cfg = match flowkvm_security::client_config(&ctx.store.identity) {
@@ -211,9 +141,9 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
         let pairing = ctx.pending_pair.lock().clone();
         let Some(addr) = ctx.choose_target(pairing.as_ref()) else {
             let detail = if ctx.store.peers().iter().any(|p| p.role == Role::Host) {
-                "Looking for the paired host on the network…"
+                "Looking for the paired PC on the network…"
             } else {
-                "Not paired. Enter the pairing code shown on the host."
+                "Not connected to another PC yet."
             };
             ctx.hub.set_state(ConnState::Discovering, detail);
             tokio::select! {
@@ -303,9 +233,9 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
                         let msg = match e {
                             HandshakeError::PairingFailed => "Pairing failed: wrong code.".to_string(),
                             HandshakeError::PairingNotActive => {
-                                "The host is not in pairing mode. Click \"Pair new device\" on the host first.".to_string()
+                                "The other PC is not waiting for a code any more. Start connecting again.".to_string()
                             }
-                            _ => "The host does not recognise this device. Pair again.".to_string(),
+                            _ => "The other PC no longer recognises this one. Connect them again.".to_string(),
                         };
                         ctx.hub.set_state(ConnState::Error, msg.clone());
                         ctx.hub.set_error(msg);

@@ -1,8 +1,6 @@
 import { FloppyDiskIcon, RefreshIcon } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Badge, Card, CardBody, CardHeader } from "@/components/ui/primitives";
+import { Button, Ico, InfoBar, Tag } from "@/components/ui/fluent";
 import {
   api,
   errorText,
@@ -11,7 +9,7 @@ import {
   type Side,
   type StatusSnapshot,
 } from "@/lib/api";
-import type { Toast } from "@/lib/hooks";
+import type { Push } from "@/lib/hooks";
 
 /** Must match LayoutOptions::adjacency_tolerance default in the engine. */
 const TOLERANCE = 8;
@@ -114,7 +112,7 @@ export function Arrangement({
   push,
 }: {
   status: StatusSnapshot;
-  push: (k: Toast["kind"], t: string) => void;
+  push: Push;
 }) {
   const [machines, setMachines] = useState<LayoutMachine[]>([]);
   const [disabled, setDisabled] = useState<DisabledEdge[]>([]);
@@ -255,7 +253,7 @@ export function Arrangement({
         disabled,
       );
       setDirty(false);
-      push("success", "Layout saved and applied");
+      push("success", "Screen layout applied");
     } catch (e) {
       push("error", errorText(e));
     }
@@ -265,137 +263,151 @@ export function Arrangement({
   const activeLinks = links.filter((l) => !disabled.some((d) => sameEdge(d, l.a) || sameEdge(d, l.b)));
   const hasOverlap = overlaps(rects);
 
+  const hostName = status.sessions[0]?.name;
+
+  if (!isHost) {
+    return (
+      <div className="space-y-4">
+        <InfoBar severity="info" title="Arranged on the other PC">
+          {hostName
+            ? `Screens are arranged on ${hostName}, the PC whose keyboard and mouse you use. Open Screen layout there to move this PC.`
+            : "Screens are arranged on the PC whose keyboard and mouse you use."}
+        </InfoBar>
+        {renderCanvas()}
+      </div>
+    );
+  }
+
   return (
-    <div className="mx-auto max-w-[1180px] space-y-4">
-      <Card>
-        <CardHeader
-          title="Screen arrangement"
-          description={
-            isHost
-              ? "Drag the laptop next to the edge you want to cross. Lime edges are live transitions; click one to disable it."
-              : "Screens are arranged on the host. This is how this machine reports its monitors."
-          }
-          action={
-            isHost && (
-              <div className="flex items-center gap-2">
-                {dirty && <Badge tone="warn">Unsaved</Badge>}
-                <Button size="sm" variant="ghost" onClick={load} disabled={!dirty}>
-                  <HugeiconsIcon icon={RefreshIcon} size={14} /> Revert
-                </Button>
-                <Button size="sm" onClick={save} disabled={!dirty}>
-                  <HugeiconsIcon icon={FloppyDiskIcon} size={14} /> Save layout
-                </Button>
-              </div>
-            )
-          }
-        />
-        <CardBody>
-          <div
-            ref={box}
-            className="relative overflow-hidden rounded-md border bg-background"
-            style={{
-              height: CANVAS_H,
-              backgroundImage:
-                "radial-gradient(circle, #232323 1px, transparent 1px)",
-              backgroundSize: "20px 20px",
-            }}
-          >
-            <svg
-              width={width}
-              height={CANVAS_H}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerCancel={onPointerUp}
-              className="block"
-            >
-              {machines.map((m) => {
-                const mr = rects.filter((r) => r.machine === m.id);
-                if (!mr.length) return null;
-                const bx = Math.min(...mr.map((r) => r.x));
-                const by = Math.min(...mr.map((r) => r.y));
-                const draggable = isHost && !m.is_host;
-                return (
-                  <g
-                    key={m.id}
-                    onPointerDown={(e) => onPointerDown(e, m)}
-                    style={{ cursor: draggable ? "grab" : "default" }}
-                    opacity={m.connected || m.is_host ? 1 : 0.55}
-                  >
-                    <text x={sx(bx)} y={sy(by) - 8} fill="#EDEDE6" fontSize={12} fontWeight={600}>
-                      {m.name}
-                      <tspan fill="#8e8e87" fontWeight={400}>
-                        {"  "}
-                        {m.is_host ? "this PC" : m.connected ? "online" : "offline"}
-                      </tspan>
-                    </text>
-                    {m.monitors.map((mon) => {
-                      const x = sx(m.x + mon.x);
-                      const y = sy(m.y + mon.y);
-                      const w = mon.width * fit.scale;
-                      const h = mon.height * fit.scale;
-                      return (
-                        <g key={mon.id}>
-                          <rect
-                            x={x + 1}
-                            y={y + 1}
-                            width={Math.max(w - 2, 1)}
-                            height={Math.max(h - 2, 1)}
-                            rx={4}
-                            fill={m.is_host ? "#1a1a1a" : "#1c1f14"}
-                            stroke={m.is_host ? "#3a3a3a" : "#55602a"}
-                          />
-                          {w > 70 && (
-                            <>
-                              <text x={x + 10} y={y + 20} fill="#EDEDE6" fontSize={11} fontWeight={500}>
-                                {mon.width}×{mon.height}
-                              </text>
-                              <text x={x + 10} y={y + 35} fill="#8e8e87" fontSize={10}>
-                                {Math.round((mon.dpi / 96) * 100)}%{mon.primary ? " · primary" : ""}
-                              </text>
-                            </>
-                          )}
-                        </g>
-                      );
-                    })}
-                  </g>
-                );
-              })}
-              {isHost &&
-                links.map((l) => {
-                  const off = disabled.some((d) => sameEdge(d, l.a) || sameEdge(d, l.b));
+    <div className="space-y-3">
+      <div className="flex items-center gap-3">
+        <p className="flex-1 text-body text-fg-2">
+          Drag your other PCs to match where they sit on your desk. The pointer crosses where screens touch; click a highlighted edge to turn that crossing off.
+        </p>
+        {dirty && <Tag tone="warning">Unsaved</Tag>}
+        <Button onClick={load} disabled={!dirty}>
+          <Ico icon={RefreshIcon} size={16} /> Revert
+        </Button>
+        <Button variant="accent" onClick={save} disabled={!dirty}>
+          <Ico icon={FloppyDiskIcon} size={16} /> Apply
+        </Button>
+      </div>
+      {renderCanvas()}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-caption text-fg-2">
+        <span className="flex items-center gap-2">
+          <span className="inline-block h-1 w-5 rounded bg-accent" /> {activeLinks.length} crossing{activeLinks.length === 1 ? "" : "s"}
+        </span>
+        <span className="flex items-center gap-2">
+          <span className="inline-block h-0 w-5 border-t-2 border-dashed border-fg-3" /> turned off
+        </span>
+        <span>Edges snap together while dragging.</span>
+      </div>
+      {hasOverlap && <InfoBar severity="warning">Some screens overlap. Move them apart so their edges touch.</InfoBar>}
+      {machines.length > 1 && links.length === 0 && (
+        <InfoBar severity="warning">No screens touch, so the pointer can't cross. Drag a PC against an edge of this PC's screens.</InfoBar>
+      )}
+      {machines.length < 2 && <InfoBar severity="info">Connect another PC to place it here.</InfoBar>}
+    </div>
+  );
+
+  function renderCanvas() {
+    return (
+      <div
+        ref={box}
+        className="surface-card relative overflow-hidden"
+        style={{
+          height: CANVAS_H,
+          backgroundImage: "radial-gradient(var(--canvas-dot) 1px, transparent 1px)",
+          backgroundSize: "18px 18px",
+        }}
+      >
+        <svg width={width} height={CANVAS_H} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} className="block">
+          {machines.map((m) => {
+            const mr = rects.filter((r) => r.machine === m.id);
+            if (!mr.length) return null;
+            const bx = Math.min(...mr.map((r) => r.x));
+            const by = Math.min(...mr.map((r) => r.y));
+            const draggable = isHost && !m.is_host;
+            const mine = m.is_host;
+            return (
+              <g
+                key={m.id}
+                onPointerDown={(e) => onPointerDown(e, m)}
+                style={{ cursor: draggable ? "move" : "default" }}
+                opacity={m.connected || m.is_host ? 1 : 0.5}
+              >
+                <text x={sx(bx)} y={sy(by) - 10} fill="var(--fg)" fontSize={13} fontWeight={600} fontFamily="var(--font-sans)">
+                  {m.name}
+                  <tspan fill="var(--fg-3)" fontWeight={400}>
+                    {"  "}
+                    {m.is_host ? "this PC" : m.connected ? "" : "offline"}
+                  </tspan>
+                </text>
+                {m.monitors.map((mon, idx) => {
+                  const x = sx(m.x + mon.x);
+                  const y = sy(m.y + mon.y);
+                  const w = mon.width * fit.scale;
+                  const h = mon.height * fit.scale;
                   return (
-                    <g key={l.key} onClick={() => toggleLink(l)} style={{ cursor: "pointer" }}>
-                      <title>{off ? "Transition disabled — click to enable" : "Transition — click to disable"}</title>
-                      <line x1={sx(l.x1)} y1={sy(l.y1)} x2={sx(l.x2)} y2={sy(l.y2)} stroke="transparent" strokeWidth={14} />
-                      <line
-                        x1={sx(l.x1)}
-                        y1={sy(l.y1)}
-                        x2={sx(l.x2)}
-                        y2={sy(l.y2)}
-                        stroke={off ? "#5d5d58" : "#CFFF1A"}
-                        strokeWidth={off ? 2 : 4}
-                        strokeDasharray={off ? "5 5" : undefined}
-                        strokeLinecap="round"
+                    <g key={mon.id}>
+                      <rect
+                        x={x + 1.5}
+                        y={y + 1.5}
+                        width={Math.max(w - 3, 1)}
+                        height={Math.max(h - 3, 1)}
+                        rx={6}
+                        fill={mine ? "var(--control)" : "var(--accent-soft)"}
+                        stroke={mine ? "var(--control-strong)" : "var(--accent-text)"}
+                        strokeOpacity={mine ? 0.5 : 0.7}
+                        strokeWidth={1.5}
                       />
+                      {w > 60 && h > 40 && (
+                        <text
+                          x={x + w / 2}
+                          y={y + h / 2 + 2}
+                          textAnchor="middle"
+                          dominantBaseline="middle"
+                          fill="var(--fg)"
+                          fontSize={Math.min(30, h / 3)}
+                          fontWeight={600}
+                          fontFamily="var(--font-display)"
+                        >
+                          {idx + 1}
+                        </text>
+                      )}
+                      {w > 110 && h > 70 && (
+                        <text x={x + w / 2} y={y + h - 12} textAnchor="middle" fill="var(--fg-3)" fontSize={11} fontFamily="var(--font-sans)">
+                          {mon.width}×{mon.height} · {Math.round((mon.dpi / 96) * 100)}%
+                        </text>
+                      )}
                     </g>
                   );
                 })}
-            </svg>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block h-1 w-4 rounded bg-lime" /> {activeLinks.length} active
-              transition{activeLinks.length === 1 ? "" : "s"}
-            </span>
-            <span>Coordinates are physical pixels; edges snap when dragged within {SNAP_PX}px.</span>
-            {hasOverlap && <Badge tone="warn">Screens overlap — move them apart</Badge>}
-            {isHost && machines.length > 1 && links.length === 0 && (
-              <Badge tone="warn">No shared edge: the pointer cannot reach the laptop</Badge>
-            )}
-            {isHost && machines.length < 2 && <span>Pair a laptop to place it here.</span>}
-          </div>
-        </CardBody>
-      </Card>
-    </div>
-  );
+              </g>
+            );
+          })}
+          {isHost &&
+            links.map((l) => {
+              const off = disabled.some((d) => sameEdge(d, l.a) || sameEdge(d, l.b));
+              return (
+                <g key={l.key} onClick={() => toggleLink(l)}>
+                  <title>{off ? "Crossing turned off. Click to turn on." : "Pointer crosses here. Click to turn off."}</title>
+                  <line x1={sx(l.x1)} y1={sy(l.y1)} x2={sx(l.x2)} y2={sy(l.y2)} stroke="transparent" strokeWidth={16} />
+                  <line
+                    x1={sx(l.x1)}
+                    y1={sy(l.y1)}
+                    x2={sx(l.x2)}
+                    y2={sy(l.y2)}
+                    stroke={off ? "var(--fg-3)" : "var(--accent)"}
+                    strokeWidth={off ? 2 : 5}
+                    strokeDasharray={off ? "5 5" : undefined}
+                    strokeLinecap="round"
+                  />
+                </g>
+              );
+            })}
+        </svg>
+      </div>
+    );
+  }
 }

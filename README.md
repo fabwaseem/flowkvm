@@ -29,12 +29,18 @@ on the laptop. Only input events travel over the network — no video.
 
 1. Download `FlowKVM_x.y.z_x64-setup.exe` from the
    [latest release](https://github.com/fabwaseem/flowkvm/releases/latest) and install it on both PCs.
-2. Main PC: Settings → Role **Host**. Laptop: Settings → Role **Client**.
-3. Main PC: Devices → **Pair new device**. Laptop: Devices → enter the code.
-4. Main PC: Arrangement → place the laptop next to the edge you want → **Save layout**.
+2. Open FlowKVM on both. Each PC lists the other under **Home → Connect a PC** within a few
+   seconds; no addresses or roles to set up.
+3. On the PC whose keyboard and mouse you want to use, click **Connect** next to the other PC and
+   choose **This PC's keyboard and mouse**. A prompt appears on the other PC: type the code shown.
+   (You can also start from the other PC and pick its keyboard and mouse instead.)
+4. **Screen layout** → drag the other PC next to the edge you want → **Apply**.
 
-The engine keeps running when the window is closed (tray icon). Tray → Emergency release or the
-hotkey always returns control to the main PC.
+Paired PCs reconnect by themselves whenever FlowKVM runs on both. Which PC shares and which is
+controlled is decided by how you connect them; FlowKVM switches roles automatically.
+
+The engine keeps running when the window is closed (tray icon). Tray → Emergency release, **Release control** in
+the sidebar or the hotkey (Ctrl+Alt+Shift+F12) always returns control to the main PC.
 
 ## Updates
 

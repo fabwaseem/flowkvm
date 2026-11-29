@@ -1,22 +1,29 @@
 //! The FlowKVM engine: owns the runtime, the role service and all shared state. The UI talks
 //! to it only through [`Engine`] methods and [`EngineEvent`]s; closing the UI never stops it.
 
-use crate::client::{run_client, run_discovery, ClientCtx, PendingPair};
+use crate::client::{run_client, ClientCtx, PendingPair};
 use crate::config::{Config, DisabledEdge, MachinePlacement};
 use crate::host::{run_host, HostCtx, LayoutMachineView};
 use crate::hotkey::Hotkey;
 use crate::injector::{InjectCmd, InjectorThread};
+use crate::nearby::{
+    bind_listener, incoming_invites, nearby_views, new_nonce, record_beacon, DiscoveredMap,
+    InviteState, InviteView, NearbyView, Outgoing, OutgoingView, INVITE_TTL,
+};
 use crate::platform::{Platform, PlatformRouterIo, RouterSink};
 use crate::router::{
     Router, RouterCommand, RouterEvent, RouterOptions, RouterShared, SwitchReason,
 };
 use crate::session::PairingWindow;
-use crate::status::{ConnState, DiscoveredView, EngineEvent, PairingView, SessionView, StatusHub};
+use crate::status::{ConnState, EngineEvent, PairingView, SessionView, StatusHub};
 use crate::store::{PeerView, Store};
 use crate::sync::{ClipboardSync, Control};
 use flowkvm_diagnostics::{Percentiles, RateMeter};
 use flowkvm_input_windows::{HookStats, InputDeviceInfo, MachineInfo, ProcessSample, SysEvent};
-use flowkvm_networking::discovery::{list_interfaces, run_announcer, Beacon, InterfaceInfo};
+use flowkvm_networking::discovery::{
+    list_interfaces, run_announcer, Beacon, BeaconRole, DeviceKind, InterfaceInfo, Invite,
+    InviteKind,
+};
 use flowkvm_protocol::{DisconnectReason, MonitorInfo, Role};
 use flowkvm_security::{fingerprint_display, hex, normalize_pairing_code};
 use parking_lot::{Mutex, RwLock};
@@ -72,6 +79,13 @@ struct Inner {
     machine: MachineInfo,
     cpu: Mutex<(ProcessSample, Instant, f64)>,
     rate: Mutex<RateMeter>,
+    /// Every machine seen on the LAN (shared with the client connection manager).
+    discovered: DiscoveredMap,
+    invites: Mutex<InviteState>,
+    /// What this machine announces; the announcer re-reads it on every change.
+    beacon: tokio::sync::watch::Sender<Beacon>,
+    /// Discovery listener + announcer + beacon keeper (independent of the role service).
+    discovery_tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
 pub struct Engine {
@@ -98,7 +112,14 @@ pub struct StatusSnapshot {
     pub control_is_local: bool,
     pub peers: Vec<PeerView>,
     pub sessions: Vec<SessionView>,
-    pub discovered: Vec<DiscoveredView>,
+    /// This PC is a laptop (has a battery).
+    pub device: DeviceKind,
+    /// Other FlowKVM machines on the network.
+    pub nearby: Vec<NearbyView>,
+    /// Connection invites addressed to this PC, waiting for an answer.
+    pub invites: Vec<InviteView>,
+    /// The invite this PC is announcing (while connecting to another PC).
+    pub outgoing: Option<OutgoingView>,
     pub pairing: Option<PairingView>,
     pub pairing_in_progress: bool,
     pub uptime_secs: u64,
@@ -205,7 +226,22 @@ impl Engine {
             .build()
             .map_err(|e| e.to_string())?;
         let machine = opts.platform.machine_info();
+        let beacon = Beacon {
+            machine_id: store.machine_id,
+            tcp_port: cfg.network.port,
+            fingerprint: store.identity.fingerprint,
+            name: machine.name.clone(),
+            role: BeaconRole::Host,
+            device: DeviceKind::Desktop,
+            sessions: 0,
+            invite: None,
+            version: flowkvm_networking::discovery::BEACON_V2,
+        };
         let inner = Arc::new(Inner {
+            discovered: Default::default(),
+            invites: Default::default(),
+            beacon: tokio::sync::watch::channel(beacon).0,
+            discovery_tasks: Mutex::new(Vec::new()),
             rt: rt.handle().clone(),
             config_path,
             store,
@@ -231,6 +267,8 @@ impl Engine {
             _log_guard: log_guard,
         };
         engine.inner.start_service()?;
+        engine.inner.start_discovery();
+        engine.inner.spawn_pairing_watcher();
         tracing::info!(
             version = crate::session::APP_VERSION,
             machine = %engine.inner.name(),
@@ -269,8 +307,120 @@ impl Engine {
         } else {
             self.inner.apply_live();
         }
+        if old.network != new.network {
+            self.inner.stop_discovery();
+            self.inner.start_discovery();
+        }
+        self.inner.refresh_beacon();
         self.inner.hub.emit(EngineEvent::Status);
         Ok(())
+    }
+
+    /// Start connecting this PC with another FlowKVM PC found on the network.
+    ///
+    /// `share_from_here = true`: this PC's keyboard and mouse control the other PC. This PC
+    /// becomes the host (switching roles if needed) and returns the code to type on the
+    /// other PC, which is prompted automatically.
+    /// `share_from_here = false`: ask the other PC to share its keyboard and mouse with this
+    /// one; once it accepts, this PC is prompted for the code it shows.
+    pub fn connect_device(
+        &self,
+        machine_id_hex: &str,
+        share_from_here: bool,
+    ) -> Result<Option<PairingView>, String> {
+        let id = flowkvm_security::unhex::<16>(machine_id_hex).ok_or("unknown device")?;
+        if !self.inner.discovered.lock().contains_key(&id) {
+            return Err("that PC is no longer on the network".into());
+        }
+        let result = if share_from_here {
+            self.inner.ensure_role(Role::Host)?;
+            let view = self.start_pairing()?;
+            self.inner.invites.lock().outgoing = Some(Outgoing {
+                target: id,
+                kind: InviteKind::Offer,
+                nonce: new_nonce(),
+                expires: Instant::now() + PAIRING_TTL,
+            });
+            Some(view)
+        } else {
+            self.inner.invites.lock().outgoing = Some(Outgoing {
+                target: id,
+                kind: InviteKind::Request,
+                nonce: new_nonce(),
+                expires: Instant::now() + INVITE_TTL,
+            });
+            None
+        };
+        self.inner.refresh_beacon();
+        self.inner.hub.emit(EngineEvent::Status);
+        Ok(result)
+    }
+
+    /// Stop announcing an invite and close the pairing window / pending pairing.
+    pub fn cancel_connect(&self) {
+        self.inner.invites.lock().outgoing = None;
+        self.cancel_pairing();
+        self.inner.refresh_beacon();
+    }
+
+    /// Answer an invite from another PC.
+    ///
+    /// An `Offer` (the other PC shares its keyboard and mouse) needs the code it shows: this
+    /// PC becomes its client. A `Request` (the other PC wants this one's keyboard and mouse)
+    /// needs no code here: this PC becomes the host and the returned code is typed there.
+    pub fn accept_invite(
+        &self,
+        machine_id_hex: &str,
+        code: Option<&str>,
+    ) -> Result<Option<PairingView>, String> {
+        let id = flowkvm_security::unhex::<16>(machine_id_hex).ok_or("unknown device")?;
+        let (invite, online) = {
+            let d = self.inner.discovered.lock();
+            let e = d.get(&id).ok_or("that PC is no longer on the network")?;
+            (e.beacon.invite, e.online())
+        };
+        let invite = invite
+            .filter(|i| i.target == self.inner.store.machine_id)
+            .ok_or("that PC is no longer asking to connect")?;
+        if !online {
+            return Err("that PC is no longer on the network".into());
+        }
+        match invite.kind {
+            InviteKind::Offer => {
+                let code = code.ok_or("enter the code shown on the other PC")?;
+                normalize_pairing_code(code)
+                    .ok_or("the code must be 8 characters (e.g. ABCD-1234)")?;
+                self.inner.ensure_role(Role::Client)?;
+                self.pair_with(code, Some(machine_id_hex))?;
+                self.inner.mark_handled(id, invite.nonce);
+                self.inner.invites.lock().outgoing = None;
+                self.inner.refresh_beacon();
+                self.inner.hub.emit(EngineEvent::Status);
+                Ok(None)
+            }
+            InviteKind::Request => {
+                self.inner.mark_handled(id, invite.nonce);
+                self.connect_device(machine_id_hex, true)
+            }
+        }
+    }
+
+    /// Dismiss an invite without connecting.
+    pub fn decline_invite(&self, machine_id_hex: &str) {
+        let Some(id) = flowkvm_security::unhex::<16>(machine_id_hex) else {
+            return;
+        };
+        let nonce = self
+            .inner
+            .discovered
+            .lock()
+            .get(&id)
+            .and_then(|d| d.beacon.invite)
+            .map(|i| i.nonce);
+        if let Some(n) = nonce {
+            self.inner.mark_handled(id, n);
+        }
+        self.inner.hub.emit(EngineEvent::Status);
     }
 
     pub fn set_sharing(&self, enabled: bool) -> Result<(), String> {
@@ -315,8 +465,9 @@ impl Engine {
         }
     }
 
-    /// Host: open a pairing window and return the code to show.
+    /// Open a pairing window and return the code to show (this PC becomes the host).
     pub fn start_pairing(&self) -> Result<PairingView, String> {
+        self.inner.ensure_role(Role::Host)?;
         let guard = self.inner.service.lock();
         let Some(Service::Host { ctx, .. }) = &*guard else {
             return Err("pairing codes are generated on the host".into());
@@ -340,11 +491,12 @@ impl Engine {
         self.inner.hub.emit(EngineEvent::Status);
     }
 
-    /// Client: pair with a host using the code it displays. `target` is an address
+    /// Pair with a host using the code it displays (this PC becomes a client). `target` is an address
     /// ("192.168.1.10[:port]") or a discovered machine id; empty = automatic.
     pub fn pair_with(&self, code: &str, target: Option<&str>) -> Result<(), String> {
         let code =
             normalize_pairing_code(code).ok_or("the code must be 8 characters (e.g. ABCD-1234)")?;
+        self.inner.ensure_role(Role::Client)?;
         let guard = self.inner.service.lock();
         let Some(Service::Client { ctx, .. }) = &*guard else {
             return Err("switch this machine to the client role to pair with a host".into());
@@ -451,7 +603,7 @@ impl Engine {
         let cfg = i.cfg.read().clone();
         let conn = i.hub.conn.read();
         let owner_idx = i.router_shared.owner.load(Relaxed);
-        let (control_owner, pairing, discovered, pairing_in_progress) = match &*i.service.lock() {
+        let (control_owner, pairing, pairing_in_progress) = match &*i.service.lock() {
             Some(Service::Host { ctx, .. }) => {
                 let p = ctx
                     .pairing
@@ -465,28 +617,22 @@ impl Engine {
                             .saturating_duration_since(Instant::now())
                             .as_secs(),
                     });
-                (
-                    ctx.machines.lock().name_of(owner_idx, &i.name()),
-                    p,
-                    Vec::new(),
-                    false,
-                )
+                (ctx.machines.lock().name_of(owner_idx, &i.name()), p, false)
             }
             Some(Service::Client { ctx, .. }) => {
-                let owner = if i.hub.session_count() > 0 {
-                    "Host".to_string()
-                } else {
-                    i.name()
-                };
-                (
-                    owner,
-                    None,
-                    ctx.discovered_views(),
-                    ctx.pending_pair.lock().is_some(),
-                )
+                let owner = i
+                    .hub
+                    .sessions
+                    .read()
+                    .first()
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| i.name());
+                (owner, None, ctx.pending_pair.lock().is_some())
             }
-            None => (i.name(), None, Vec::new(), false),
+            None => (i.name(), None, false),
         };
+        let sessions: Vec<SessionView> = i.hub.sessions.read().iter().map(|s| s.view()).collect();
+        let (nearby, invites, outgoing) = i.nearby_state(&sessions);
         StatusSnapshot {
             app_version: crate::session::APP_VERSION.into(),
             machine_name: i.name(),
@@ -503,8 +649,11 @@ impl Engine {
             control_is_local: cfg.role == Role::Client || owner_idx == 0,
             control_owner,
             peers: i.store.peer_views(),
-            sessions: i.hub.sessions.read().iter().map(|s| s.view()).collect(),
-            discovered,
+            sessions,
+            device: i.device(),
+            nearby,
+            invites,
+            outgoing,
             pairing,
             pairing_in_progress,
             uptime_secs: i.started.elapsed().as_secs(),
@@ -684,6 +833,245 @@ impl Inner {
         }
     }
 
+    fn device(&self) -> DeviceKind {
+        if self.machine.portable {
+            DeviceKind::Laptop
+        } else {
+            DeviceKind::Desktop
+        }
+    }
+
+    fn nearby_state(
+        &self,
+        sessions: &[SessionView],
+    ) -> (Vec<NearbyView>, Vec<InviteView>, Option<OutgoingView>) {
+        let map = self.discovered.lock();
+        let nearby = nearby_views(
+            &map,
+            |id, fp| {
+                self.store
+                    .find_by_machine(id)
+                    .is_some_and(|p| p.fingerprint == *fp)
+            },
+            |id| {
+                let h = hex(id);
+                sessions.iter().any(|s| s.machine_id == h)
+            },
+        );
+        let mut st = self.invites.lock();
+        let outgoing = st.active_outgoing().map(|o| OutgoingView {
+            machine_id: hex(&o.target),
+            name: map
+                .get(&o.target)
+                .map(|d| d.beacon.name.clone())
+                .unwrap_or_default(),
+            kind: o.kind,
+            expires_in_secs: o
+                .expires
+                .saturating_duration_since(Instant::now())
+                .as_secs(),
+        });
+        let invites = incoming_invites(&map, &self.store.machine_id, &st);
+        (nearby, invites, outgoing)
+    }
+
+    fn mark_handled(&self, id: [u8; 16], nonce: u32) {
+        let mut st = self.invites.lock();
+        if st.handled.len() > 256 {
+            st.handled.clear();
+            st.notified.clear();
+        }
+        st.handled.insert((id, nonce));
+    }
+
+    /// Switch this PC's role (persisted). Restarts the role service; no-op if unchanged.
+    fn ensure_role(self: &Arc<Self>, role: Role) -> Result<(), String> {
+        if self.cfg.read().role == role {
+            return Ok(());
+        }
+        let mut cfg = self.cfg.read().clone();
+        cfg.role = role;
+        cfg.save(&self.config_path).map_err(|e| e.to_string())?;
+        *self.cfg.write() = cfg;
+        tracing::info!(?role, "switching role for a new connection");
+        self.stop_service();
+        *self.hub.role.write() = role;
+        self.start_service()?;
+        self.refresh_beacon();
+        self.hub.emit(EngineEvent::Status);
+        Ok(())
+    }
+
+    /// Recompute what this machine announces. Cheap; called on every relevant change and
+    /// once a second by the keeper (covers expiries and session count changes).
+    fn refresh_beacon(&self) {
+        let cfg = self.cfg.read();
+        let role = cfg.role;
+        let invite = self.invites.lock().active_outgoing().map(|o| Invite {
+            target: o.target,
+            kind: o.kind,
+            nonce: o.nonce,
+        });
+        let next = Beacon {
+            machine_id: self.store.machine_id,
+            tcp_port: if role == Role::Host {
+                cfg.network.port
+            } else {
+                0
+            },
+            fingerprint: self.store.identity.fingerprint,
+            name: {
+                let n = cfg.machine_name.trim();
+                if n.is_empty() {
+                    self.machine.name.clone()
+                } else {
+                    n.to_string()
+                }
+            },
+            role: if role == Role::Host {
+                BeaconRole::Host
+            } else {
+                BeaconRole::Client
+            },
+            device: self.device(),
+            sessions: self.hub.session_count().min(255) as u8,
+            invite,
+            version: flowkvm_networking::discovery::BEACON_V2,
+        };
+        drop(cfg);
+        self.beacon.send_if_modified(|b| {
+            if *b == next {
+                false
+            } else {
+                *b = next;
+                true
+            }
+        });
+    }
+
+    /// Start the discovery listener, announcer and beacon keeper. They run for the whole
+    /// life of the engine (all roles) and restart only when network settings change.
+    fn start_discovery(self: &Arc<Self>) {
+        let cfg = self.cfg.read().clone();
+        self.refresh_beacon();
+        let mut tasks = Vec::new();
+        // Keeper: expiries and session-count changes.
+        let weak = Arc::downgrade(self);
+        tasks.push(self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                tick.tick().await;
+                let Some(i) = weak.upgrade() else { break };
+                i.refresh_beacon();
+            }
+        }));
+        if cfg.network.discovery {
+            let bind_ip: Ipv4Addr = cfg
+                .network
+                .bind_address
+                .parse()
+                .unwrap_or(Ipv4Addr::UNSPECIFIED);
+            let only = (!bind_ip.is_unspecified()).then_some(bind_ip);
+            let port = cfg.network.discovery_port;
+            let rx = self.beacon.subscribe();
+            tasks.push(self.rt.spawn(async move {
+                if let Err(e) = run_announcer(port, rx, Duration::from_secs(1), only).await {
+                    tracing::warn!(error = %e, "discovery announcer stopped");
+                }
+            }));
+            let weak = Arc::downgrade(self);
+            tasks.push(self.rt.spawn(async move {
+                let mut l = match bind_listener(port).await {
+                    Ok(l) => l,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "discovery listener unavailable");
+                        if let Some(i) = weak.upgrade() {
+                            i.hub.emit(EngineEvent::Notice {
+                                message: format!(
+                                    "Can't see other PCs: UDP port {port} is in use. Another \
+                                     copy of FlowKVM may be running."
+                                ),
+                            });
+                        }
+                        return;
+                    }
+                };
+                loop {
+                    let Ok((beacon, from)) = l.recv().await else {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        continue;
+                    };
+                    let Some(i) = weak.upgrade() else { break };
+                    i.on_beacon(beacon, from);
+                }
+            }));
+        }
+        *self.discovery_tasks.lock() = tasks;
+    }
+
+    fn stop_discovery(&self) {
+        for t in self.discovery_tasks.lock().drain(..) {
+            t.abort();
+        }
+    }
+
+    fn on_beacon(&self, beacon: Beacon, from: SocketAddr) {
+        let Some(seen) = record_beacon(
+            &self.discovered,
+            &self.invites,
+            &self.store.machine_id,
+            beacon,
+            from,
+        ) else {
+            return;
+        };
+        if let Some((name, kind)) = seen.new_invite {
+            tracing::info!(from = %name, ?kind, "connection invite received");
+            self.hub.emit(EngineEvent::Invite { name, kind });
+        }
+        if seen.changed {
+            self.hub.emit(EngineEvent::Status);
+        }
+        // A paired host just announced itself: retry now instead of waiting for backoff.
+        if seen.role == BeaconRole::Host && self.hub.conn.read().state != ConnState::Connected {
+            let paired = self
+                .store
+                .find_by_machine(&seen.machine_id)
+                .is_some_and(|p| p.fingerprint == seen.fingerprint);
+            if paired {
+                if let Some(Service::Client { ctx, .. }) = &*self.service.lock() {
+                    ctx.kick.notify_one();
+                }
+            }
+        }
+    }
+
+    /// Close the connect flow once a pairing succeeds: stop announcing the invite and close
+    /// the host's pairing window so the code cannot be reused.
+    fn spawn_pairing_watcher(self: &Arc<Self>) {
+        let mut rx = self.hub.events.subscribe();
+        let weak = Arc::downgrade(self);
+        let task = self.rt.spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(EngineEvent::Paired { .. }) => {
+                        let Some(i) = weak.upgrade() else { break };
+                        i.invites.lock().outgoing = None;
+                        if let Some(Service::Host { ctx, .. }) = &*i.service.lock() {
+                            *ctx.pairing.lock() = None;
+                        }
+                        i.refresh_beacon();
+                        i.hub.emit(EngineEvent::Status);
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        // Lives as long as the engine; aborted with the runtime.
+        drop(task);
+    }
+
     fn start_service(self: &Arc<Self>) -> Result<(), String> {
         let cfg = self.cfg.read().clone();
         let _enter = self.rt.enter();
@@ -731,21 +1119,6 @@ impl Inner {
         tasks.push(self.rt.spawn(async move {
             let _ = run_host(c, bind).await;
         }));
-        if cfg.network.discovery {
-            let beacon = Beacon {
-                machine_id: self.store.machine_id,
-                tcp_port: cfg.network.port,
-                fingerprint: self.store.identity.fingerprint,
-                name: self.name(),
-            };
-            let only = (!bind_ip.is_unspecified()).then_some(bind_ip);
-            let port = cfg.network.discovery_port;
-            tasks.push(self.rt.spawn(async move {
-                if let Err(e) = run_announcer(port, beacon, Duration::from_secs(1), only).await {
-                    tracing::warn!(error = %e, "discovery announcer stopped");
-                }
-            }));
-        }
         let c = ctx.clone();
         let hub = self.hub.clone();
         tasks.push(self.rt.spawn(async move {
@@ -783,7 +1156,7 @@ impl Inner {
             platform: self.platform.clone(),
             inject: injector.sender(),
             inject_stats: injector.stats.clone(),
-            discovered: Mutex::new(Default::default()),
+            discovered: self.discovered.clone(),
             kick: tokio::sync::Notify::new(),
             pending_pair: Mutex::new(None),
             control: Mutex::new(None),
@@ -796,11 +1169,6 @@ impl Inner {
         let mut tasks = Vec::new();
         let c = ctx.clone();
         tasks.push(self.rt.spawn(run_client(c)));
-        if cfg.network.discovery {
-            let c = ctx.clone();
-            let port = cfg.network.discovery_port;
-            tasks.push(self.rt.spawn(run_discovery(c, port)));
-        }
         tasks.push(self.spawn_wifi_keeper());
         Ok(Service::Client {
             ctx,
@@ -873,6 +1241,8 @@ impl Inner {
                 tasks,
                 injector,
             }) => {
+                // Stop the connection manager from reconnecting while it is torn down.
+                ctx.paused.store(true, Relaxed);
                 ctx.send_control(Control::Disconnect(DisconnectReason::Shutdown));
                 std::thread::sleep(Duration::from_millis(30));
                 for t in tasks {
@@ -982,4 +1352,20 @@ async fn schedule_clipboard(inner: Arc<Inner>) {
         }
     })
     .await;
+}
+
+/// Windows build number (0 when unknown or not on Windows). 22000+ is Windows 11.
+pub fn windows_build() -> u32 {
+    #[cfg(windows)]
+    {
+        let os = flowkvm_input_windows::os_description();
+        os.rsplit("build ")
+            .next()
+            .and_then(|s| s.trim_end_matches(')').trim().parse().ok())
+            .unwrap_or(0)
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
 }
