@@ -9,6 +9,7 @@ import {
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AddPcProvider } from "@/components/AddPc";
 import { ConnectFlowProvider, useConnect } from "@/components/ConnectFlow";
+import { TransferPanel } from "@/components/Transfers";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { UpdatesProvider, useUpdates } from "@/components/Updates";
 import { Button, Dot, Ico, InfoBar, ProgressRing, type Icon } from "@/components/ui/fluent";
@@ -80,6 +81,7 @@ export default function App() {
             </main>
           </div>
           <Toasts toasts={toasts} dismiss={dismiss} />
+          <TransferPanel status={status} />
         </AddPcProvider>
       </ConnectFlowProvider>
     </UpdatesProvider>

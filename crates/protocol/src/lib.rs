@@ -27,6 +27,12 @@ pub const MAX_CLIPBOARD_BYTES: usize = MAX_PAYLOAD as usize - 16;
 pub const MAX_MONITORS: usize = 32;
 /// Maximum length of names / short strings.
 pub const MAX_NAME_BYTES: usize = 256;
+/// Largest data block in one ClipChunk frame.
+pub const MAX_CHUNK_BYTES: usize = 256 * 1024;
+/// Most entries (files + folders) one ClipOffer may list.
+pub const MAX_CLIP_ENTRIES: usize = 20_000;
+/// Longest relative path in a ClipOffer entry.
+pub const MAX_CLIP_PATH_BYTES: usize = 1024;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ProtocolError {
@@ -76,6 +82,11 @@ pub enum MessageType {
     ReleaseAll = 0x40,
     Disconnect = 0x41,
     Error = 0x42,
+    /// Transfer connection only (peers 0.3+): announce a picture or files.
+    ClipOffer = 0x50,
+    ClipChunk = 0x51,
+    ClipDone = 0x52,
+    ClipCancel = 0x53,
 }
 
 /// Exact or maximum payload size rule for a message type.
@@ -86,7 +97,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 16] = [
+    pub const ALL: [MessageType; 20] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -103,6 +114,10 @@ impl MessageType {
         MessageType::ReleaseAll,
         MessageType::Disconnect,
         MessageType::Error,
+        MessageType::ClipOffer,
+        MessageType::ClipChunk,
+        MessageType::ClipDone,
+        MessageType::ClipCancel,
     ];
 
     pub fn from_u8(v: u8) -> Result<Self> {
@@ -117,7 +132,7 @@ impl MessageType {
     pub fn length_rule(self) -> LengthRule {
         use MessageType::*;
         match self {
-            Hello => LengthRule::Max(2 + 1 + 16 + 32 + 2 * (2 + MAX_NAME_BYTES as u32)),
+            Hello => LengthRule::Max(2 + 1 + 16 + 32 + 2 * (2 + MAX_NAME_BYTES as u32) + 1),
             PairRequest => LengthRule::Max(2 + 1024 + 2 + MAX_NAME_BYTES as u32),
             PairResponse => LengthRule::Max(1 + 2 + 1024 + 32),
             Authenticate => LengthRule::Exact(8 + 32),
@@ -135,6 +150,9 @@ impl MessageType {
             ReleaseAll => LengthRule::Exact(0),
             Disconnect => LengthRule::Exact(1),
             Error => LengthRule::Max(2 + 2 + MAX_NAME_BYTES as u32),
+            ClipOffer | ClipChunk => LengthRule::Max(MAX_PAYLOAD),
+            ClipDone => LengthRule::Exact(8),
+            ClipCancel => LengthRule::Exact(9),
         }
     }
 

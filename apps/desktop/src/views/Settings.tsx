@@ -91,11 +91,45 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         <Expander
           icon={Copy01Icon}
           title="Shared clipboard"
-          description="Copy text on one PC and paste it on the other. Sent over the encrypted connection."
+          description="Copy on one PC and paste on the other: text, pictures and files. Sent over the encrypted connection."
           header={<Toggle checked={cfg.clipboard.enabled} onChange={(v) => update((c) => (c.clipboard.enabled = v))} label="Shared clipboard" />}
+          defaultOpen
         >
-          <SubRow title="Largest text to share">
-            <NumberBox value={Math.round(cfg.clipboard.max_bytes / 1024)} min={1} max={16384} suffix="KB" onCommit={(v) => update((c) => (c.clipboard.max_bytes = v * 1024))} />
+          <SubRow title="Pictures" description="Screenshots and copied images. Needs FlowKVM 0.3 or later on both PCs.">
+            <Toggle
+              checked={cfg.clipboard.images}
+              disabled={!cfg.clipboard.enabled}
+              onChange={(v) => update((c) => (c.clipboard.images = v))}
+              label="Share pictures"
+            />
+          </SubRow>
+          <SubRow
+            title="Files and folders"
+            description="Copy in Explorer, paste on the other PC. Files arrive in the background; progress shows in the corner."
+          >
+            <Toggle
+              checked={cfg.clipboard.files}
+              disabled={!cfg.clipboard.enabled}
+              onChange={(v) => update((c) => (c.clipboard.files = v))}
+              label="Share files"
+            />
+          </SubRow>
+          <SubRow title="Largest picture or set of files" description="Bigger copies are skipped (on either PC).">
+            <NumberBox
+              value={cfg.clipboard.max_transfer_mb}
+              min={1}
+              max={65536}
+              suffix="MB"
+              onCommit={(v) => update((c) => (c.clipboard.max_transfer_mb = v))}
+            />
+          </SubRow>
+          <SubRow title="Largest text">
+            <NumberBox value={Math.round(cfg.clipboard.max_bytes / 1024)} min={1} max={1023} suffix="KB" onCommit={(v) => update((c) => (c.clipboard.max_bytes = v * 1024))} />
+          </SubRow>
+          <SubRow title="Received files" description="Kept in a temporary folder until newer copies replace them. Paste moves a copy wherever you want it.">
+            <Button onClick={() => api.openReceivedDir()}>
+              <Ico icon={FolderOpenIcon} size={16} /> Open folder
+            </Button>
           </SubRow>
         </Expander>
       </Stack>

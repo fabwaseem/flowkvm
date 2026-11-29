@@ -40,7 +40,12 @@ impl ClipboardSync {
 
     /// Read the local clipboard after a change; returns text to send if it is new.
     pub fn local_changed(&self, platform: &dyn Platform, max_bytes: usize) -> Option<String> {
-        let text = platform.clipboard_read(max_bytes)?;
+        self.accept_local_text(platform.clipboard_read(max_bytes)?)
+    }
+
+    /// Text just read from the local clipboard: returns it if it should be sent (not empty,
+    /// not what we last sent or received).
+    pub fn accept_local_text(&self, text: String) -> Option<String> {
         if text.is_empty() {
             return None;
         }

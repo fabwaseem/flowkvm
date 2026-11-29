@@ -1,7 +1,8 @@
 use crate::codec::{ByteReader, ByteWriter};
 use crate::input::*;
 use crate::{
-    MessageType, ProtocolError, Result, MAX_CLIPBOARD_BYTES, MAX_MONITORS, MAX_NAME_BYTES,
+    MessageType, ProtocolError, Result, MAX_CHUNK_BYTES, MAX_CLIPBOARD_BYTES, MAX_CLIP_ENTRIES,
+    MAX_CLIP_PATH_BYTES, MAX_MONITORS, MAX_NAME_BYTES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,53 @@ pub struct Hello {
     pub nonce: [u8; 32],
     pub name: String,
     pub app_version: String,
+    /// What this connection is for. 0 = the input session; [`PURPOSE_TRANSFER`] = the bulk
+    /// connection for pictures and files. Only non-zero values go on the wire (as a trailing
+    /// byte), and only to peers 0.3+, so older peers never see it.
+    pub purpose: u8,
+}
+
+/// Hello purpose: the second connection that carries pictures and files.
+pub const PURPOSE_TRANSFER: u8 = 1;
+
+/// What a ClipOffer carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(u8)]
+pub enum ClipKind {
+    /// One PNG (entry "image.png"), plus optional text copied with it.
+    Image = 1,
+    /// Files and folders, relative paths with '/' separators.
+    Files = 2,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipEntry {
+    /// Relative path, '/'-separated. Folders are listed before their contents.
+    pub path: String,
+    pub size: u64,
+    pub dir: bool,
+}
+
+/// Announces a transfer. The data of every non-folder entry follows in order as ClipChunk
+/// frames, then ClipDone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipOffer {
+    pub id: u64,
+    pub kind: ClipKind,
+    pub total: u64,
+    pub text: String,
+    pub entries: Vec<ClipEntry>,
+}
+
+/// Why a transfer stopped.
+pub mod cancel_reason {
+    /// The sender's clipboard changed again.
+    pub const SUPERSEDED: u8 = 1;
+    /// The receiver doesn't accept this kind or size.
+    pub const REFUSED: u8 = 2;
+    /// Reading or writing failed.
+    pub const FAILED: u8 = 3;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,6 +239,10 @@ pub enum Message {
     ReleaseAll,
     Disconnect(DisconnectReason),
     Error(ErrorMsg),
+    ClipOffer(ClipOffer),
+    ClipChunk { id: u64, data: Vec<u8> },
+    ClipDone { id: u64 },
+    ClipCancel { id: u64, reason: u8 },
 }
 
 impl From<InputEvent> for Message {
@@ -224,6 +276,10 @@ impl Message {
             Message::ReleaseAll => T::ReleaseAll,
             Message::Disconnect(_) => T::Disconnect,
             Message::Error(_) => T::Error,
+            Message::ClipOffer(_) => T::ClipOffer,
+            Message::ClipChunk { .. } => T::ClipChunk,
+            Message::ClipDone { .. } => T::ClipDone,
+            Message::ClipCancel { .. } => T::ClipCancel,
         }
     }
 
@@ -248,6 +304,9 @@ impl Message {
                 w.bytes(&h.nonce);
                 w.str16(&h.name, MAX_NAME_BYTES);
                 w.str16(&h.app_version, MAX_NAME_BYTES);
+                if h.purpose != 0 {
+                    w.u8(h.purpose);
+                }
             }
             Message::PairRequest(p) => {
                 w.bytes16(&p.spake_msg);
@@ -321,6 +380,27 @@ impl Message {
                 w.u16(e.code);
                 w.str16(&e.message, MAX_NAME_BYTES);
             }
+            Message::ClipOffer(o) => {
+                w.u64(o.id);
+                w.u8(o.kind as u8);
+                w.u64(o.total);
+                w.bytes32(o.text.as_bytes());
+                w.u32(o.entries.len() as u32);
+                for e in &o.entries {
+                    w.u8(e.dir as u8);
+                    w.u64(e.size);
+                    w.str16(&e.path, MAX_CLIP_PATH_BYTES);
+                }
+            }
+            Message::ClipChunk { id, data } => {
+                w.u64(*id);
+                w.bytes32(data);
+            }
+            Message::ClipDone { id } => w.u64(*id),
+            Message::ClipCancel { id, reason } => {
+                w.u64(*id);
+                w.u8(*reason);
+            }
         }
     }
 
@@ -335,6 +415,7 @@ impl Message {
                 nonce: r.array()?,
                 name: r.str16(MAX_NAME_BYTES)?,
                 app_version: r.str16(MAX_NAME_BYTES)?,
+                purpose: if r.remaining() > 0 { r.u8()? } else { 0 },
             }),
             MessageType::PairRequest => Message::PairRequest(PairRequest {
                 spake_msg: r.bytes16(1024)?.to_vec(),
@@ -475,6 +556,49 @@ impl Message {
                 code: r.u16()?,
                 message: r.str16(MAX_NAME_BYTES)?,
             }),
+            MessageType::ClipOffer => {
+                let id = r.u64()?;
+                let kind = match r.u8()? {
+                    1 => ClipKind::Image,
+                    2 => ClipKind::Files,
+                    _ => return Err(ProtocolError::InvalidField("clip kind")),
+                };
+                let total = r.u64()?;
+                let text = std::str::from_utf8(r.bytes32(MAX_CLIPBOARD_BYTES)?)
+                    .map_err(|_| ProtocolError::InvalidUtf8)?
+                    .to_owned();
+                let n = r.u32()? as usize;
+                if n > MAX_CLIP_ENTRIES {
+                    return Err(ProtocolError::InvalidField("too many clip entries"));
+                }
+                let mut entries = Vec::with_capacity(n.min(1024));
+                for _ in 0..n {
+                    let dir = match r.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(ProtocolError::InvalidField("clip entry dir")),
+                    };
+                    let size = r.u64()?;
+                    let path = r.str16(MAX_CLIP_PATH_BYTES)?;
+                    entries.push(ClipEntry { path, size, dir });
+                }
+                Message::ClipOffer(ClipOffer {
+                    id,
+                    kind,
+                    total,
+                    text,
+                    entries,
+                })
+            }
+            MessageType::ClipChunk => Message::ClipChunk {
+                id: r.u64()?,
+                data: r.bytes32(MAX_CHUNK_BYTES)?.to_vec(),
+            },
+            MessageType::ClipDone => Message::ClipDone { id: r.u64()? },
+            MessageType::ClipCancel => Message::ClipCancel {
+                id: r.u64()?,
+                reason: r.u8()?,
+            },
         };
         r.finish()?;
         Ok(msg)

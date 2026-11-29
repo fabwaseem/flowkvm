@@ -5,17 +5,18 @@ use crate::config::{Config, DEFAULT_PORT};
 use crate::injector::{InjectCmd, InjectStats};
 use crate::nearby::{Discovered, DiscoveredMap};
 use crate::platform::Platform;
-use crate::session::{client_handshake, HandshakeError};
+use crate::session::{client_handshake, client_handshake_for, HandshakeError};
 use crate::status::{ConnState, EngineEvent, LiveSession, StatusHub};
 use crate::store::Store;
 use crate::sync::{ClipboardSync, Control};
+use crate::transfer::{peer_supports_transfer, Transfers};
 use crossbeam_channel::{Sender, TrySendError};
 use flowkvm_networking::backoff::Backoff;
 use flowkvm_networking::discovery::BeaconRole;
 use flowkvm_networking::framed::{FrameReader, FrameWriter};
 use flowkvm_networking::transport::{TcpTlsTransport, Transport};
 use flowkvm_networking::{diagnose, NetError};
-use flowkvm_protocol::{ClipboardUpdate, DisconnectReason, Message, Role};
+use flowkvm_protocol::{ClipboardUpdate, DisconnectReason, Message, Role, PURPOSE_TRANSFER};
 use parking_lot::{Mutex, RwLock};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::Arc;
@@ -49,6 +50,8 @@ pub struct ClientCtx {
     pub name: String,
     /// Set to stop reconnecting until the user asks (manual disconnect).
     pub paused: std::sync::atomic::AtomicBool,
+    /// Pictures and files on the clipboard (second connection).
+    pub transfers: Arc<Transfers>,
 }
 
 impl ClientCtx {
@@ -346,6 +349,9 @@ pub async fn run_session<R, W>(
         client_stats: Mutex::new(Default::default()),
     });
     ctx.hub.add_session(live);
+    // Pictures and files travel on a second connection, opened only to hosts that know it.
+    let transfer_link = peer_supports_transfer(&hs.peer_version)
+        .then(|| spawn_transfer_link(ctx, peer, hs.peer.machine_id, hs.peer.name.clone()));
     ctx.hub.set_state(
         ConnState::Connected,
         format!("Connected to {} ({peer})", hs.peer.name),
@@ -482,6 +488,9 @@ pub async fn run_session<R, W>(
         r = reader => r,
         w = writer => w,
     };
+    if let Some(t) = transfer_link {
+        t.abort();
+    }
     // The injector releases everything for this session. Blocking send: must not be lost.
     let _ = ctx.inject.send(InjectCmd::End(sid));
     *ctx.control.lock() = None;
@@ -499,6 +508,55 @@ pub async fn run_session<R, W>(
             ctx.hub.conn.write().last_error = Some(msg);
         }
     }
+}
+
+/// Keep a transfer connection to the host while the input session lives (aborted by the
+/// caller when the session ends). Reconnects after failures.
+fn spawn_transfer_link(
+    ctx: &Arc<ClientCtx>,
+    addr: SocketAddr,
+    host_id: [u8; 16],
+    host_name: String,
+) -> tokio::task::JoinHandle<()> {
+    let ctx = ctx.clone();
+    tokio::spawn(async move {
+        let Ok(tls) = flowkvm_security::client_config(&ctx.store.identity) else {
+            return;
+        };
+        let transport = TcpTlsTransport::new(tls, Duration::from_secs(5));
+        loop {
+            match transport.connect(addr).await {
+                Ok(conn) => {
+                    let (r, w) = tokio::io::split(conn.stream);
+                    let mut r = FrameReader::new(r);
+                    let mut w = FrameWriter::new(w);
+                    let hs = client_handshake_for(
+                        &mut r,
+                        &mut w,
+                        &conn.peer_fingerprint,
+                        &ctx.store,
+                        None,
+                        &ctx.name,
+                        Duration::from_secs(10),
+                        PURPOSE_TRANSFER,
+                    )
+                    .await;
+                    match hs {
+                        Ok(hs) if hs.peer.machine_id == host_id => {
+                            ctx.transfers
+                                .clone()
+                                .run_link(host_id, host_name.clone(), r, w)
+                                .await;
+                        }
+                        Ok(_) => return, // a different host answered: give up
+                        Err(e) => tracing::debug!(error = %e, "transfer link handshake failed"),
+                    }
+                }
+                Err(e) => tracing::debug!(error = %e, "transfer link connect failed"),
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    })
 }
 
 #[cfg(test)]

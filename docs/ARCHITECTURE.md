@@ -143,6 +143,11 @@ its own.
   the app; development builds download the signed release once and verify its minisign signature
   with the updater key. The dialog follows the download by client IP and offers **Connect** when
   that PC's beacon appears.
+* **Shared clipboard** (`crates/core/src/transfer.rs`): text rides on the input session; pictures
+  (PNG + bitmap) and Explorer file lists use a second, separately authenticated TLS connection per
+  peer, so input latency never waits behind a file. Received files land in
+  `%TEMP%\FlowKVM\Received\<id>` (newest 5 kept, older than a day deleted) and the clipboard then
+  points at them, so Ctrl+V in Explorer copies them where the user pastes.
 * The **host listens** (TCP 47800). The **client connects out**: the client never exposes a
   listening socket, so there is no inbound path to the injector.
 * Handshake: TLS 1.3 (mutual, self-signed certs) → `HELLO` both ways → if the peer certificate

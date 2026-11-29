@@ -174,6 +174,8 @@ pub struct HostCtx {
     pub clipboard: ClipboardSync,
     pub epoch: Instant,
     pub name: String,
+    /// Pictures and files on the clipboard (second connection per client).
+    pub transfers: Arc<crate::transfer::Transfers>,
 }
 
 impl HostCtx {
@@ -400,6 +402,15 @@ pub async fn handle_connection<R, W>(
             return;
         }
     };
+    if hs.purpose == flowkvm_protocol::PURPOSE_TRANSFER {
+        // Second connection from an authenticated client, for pictures and files. It never
+        // becomes an input session.
+        ctx.transfers
+            .clone()
+            .run_link(hs.peer.machine_id, hs.peer.name.clone(), r, w)
+            .await;
+        return;
+    }
     if hs.newly_paired {
         ctx.hub.emit(EngineEvent::Paired {
             name: hs.peer.name.clone(),

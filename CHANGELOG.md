@@ -6,7 +6,15 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
 ### Added
+- **Shared clipboard for pictures and files**: copy a screenshot, a picture or files and folders in
+  Explorer on one PC, press Ctrl+V on the other. Pictures keep transparency and also paste into
+  apps that only understand bitmaps; spreadsheets keep both the picture and the text. Files stream
+  in the background on a second encrypted connection (input never waits), with progress in the
+  corner, a size limit (default 1 GB) and a "Show files" shortcut. Settings → Clipboard turns
+  pictures and files on or off. Needs 0.3+ on both PCs; text keeps working with older versions.
 - **Add a PC**: install FlowKVM on another PC from this one. The dialog shows a short link; the
   other PC opens it in any browser and downloads the installer straight from this PC (no internet
   needed). The dialog follows the download and offers **Connect** as soon as FlowKVM runs there.

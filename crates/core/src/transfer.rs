@@ -1,0 +1,1102 @@
+//! Pictures and files on the shared clipboard.
+//!
+//! Text goes over the input session as before (small, works with every version). Pictures and
+//! files can be megabytes or gigabytes, so they travel over a **second TLS connection** between
+//! the same two PCs ("transfer link"), authenticated exactly like the input session. Input
+//! never waits behind a file.
+//!
+//! Sending: when the local clipboard holds a picture or files, every connected peer that has a
+//! transfer link gets a `ClipOffer` (what follows: entries and sizes) then `ClipChunk`s then
+//! `ClipDone`. A newer clipboard change cancels an unfinished transfer (`ClipCancel`).
+//!
+//! Receiving: every path is validated (relative, no `..`, no drive letters or reserved names),
+//! sizes must match the offer exactly, and data goes into a private folder under the temp
+//! directory. Only when everything arrived is the local clipboard set: pictures as image data,
+//! files as an Explorer file list pointing at the received copies, so Ctrl+V works as usual.
+
+use crate::config::Config;
+use crate::platform::Platform;
+use crate::status::{EngineEvent, StatusHub};
+use flowkvm_input_windows::{ClipLimits, ClipboardContent};
+use flowkvm_networking::framed::{FrameReader, FrameWriter};
+use flowkvm_protocol::{
+    cancel_reason, ClipEntry, ClipKind, ClipOffer, Message, MAX_CHUNK_BYTES, MAX_CLIP_ENTRIES,
+    MAX_CLIP_PATH_BYTES, MAX_PAYLOAD,
+};
+use parking_lot::{Mutex, RwLock};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::mpsc;
+
+/// First FlowKVM version that understands transfer links.
+pub const MIN_PEER_VERSION: (u32, u32, u32) = (0, 3, 0);
+/// Received transfers kept on disk (older ones are deleted).
+const KEEP_RECEIVED: usize = 5;
+/// Received transfers older than this are deleted at start.
+const MAX_AGE: Duration = Duration::from_secs(24 * 3600);
+const RECENT_VIEWS: usize = 6;
+
+/// Does a peer reporting `version` support transfer links?
+pub fn peer_supports_transfer(version: &str) -> bool {
+    let mut it = version
+        .trim()
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse::<u32>().unwrap_or(0));
+    let v = (
+        it.next().unwrap_or(0),
+        it.next().unwrap_or(0),
+        it.next().unwrap_or(0),
+    );
+    v >= MIN_PEER_VERSION
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Send,
+    Receive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferState {
+    Active,
+    Done,
+    Cancelled,
+    Failed,
+}
+
+/// One transfer, for the UI.
+#[derive(Debug, Clone, Serialize)]
+pub struct TransferView {
+    pub key: String,
+    pub direction: Direction,
+    pub peer: String,
+    pub kind: ClipKind,
+    /// "Screenshot.png", "report.pdf", "3 files"…
+    pub label: String,
+    pub done: u64,
+    pub total: u64,
+    pub state: TransferState,
+    pub error: Option<String>,
+    pub ended_secs_ago: Option<u64>,
+    #[serde(skip)]
+    ended: Option<Instant>,
+}
+
+/// Something to send: the offer plus where each file's bytes come from.
+pub struct Outgoing {
+    pub offer: ClipOffer,
+    /// One per non-folder entry, in order.
+    sources: Vec<Source>,
+    label: String,
+}
+
+enum Source {
+    Memory(Arc<Vec<u8>>),
+    File(PathBuf),
+}
+
+enum LinkCmd {
+    Send(Arc<Outgoing>),
+    Cancel { id: u64, reason: u8 },
+}
+
+struct Link {
+    tx: mpsc::Sender<LinkCmd>,
+    generation: u64,
+}
+
+pub struct Transfers {
+    platform: Arc<dyn Platform>,
+    hub: Arc<StatusHub>,
+    cfg: Arc<RwLock<Config>>,
+    links: Mutex<HashMap<[u8; 16], Link>>,
+    /// Newest outgoing transfer id; older unfinished ones are cancelled.
+    latest_out: AtomicU64,
+    next_id: AtomicU64,
+    next_link: AtomicU64,
+    /// Outgoing ids a receiver refused (stop streaming them).
+    refused: Mutex<HashSet<(u64, [u8; 16])>>,
+    views: Mutex<VecDeque<TransferView>>,
+    last_emit: Mutex<Instant>,
+    inbox: PathBuf,
+    /// Hash of the picture/file list last sent or received: an unchanged clipboard (or our
+    /// own write coming back) is not sent again.
+    last_hash: AtomicU64,
+}
+
+fn content_hash(c: &ClipboardContent) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    match c {
+        ClipboardContent::Text(t) => t.hash(&mut h),
+        ClipboardContent::Image { png, .. } => png.hash(&mut h),
+        ClipboardContent::Files(p) => p.hash(&mut h),
+    }
+    h.finish() | 1
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+impl Transfers {
+    pub fn new(
+        platform: Arc<dyn Platform>,
+        hub: Arc<StatusHub>,
+        cfg: Arc<RwLock<Config>>,
+    ) -> Arc<Self> {
+        Self::with_inbox(
+            platform,
+            hub,
+            cfg,
+            std::env::temp_dir().join("FlowKVM").join("Received"),
+        )
+    }
+
+    pub fn with_inbox(
+        platform: Arc<dyn Platform>,
+        hub: Arc<StatusHub>,
+        cfg: Arc<RwLock<Config>>,
+        inbox: PathBuf,
+    ) -> Arc<Self> {
+        let t = Arc::new(Self {
+            platform,
+            hub,
+            cfg,
+            links: Mutex::new(HashMap::new()),
+            latest_out: AtomicU64::new(0),
+            // Unique across restarts, so received folders never collide.
+            next_id: AtomicU64::new(now_ms() << 8),
+            next_link: AtomicU64::new(1),
+            refused: Mutex::new(HashSet::new()),
+            views: Mutex::new(VecDeque::new()),
+            last_emit: Mutex::new(Instant::now()),
+            inbox,
+            last_hash: AtomicU64::new(0),
+        });
+        t.clean_inbox(true);
+        t
+    }
+
+    pub fn inbox(&self) -> &Path {
+        &self.inbox
+    }
+
+    /// PCs with a live transfer link.
+    pub fn link_count(&self) -> usize {
+        self.links.lock().len()
+    }
+
+    pub fn views(&self) -> Vec<TransferView> {
+        self.views
+            .lock()
+            .iter()
+            .map(|v| TransferView {
+                ended_secs_ago: v.ended.map(|e| e.elapsed().as_secs()),
+                ..v.clone()
+            })
+            .collect()
+    }
+
+    /// Clipboard reading limits for the current settings.
+    pub fn limits(&self) -> ClipLimits {
+        let c = self.cfg.read();
+        ClipLimits {
+            max_text_bytes: c.clipboard.max_bytes,
+            max_image_bytes: (self.max_bytes()).min(256 << 20) as usize,
+            images: c.clipboard.images,
+            files: c.clipboard.files,
+        }
+    }
+
+    fn max_bytes(&self) -> u64 {
+        self.cfg
+            .read()
+            .clipboard
+            .max_transfer_mb
+            .saturating_mul(1 << 20)
+    }
+
+    /* ─────────────────────────── views ─────────────────────────── */
+
+    fn view_upsert(&self, v: TransferView) {
+        let mut views = self.views.lock();
+        if let Some(e) = views.iter_mut().find(|x| x.key == v.key) {
+            *e = v;
+        } else {
+            views.push_front(v);
+            while views.len() > RECENT_VIEWS {
+                views.pop_back();
+            }
+        }
+        drop(views);
+        self.hub.emit(EngineEvent::Status);
+    }
+
+    fn view_update(&self, key: &str, f: impl FnOnce(&mut TransferView)) {
+        let ended = {
+            let mut views = self.views.lock();
+            let Some(v) = views.iter_mut().find(|x| x.key == key) else {
+                return;
+            };
+            f(v);
+            if v.state != TransferState::Active && v.ended.is_none() {
+                v.ended = Some(Instant::now());
+                true
+            } else {
+                false
+            }
+        };
+        // Progress: at most ~8 UI refreshes a second; state changes always.
+        let mut last = self.last_emit.lock();
+        if ended || last.elapsed() > Duration::from_millis(120) {
+            *last = Instant::now();
+            drop(last);
+            self.hub.emit(EngineEvent::Status);
+        }
+    }
+
+    /* ─────────────────────────── sending ─────────────────────────── */
+
+    /// Offer the local clipboard (a picture or files) to every linked peer. Blocking (walks
+    /// folders): call from a blocking context.
+    pub fn share_local(&self, content: ClipboardContent) {
+        let h = content_hash(&content);
+        if self.last_hash.swap(h, Relaxed) == h {
+            return;
+        }
+        let id = self.next_id.fetch_add(1, Relaxed);
+        let out = match self.build(id, content) {
+            Ok(Some(o)) => Arc::new(o),
+            Ok(None) => return,
+            Err(msg) => {
+                self.hub.emit(EngineEvent::Notice { message: msg });
+                return;
+            }
+        };
+        self.latest_out.store(id, Relaxed);
+        let links: Vec<([u8; 16], mpsc::Sender<LinkCmd>)> = self
+            .links
+            .lock()
+            .iter()
+            .map(|(k, l)| (*k, l.tx.clone()))
+            .collect();
+        for (_, tx) in links {
+            // Bounded queue: if a link is backed up, the newest offer still supersedes it.
+            let _ = tx.try_send(LinkCmd::Send(out.clone()));
+        }
+    }
+
+    fn build(&self, id: u64, content: ClipboardContent) -> Result<Option<Outgoing>, String> {
+        let max = self.max_bytes();
+        match content {
+            ClipboardContent::Text(_) => Ok(None),
+            ClipboardContent::Image { png, text } => {
+                if png.len() as u64 > max {
+                    return Err(format!(
+                        "The copied picture ({}) is larger than the {} sharing limit.",
+                        fmt_size(png.len() as u64),
+                        fmt_size(max)
+                    ));
+                }
+                let size = png.len() as u64;
+                Ok(Some(Outgoing {
+                    offer: ClipOffer {
+                        id,
+                        kind: ClipKind::Image,
+                        total: size,
+                        text: text.unwrap_or_default(),
+                        entries: vec![ClipEntry {
+                            path: "image.png".into(),
+                            size,
+                            dir: false,
+                        }],
+                    },
+                    sources: vec![Source::Memory(Arc::new(png))],
+                    label: "Picture".into(),
+                }))
+            }
+            ClipboardContent::Files(paths) => {
+                let mut entries = Vec::new();
+                let mut sources = Vec::new();
+                let mut total: u64 = 0;
+                for p in &paths {
+                    collect(p, None, &mut entries, &mut sources, &mut total, max)?;
+                }
+                if entries.is_empty() {
+                    return Ok(None);
+                }
+                let offer_bytes: usize =
+                    entries.iter().map(|e| e.path.len() + 11).sum::<usize>() + 64;
+                if entries.len() > MAX_CLIP_ENTRIES || offer_bytes > MAX_PAYLOAD as usize {
+                    return Err(format!(
+                        "Too many files to share at once ({}). Copy fewer, or zip them first.",
+                        entries.len()
+                    ));
+                }
+                let files = entries.iter().filter(|e| !e.dir).count();
+                let label = if paths.len() == 1 {
+                    paths[0]
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "1 item".into())
+                } else {
+                    format!("{} items", paths.len())
+                };
+                tracing::info!(files, total, "sharing copied files");
+                Ok(Some(Outgoing {
+                    offer: ClipOffer {
+                        id,
+                        kind: ClipKind::Files,
+                        total,
+                        text: String::new(),
+                        entries,
+                    },
+                    sources,
+                    label,
+                }))
+            }
+        }
+    }
+
+    /* ─────────────────────────── links ─────────────────────────── */
+
+    /// Serve one transfer link until it closes. Called by the host for incoming transfer
+    /// connections and by the client for the one it opens.
+    pub async fn run_link<R, W>(
+        self: Arc<Self>,
+        peer_id: [u8; 16],
+        peer_name: String,
+        mut r: FrameReader<R>,
+        w: FrameWriter<W>,
+    ) where
+        R: AsyncRead + Unpin + Send,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let (tx, rx) = mpsc::channel::<LinkCmd>(8);
+        let generation = self.next_link.fetch_add(1, Relaxed);
+        self.links.lock().insert(
+            peer_id,
+            Link {
+                tx: tx.clone(),
+                generation,
+            },
+        );
+        tracing::info!(peer = %peer_name, "transfer link up");
+        let writer = tokio::spawn(self.clone().writer(peer_id, peer_name.clone(), w, rx));
+        let mut incoming: Option<Incoming> = None;
+        loop {
+            let frame = match r.read_frame().await {
+                Ok(f) => f,
+                Err(_) => break,
+            };
+            match frame.message {
+                Message::ClipOffer(offer) => {
+                    if let Some(old) = incoming.take() {
+                        self.abort_incoming(old, TransferState::Cancelled, None)
+                            .await;
+                    }
+                    match self.accept_offer(offer, &peer_name) {
+                        Ok(inc) => incoming = Some(inc),
+                        Err((id, msg)) => {
+                            let _ = tx.try_send(LinkCmd::Cancel {
+                                id,
+                                reason: cancel_reason::REFUSED,
+                            });
+                            if let Some(m) = msg {
+                                self.hub.emit(EngineEvent::Notice { message: m });
+                            }
+                        }
+                    }
+                }
+                Message::ClipChunk { id, data } => {
+                    let Some(inc) = incoming.as_mut().filter(|i| i.id == id) else {
+                        continue; // chunk of a refused or cancelled transfer
+                    };
+                    if let Err(e) = inc.write(&data).await {
+                        let inc = incoming.take().unwrap();
+                        let _ = tx.try_send(LinkCmd::Cancel {
+                            id,
+                            reason: cancel_reason::FAILED,
+                        });
+                        self.abort_incoming(inc, TransferState::Failed, Some(e))
+                            .await;
+                        continue;
+                    }
+                    let (key, done) = (inc.key.clone(), inc.done);
+                    self.view_update(&key, |v| v.done = done);
+                }
+                Message::ClipDone { id } => {
+                    if let Some(inc) = incoming.take() {
+                        if inc.id == id {
+                            self.finish_incoming(inc, &peer_name).await;
+                        } else {
+                            incoming = Some(inc);
+                        }
+                    }
+                }
+                Message::ClipCancel { id, reason } => {
+                    if let Some(inc) = incoming.take() {
+                        if inc.id == id {
+                            self.abort_incoming(inc, TransferState::Cancelled, None)
+                                .await;
+                        } else {
+                            incoming = Some(inc);
+                        }
+                    }
+                    // The peer refused something we are sending.
+                    if reason == cancel_reason::REFUSED || reason == cancel_reason::FAILED {
+                        self.refused.lock().insert((id, peer_id));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(inc) = incoming.take() {
+            self.abort_incoming(inc, TransferState::Failed, Some("connection lost".into()))
+                .await;
+        }
+        writer.abort();
+        let mut links = self.links.lock();
+        if links
+            .get(&peer_id)
+            .is_some_and(|l| l.generation == generation)
+        {
+            links.remove(&peer_id);
+        }
+        tracing::info!(peer = %peer_name, "transfer link down");
+    }
+
+    async fn writer<W>(
+        self: Arc<Self>,
+        peer_id: [u8; 16],
+        peer_name: String,
+        mut w: FrameWriter<W>,
+        mut rx: mpsc::Receiver<LinkCmd>,
+    ) where
+        W: AsyncWrite + Unpin + Send,
+    {
+        while let Some(cmd) = rx.recv().await {
+            let result = match cmd {
+                LinkCmd::Cancel { id, reason } => w
+                    .send(&Message::ClipCancel { id, reason })
+                    .await
+                    .map(|_| ()),
+                LinkCmd::Send(out) => self.send_one(&out, peer_id, &peer_name, &mut w).await,
+            };
+            if result.is_err() {
+                break;
+            }
+        }
+    }
+
+    async fn send_one<W>(
+        &self,
+        out: &Outgoing,
+        peer_id: [u8; 16],
+        peer_name: &str,
+        w: &mut FrameWriter<W>,
+    ) -> flowkvm_networking::NetResult<()>
+    where
+        W: AsyncWrite + Unpin + Send,
+    {
+        let id = out.offer.id;
+        if self.latest_out.load(Relaxed) != id {
+            return Ok(()); // already superseded before it started
+        }
+        let key = format!("out-{id}-{}", flowkvm_security::hex(&peer_id));
+        self.view_upsert(TransferView {
+            key: key.clone(),
+            direction: Direction::Send,
+            peer: peer_name.to_string(),
+            kind: out.offer.kind,
+            label: out.label.clone(),
+            done: 0,
+            total: out.offer.total,
+            state: TransferState::Active,
+            error: None,
+            ended_secs_ago: None,
+            ended: None,
+        });
+        w.send(&Message::ClipOffer(out.offer.clone())).await?;
+        let mut sent: u64 = 0;
+        let mut buf = vec![0u8; MAX_CHUNK_BYTES];
+        let files = out.offer.entries.iter().filter(|e| !e.dir);
+        for (entry, src) in files.zip(&out.sources) {
+            let mut left = entry.size;
+            let mut file = match src {
+                Source::File(p) => match tokio::fs::File::open(p).await {
+                    Ok(f) => Some(f),
+                    Err(e) => {
+                        w.send(&Message::ClipCancel {
+                            id,
+                            reason: cancel_reason::FAILED,
+                        })
+                        .await?;
+                        self.view_update(&key, |v| {
+                            v.state = TransferState::Failed;
+                            v.error = Some(format!("Can't read {}: {e}", entry.path));
+                        });
+                        return Ok(());
+                    }
+                },
+                Source::Memory(_) => None,
+            };
+            let mut mem_pos = 0usize;
+            while left > 0 {
+                if self.latest_out.load(Relaxed) != id || self.refused.lock().remove(&(id, peer_id))
+                {
+                    w.send(&Message::ClipCancel {
+                        id,
+                        reason: cancel_reason::SUPERSEDED,
+                    })
+                    .await?;
+                    self.view_update(&key, |v| v.state = TransferState::Cancelled);
+                    return Ok(());
+                }
+                let want = (left as usize).min(MAX_CHUNK_BYTES);
+                let n = match (&mut file, src) {
+                    (Some(f), _) => match read_full(f, &mut buf[..want]).await {
+                        Ok(n) if n == want => n,
+                        _ => {
+                            // The file changed size or became unreadable while sending.
+                            w.send(&Message::ClipCancel {
+                                id,
+                                reason: cancel_reason::FAILED,
+                            })
+                            .await?;
+                            self.view_update(&key, |v| {
+                                v.state = TransferState::Failed;
+                                v.error = Some(format!("{} changed while sending", entry.path));
+                            });
+                            return Ok(());
+                        }
+                    },
+                    (None, Source::Memory(m)) => {
+                        buf[..want].copy_from_slice(&m[mem_pos..mem_pos + want]);
+                        mem_pos += want;
+                        want
+                    }
+                    _ => unreachable!("file sources always open a file"),
+                };
+                w.send(&Message::ClipChunk {
+                    id,
+                    data: buf[..n].to_vec(),
+                })
+                .await?;
+                left -= n as u64;
+                sent += n as u64;
+                self.view_update(&key, |v| v.done = sent);
+            }
+        }
+        w.send(&Message::ClipDone { id }).await?;
+        self.view_update(&key, |v| {
+            v.done = v.total;
+            v.state = TransferState::Done;
+        });
+        Ok(())
+    }
+
+    /* ─────────────────────────── receiving ─────────────────────────── */
+
+    fn accept_offer(
+        &self,
+        offer: ClipOffer,
+        peer: &str,
+    ) -> Result<Incoming, (u64, Option<String>)> {
+        let id = offer.id;
+        let (images, files) = {
+            let c = self.cfg.read();
+            (
+                c.clipboard.enabled && c.clipboard.images,
+                c.clipboard.enabled && c.clipboard.files,
+            )
+        };
+        let allowed = match offer.kind {
+            ClipKind::Image => images,
+            ClipKind::Files => files,
+        };
+        if !allowed {
+            return Err((id, None));
+        }
+        let max = self.max_bytes();
+        if offer.total > max {
+            return Err((
+                id,
+                Some(format!(
+                    "{peer} copied {} — more than this PC's {} sharing limit.",
+                    fmt_size(offer.total),
+                    fmt_size(max)
+                )),
+            ));
+        }
+        validate_entries(&offer).map_err(|e| {
+            tracing::warn!(error = %e, %peer, "refusing transfer");
+            (id, Some(format!("Refused files from {peer}: {e}")))
+        })?;
+        self.clean_inbox(false);
+        let dir = self.inbox.join(format!("{id:x}"));
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            return Err((id, Some(format!("Can't save received files: {e}"))));
+        }
+        let label = match offer.kind {
+            ClipKind::Image => "Picture".to_string(),
+            ClipKind::Files => {
+                let top: Vec<&str> = offer
+                    .entries
+                    .iter()
+                    .map(|e| e.path.as_str())
+                    .filter(|p| !p.contains('/'))
+                    .collect();
+                if top.len() == 1 {
+                    top[0].to_string()
+                } else {
+                    format!("{} items", top.len())
+                }
+            }
+        };
+        let key = format!("in-{id}");
+        self.view_upsert(TransferView {
+            key: key.clone(),
+            direction: Direction::Receive,
+            peer: peer.to_string(),
+            kind: offer.kind,
+            label,
+            done: 0,
+            total: offer.total,
+            state: TransferState::Active,
+            error: None,
+            ended_secs_ago: None,
+            ended: None,
+        });
+        Ok(Incoming::new(offer, dir, key))
+    }
+
+    async fn abort_incoming(&self, inc: Incoming, state: TransferState, error: Option<String>) {
+        let (key, dir) = (inc.key.clone(), inc.dir.clone());
+        drop(inc); // closes the open file before deleting
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        self.view_update(&key, |v| {
+            v.state = state;
+            v.error = error;
+        });
+    }
+
+    async fn finish_incoming(&self, mut inc: Incoming, peer: &str) {
+        if let Err(e) = inc.finish().await {
+            self.abort_incoming(inc, TransferState::Failed, Some(e))
+                .await;
+            return;
+        }
+        let key = inc.key.clone();
+        let content = match inc.offer.kind {
+            ClipKind::Image => {
+                let png = match tokio::fs::read(inc.dir.join("image.png")).await {
+                    Ok(p) => p,
+                    Err(e) => {
+                        self.abort_incoming(inc, TransferState::Failed, Some(e.to_string()))
+                            .await;
+                        return;
+                    }
+                };
+                let text = (!inc.offer.text.is_empty()).then(|| inc.offer.text.clone());
+                // The picture now lives on the clipboard; the file isn't needed.
+                let _ = tokio::fs::remove_dir_all(&inc.dir).await;
+                ClipboardContent::Image { png, text }
+            }
+            ClipKind::Files => ClipboardContent::Files(
+                inc.offer
+                    .entries
+                    .iter()
+                    .filter(|e| !e.path.contains('/'))
+                    .map(|e| inc.dir.join(&e.path))
+                    .collect(),
+            ),
+        };
+        let what = match &content {
+            ClipboardContent::Image { .. } => "A picture".to_string(),
+            ClipboardContent::Files(p) if p.len() == 1 => format!(
+                "\"{}\"",
+                p[0].file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_default()
+            ),
+            ClipboardContent::Files(p) => format!("{} items", p.len()),
+            ClipboardContent::Text(_) => String::new(),
+        };
+        self.last_hash.store(content_hash(&content), Relaxed);
+        self.platform.clipboard_write_content(content);
+        self.view_update(&key, |v| {
+            v.done = v.total;
+            v.state = TransferState::Done;
+        });
+        self.hub.emit(EngineEvent::Notice {
+            message: format!("{what} from {peer} is ready to paste."),
+        });
+    }
+
+    /// Delete old received transfers: anything past the newest few, and (at start) anything
+    /// older than a day.
+    fn clean_inbox(&self, by_age: bool) {
+        let Ok(rd) = std::fs::read_dir(&self.inbox) else {
+            return;
+        };
+        let mut dirs: Vec<(SystemTime, PathBuf)> = rd
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .collect();
+        dirs.sort_by_key(|d| std::cmp::Reverse(d.0));
+        for (i, (t, p)) in dirs.iter().enumerate() {
+            let old = by_age && t.elapsed().map(|a| a > MAX_AGE).unwrap_or(false);
+            // Keep one slot free for the transfer about to start.
+            if i + 1 >= KEEP_RECEIVED || old {
+                let _ = std::fs::remove_dir_all(p);
+            }
+        }
+    }
+}
+
+async fn read_full(f: &mut tokio::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        let k = f.read(&mut buf[n..]).await?;
+        if k == 0 {
+            break;
+        }
+        n += k;
+    }
+    Ok(n)
+}
+
+/// Walk a copied file or folder into offer entries. Links/junctions are skipped (they could
+/// point anywhere, or loop).
+fn collect(
+    path: &Path,
+    prefix: Option<&str>,
+    entries: &mut Vec<ClipEntry>,
+    sources: &mut Vec<Source>,
+    total: &mut u64,
+    max: u64,
+) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| format!("Can't share {}", path.display()))?;
+    let rel = match prefix {
+        Some(p) => format!("{p}/{name}"),
+        None => name,
+    };
+    if rel.len() > MAX_CLIP_PATH_BYTES {
+        return Err(format!("A file path is too long to share: {rel}"));
+    }
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("Can't read {}: {e}", path.display()))?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if entries.len() >= MAX_CLIP_ENTRIES {
+        return Err(format!(
+            "Too many files to share at once (over {MAX_CLIP_ENTRIES}). Zip them first."
+        ));
+    }
+    if meta.is_dir() {
+        entries.push(ClipEntry {
+            path: rel.clone(),
+            size: 0,
+            dir: true,
+        });
+        let mut children: Vec<PathBuf> = std::fs::read_dir(path)
+            .map_err(|e| format!("Can't read {}: {e}", path.display()))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .collect();
+        children.sort();
+        for c in children {
+            collect(&c, Some(&rel), entries, sources, total, max)?;
+        }
+    } else {
+        *total += meta.len();
+        if *total > max {
+            return Err(format!(
+                "The copied files are larger than the {} sharing limit. Change it in Settings → Clipboard.",
+                fmt_size(max)
+            ));
+        }
+        entries.push(ClipEntry {
+            path: rel,
+            size: meta.len(),
+            dir: false,
+        });
+        sources.push(Source::File(path.to_path_buf()));
+    }
+    Ok(())
+}
+
+/// Reject anything that could write outside the receive folder or confuse Windows.
+pub fn validate_entries(offer: &ClipOffer) -> Result<(), String> {
+    if offer.entries.is_empty() {
+        return Err("empty transfer".into());
+    }
+    let mut dirs: HashSet<&str> = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut sum: u64 = 0;
+    for e in &offer.entries {
+        if !is_safe_relative(&e.path) {
+            return Err(format!("unsafe file name \"{}\"", e.path));
+        }
+        if !seen.insert(e.path.to_lowercase()) {
+            return Err(format!("duplicate entry \"{}\"", e.path));
+        }
+        // Every parent folder must have been listed before its contents.
+        if let Some((parent, _)) = e.path.rsplit_once('/') {
+            if !dirs.contains(parent) {
+                return Err(format!("\"{}\" arrives before its folder", e.path));
+            }
+        }
+        if e.dir {
+            if e.size != 0 {
+                return Err("folder with a size".into());
+            }
+            dirs.insert(&e.path);
+        } else {
+            sum = sum.checked_add(e.size).ok_or("size overflow")?;
+        }
+    }
+    if sum != offer.total {
+        return Err("sizes don't add up".into());
+    }
+    if offer.kind == ClipKind::Image
+        && (offer.entries.len() != 1
+            || offer.entries[0].path != "image.png"
+            || offer.entries[0].dir)
+    {
+        return Err("malformed picture".into());
+    }
+    Ok(())
+}
+
+fn is_safe_relative(p: &str) -> bool {
+    if p.is_empty() || p.len() > MAX_CLIP_PATH_BYTES || p.starts_with('/') {
+        return false;
+    }
+    p.split('/').all(|c| {
+        let reserved = {
+            let stem = c.split('.').next().unwrap_or("").to_ascii_uppercase();
+            matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+                    && stem.len() == 4
+                    && stem.as_bytes()[3].is_ascii_digit())
+        };
+        !c.is_empty()
+            && c != "."
+            && c != ".."
+            && !reserved
+            && !c.ends_with('.')
+            && !c.ends_with(' ')
+            && !c.chars().any(|ch| {
+                ch.is_control() || matches!(ch, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            })
+    })
+}
+
+/// State of one transfer being received.
+struct Incoming {
+    id: u64,
+    key: String,
+    offer: ClipOffer,
+    dir: PathBuf,
+    /// Index into `offer.entries` of the file being written.
+    entry: usize,
+    left: u64,
+    file: Option<tokio::fs::File>,
+    done: u64,
+}
+
+impl Incoming {
+    fn new(offer: ClipOffer, dir: PathBuf, key: String) -> Self {
+        Self {
+            id: offer.id,
+            key,
+            offer,
+            dir,
+            entry: 0,
+            left: 0,
+            file: None,
+            done: 0,
+        }
+    }
+
+    /// Create folders and open files up to the next file that still needs bytes.
+    async fn advance(&mut self) -> Result<(), String> {
+        while self.left == 0 {
+            if let Some(mut f) = self.file.take() {
+                f.flush().await.map_err(|e| e.to_string())?;
+                self.entry += 1;
+            }
+            let Some(e) = self.offer.entries.get(self.entry) else {
+                return Ok(());
+            };
+            let path = self
+                .dir
+                .join(e.path.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if e.dir {
+                tokio::fs::create_dir_all(&path)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                self.entry += 1;
+                continue;
+            }
+            let f = tokio::fs::File::create(&path)
+                .await
+                .map_err(|err| format!("Can't save {}: {err}", e.path))?;
+            if e.size == 0 {
+                self.entry += 1;
+                drop(f);
+                continue;
+            }
+            self.file = Some(f);
+            self.left = e.size;
+        }
+        Ok(())
+    }
+
+    async fn write(&mut self, mut data: &[u8]) -> Result<(), String> {
+        while !data.is_empty() {
+            self.advance().await?;
+            let Some(f) = self.file.as_mut() else {
+                return Err("more data than announced".into());
+            };
+            let n = (self.left as usize).min(data.len());
+            f.write_all(&data[..n])
+                .await
+                .map_err(|e| format!("Can't save: {e}"))?;
+            self.left -= n as u64;
+            self.done += n as u64;
+            data = &data[n..];
+        }
+        Ok(())
+    }
+
+    async fn finish(&mut self) -> Result<(), String> {
+        self.advance().await?;
+        if let Some(mut f) = self.file.take() {
+            f.flush().await.map_err(|e| e.to_string())?;
+        }
+        if self.done != self.offer.total {
+            return Err("transfer ended early".into());
+        }
+        Ok(())
+    }
+}
+
+pub fn fmt_size(n: u64) -> String {
+    if n >= 1 << 30 {
+        format!("{:.1} GB", n as f64 / (1u64 << 30) as f64)
+    } else if n >= 1 << 20 {
+        format!("{:.1} MB", n as f64 / (1u64 << 20) as f64)
+    } else {
+        format!("{} KB", n.div_ceil(1024))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offer(kind: ClipKind, entries: Vec<(&str, u64, bool)>) -> ClipOffer {
+        let entries: Vec<ClipEntry> = entries
+            .into_iter()
+            .map(|(p, s, d)| ClipEntry {
+                path: p.into(),
+                size: s,
+                dir: d,
+            })
+            .collect();
+        ClipOffer {
+            id: 1,
+            kind,
+            total: entries.iter().filter(|e| !e.dir).map(|e| e.size).sum(),
+            text: String::new(),
+            entries,
+        }
+    }
+
+    #[test]
+    fn versions() {
+        assert!(peer_supports_transfer("0.3.0"));
+        assert!(peer_supports_transfer("1.0.0"));
+        assert!(peer_supports_transfer("0.3.1-beta"));
+        assert!(!peer_supports_transfer("0.2.9"));
+        assert!(!peer_supports_transfer(""));
+    }
+
+    #[test]
+    fn rejects_unsafe_paths() {
+        for bad in [
+            "../evil.txt",
+            "a/../../b",
+            "/abs",
+            "C:/Windows/x",
+            "a\\b",
+            "CON",
+            "nul.txt",
+            "COM1",
+            "lpt9.log",
+            "trailing.",
+            "trailing ",
+            "a//b",
+            "ok/./x",
+            "bell\u{7}",
+            "what?",
+            "con.d/x",
+        ] {
+            assert!(!is_safe_relative(bad), "{bad}");
+        }
+        for good in [
+            "report.pdf",
+            "Photos/2026/IMG 0001.JPG",
+            "ünïcødé/文件.txt",
+            "COMMAND.txt",
+            "icon/x",
+            "console.log",
+        ] {
+            assert!(is_safe_relative(good), "{good}");
+        }
+    }
+
+    #[test]
+    fn offer_structure_is_checked() {
+        let ok = offer(
+            ClipKind::Files,
+            vec![
+                ("dir", 0, true),
+                ("dir/a.txt", 3, false),
+                ("b.bin", 2, false),
+            ],
+        );
+        assert!(validate_entries(&ok).is_ok());
+        let orphan = offer(ClipKind::Files, vec![("dir/a.txt", 3, false)]);
+        assert!(validate_entries(&orphan).is_err());
+        let mut bad_total = ok.clone();
+        bad_total.total += 1;
+        assert!(validate_entries(&bad_total).is_err());
+        let dup = offer(
+            ClipKind::Files,
+            vec![("A.txt", 1, false), ("a.txt", 1, false)],
+        );
+        assert!(validate_entries(&dup).is_err());
+        let img = offer(ClipKind::Image, vec![("other.png", 3, false)]);
+        assert!(validate_entries(&img).is_err());
+    }
+}

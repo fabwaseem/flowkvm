@@ -94,6 +94,9 @@ pub struct Harness {
     pub injector: Option<InjectorThread>,
     pub host_store: Arc<Store>,
     pub client_store: Arc<Store>,
+    /// Concrete fake platforms, to put pictures/files on each side's clipboard in tests.
+    pub host_fake: Arc<FakePlatform>,
+    pub client_fake: Arc<FakePlatform>,
     conns: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     homes: Vec<std::path::PathBuf>,
@@ -135,8 +138,8 @@ impl Harness {
         let (host_home, client_home) = (tmp("h"), tmp("c"));
         let host_store = Arc::new(Store::open(&host_home).map_err(|e| e.to_string())?);
         let client_store = Arc::new(Store::open(&client_home).map_err(|e| e.to_string())?);
-        let host_platform: Arc<dyn Platform> =
-            Arc::new(FakePlatform::new(vec![mon(o.host_monitor)]));
+        let host_fake = Arc::new(FakePlatform::new(vec![mon(o.host_monitor)]));
+        let host_platform: Arc<dyn Platform> = host_fake.clone();
         let mut host_cfg = Config::default();
         host_cfg.network.heartbeat_ms = o.heartbeat_ms;
         host_cfg.network.session_timeout_ms = o.session_timeout_ms;
@@ -155,11 +158,20 @@ impl Harness {
             shared.clone(),
             None,
         ))));
+        let host_cfg = Arc::new(RwLock::new(host_cfg));
+        let host_hub = Arc::new(StatusHub::new(Role::Host));
+        let host_transfers = crate::transfer::Transfers::with_inbox(
+            host_platform.clone(),
+            host_hub.clone(),
+            host_cfg.clone(),
+            host_home.join("received"),
+        );
         let host = Arc::new(HostCtx {
+            transfers: host_transfers,
             store: host_store.clone(),
-            cfg: Arc::new(RwLock::new(host_cfg)),
+            cfg: host_cfg,
             config_path: host_home.join("config.toml"),
-            hub: Arc::new(StatusHub::new(Role::Host)),
+            hub: host_hub,
             router: router.clone(),
             platform: host_platform.clone(),
             pairing: Mutex::new(None),
@@ -224,11 +236,22 @@ impl Harness {
         let injector =
             InjectorThread::spawn(Box::new(sink.clone()), Duration::from_millis(o.watchdog_ms))
                 .map_err(|e| e.to_string())?;
+        let client_fake = Arc::new(FakePlatform::new(vec![mon(o.client_monitor)]));
+        let client_platform: Arc<dyn Platform> = client_fake.clone();
+        let client_cfg = Arc::new(RwLock::new(client_cfg));
+        let client_hub = Arc::new(StatusHub::new(Role::Client));
+        let client_transfers = crate::transfer::Transfers::with_inbox(
+            client_platform.clone(),
+            client_hub.clone(),
+            client_cfg.clone(),
+            client_home.join("received"),
+        );
         let client = Arc::new(ClientCtx {
+            transfers: client_transfers,
             store: client_store.clone(),
-            cfg: Arc::new(RwLock::new(client_cfg)),
-            hub: Arc::new(StatusHub::new(Role::Client)),
-            platform: Arc::new(FakePlatform::new(vec![mon(o.client_monitor)])),
+            cfg: client_cfg,
+            hub: client_hub,
+            platform: client_platform,
             inject: injector.sender(),
             inject_stats: injector.stats.clone(),
             discovered: Default::default(),
@@ -255,6 +278,8 @@ impl Harness {
             injector: Some(injector),
             host_store,
             client_store,
+            host_fake,
+            client_fake,
             conns,
             tasks,
             homes: vec![host_home, client_home],

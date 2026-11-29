@@ -50,6 +50,7 @@ fn random_message(r: &mut Rng) -> Message {
             nonce: r.bytes(),
             name: r.string(MAX_NAME_BYTES),
             app_version: r.string(16),
+            purpose: (r.next() % 2) as u8,
         }),
         1 => Message::PairRequest(PairRequest {
             spake_msg: (0..r.next() % 64).map(|_| r.byte()).collect(),

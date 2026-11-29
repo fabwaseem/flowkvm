@@ -70,7 +70,7 @@ export function Home({
             <Toggle checked={status.sharing_enabled} onChange={setSharing} label="Share keyboard and mouse" />
           </SettingsCard>
         )}
-        <SettingsCard icon={Copy01Icon} title="Shared clipboard" description="Copy on one PC, paste on the other (text)">
+        <SettingsCard icon={Copy01Icon} title="Shared clipboard" description="Copy text, pictures and files on one PC, paste on the other">
           {cfg && <Toggle checked={cfg.clipboard.enabled} onChange={(v) => update((c) => (c.clipboard.enabled = v))} label="Shared clipboard" />}
         </SettingsCard>
         <SettingsCard

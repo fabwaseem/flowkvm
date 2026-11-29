@@ -219,6 +219,18 @@ fn save_layout(
     s.engine.save_layout(placements, disabled_edges)
 }
 
+/// Open the folder holding files received from other PCs.
+#[tauri::command]
+fn open_received_dir(s: State<'_, AppState>) -> Res<()> {
+    let dir = s.engine.status().received_dir;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer")
+        .arg(dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn open_config_dir(s: State<'_, AppState>) -> Res<()> {
     let dir = s.engine.status().config_dir;
@@ -480,6 +492,7 @@ pub fn run() {
             get_layout,
             save_layout,
             open_config_dir,
+            open_received_dir,
             connect_device,
             cancel_connect,
             accept_invite,
