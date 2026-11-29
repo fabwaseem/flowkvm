@@ -1,241 +1,226 @@
-import { ComputerIcon, Key01Icon, LaptopIcon, Unlink01Icon } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
+import { Delete02Icon, Link04Icon, MoreHorizontalIcon, RefreshIcon, Unlink04Icon } from "@hugeicons/core-free-icons";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Badge, Card, CardBody, CardHeader, Input, Label } from "@/components/ui/primitives";
-import { api, errorText, type PeerView, type StatusSnapshot } from "@/lib/api";
-import type { Toast } from "@/lib/hooks";
-import { fmtUs } from "@/lib/utils";
-
-type Push = (k: Toast["kind"], t: string) => void;
-
-function PeerList({ status, refresh, push }: { status: StatusSnapshot; refresh: () => void; push: Push }) {
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const unpair = async (p: PeerView) => {
-    if (confirm !== p.machine_id) {
-      setConfirm(p.machine_id);
-      return;
-    }
-    try {
-      await api.unpair(p.machine_id);
-      push("info", `Unpaired ${p.name}`);
-      setConfirm(null);
-      refresh();
-    } catch (e) {
-      push("error", errorText(e));
-    }
-  };
-  return (
-    <Card>
-      <CardHeader
-        title="Paired devices"
-        description="Only these devices can connect. Keys are stored encrypted with Windows DPAPI."
-      />
-      <CardBody>
-        {status.peers.length === 0 ? (
-          <p className="text-xs text-muted-foreground">Nothing paired yet.</p>
-        ) : (
-          <div className="divide-y">
-            {status.peers.map((p) => {
-              const live = status.sessions.find((s) => s.machine_id === p.machine_id);
-              return (
-                <div key={p.machine_id} className="flex items-center gap-3 py-2.5">
-                  <HugeiconsIcon
-                    icon={p.role === "client" ? LaptopIcon : ComputerIcon}
-                    size={20}
-                    strokeWidth={1.5}
-                    className={live ? "text-lime" : "text-muted-foreground"}
-                  />
-                  <div className="min-w-0">
-                    <div className="font-medium">{p.name}</div>
-                    <div className="font-mono text-[11px] text-subtle">
-                      {p.fingerprint} · paired {new Date(p.paired_at * 1000).toLocaleDateString()}
-                    </div>
-                  </div>
-                  <div className="ml-auto flex items-center gap-2">
-                    {live ? (
-                      <Badge tone="lime">online · {fmtUs(live.rtt.p50_us)}</Badge>
-                    ) : (
-                      <Badge>offline</Badge>
-                    )}
-                    <Button
-                      size="sm"
-                      variant={confirm === p.machine_id ? "destructive" : "ghost"}
-                      onClick={() => unpair(p)}
-                      onBlur={() => setConfirm(null)}
-                    >
-                      <HugeiconsIcon icon={Unlink01Icon} size={14} />
-                      {confirm === p.machine_id ? "Confirm unpair" : "Unpair"}
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </CardBody>
-    </Card>
-  );
-}
-
-function HostPairing({ status, refresh, push }: { status: StatusSnapshot; refresh: () => void; push: Push }) {
-  const p = status.pairing;
-  const start = async () => {
-    try {
-      await api.startPairing();
-      refresh();
-    } catch (e) {
-      push("error", errorText(e));
-    }
-  };
-  return (
-    <Card>
-      <CardHeader
-        title="Pair a new device"
-        description="Generates a one-time code. It works once, expires after 2 minutes, and a wrong attempt invalidates it."
-      />
-      <CardBody>
-        {p ? (
-          <div className="flex items-center gap-6">
-            <div className="rounded-lg border border-lime/40 bg-lime/[0.05] px-6 py-4">
-              <div className="font-mono text-[34px] leading-none font-semibold tracking-[0.18em] text-lime selectable">
-                {p.code}
-              </div>
-            </div>
-            <div className="space-y-2 text-[13px]">
-              <p>
-                On the laptop: FlowKVM → <span className="font-medium">Devices</span> → enter this code.
-              </p>
-              <p className="text-xs text-muted-foreground tabular">Expires in {p.expires_in_secs}s</p>
-              <Button size="sm" variant="ghost" onClick={() => api.cancelPairing().then(refresh)}>
-                Cancel
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-center gap-4">
-            <Button onClick={start}>
-              <HugeiconsIcon icon={Key01Icon} size={15} /> Pair new device
-            </Button>
-            <p className="text-xs text-muted-foreground">
-              Listening on {status.listen_address || "—"} · fingerprint{" "}
-              <span className="font-mono">{status.fingerprint}</span>
-            </p>
-          </div>
-        )}
-      </CardBody>
-    </Card>
-  );
-}
-
-function ClientPairing({ status, refresh, push }: { status: StatusSnapshot; refresh: () => void; push: Push }) {
-  const [codes, setCodes] = useState<Record<string, string>>({});
-  const [manualAddr, setManualAddr] = useState("");
-  const [manualCode, setManualCode] = useState("");
-  const pair = async (code: string, target: string | null) => {
-    try {
-      await api.pairWith(code, target);
-      push("info", "Pairing…");
-      refresh();
-    } catch (e) {
-      push("error", errorText(e));
-    }
-  };
-  return (
-    <Card>
-      <CardHeader
-        title="Connect to a host"
-        description="Hosts on this network announce themselves automatically. Enter the code shown on the host."
-        action={
-          status.pairing_in_progress ? (
-            <Button size="sm" variant="ghost" onClick={() => api.cancelPairing().then(refresh)}>
-              Cancel pairing
-            </Button>
-          ) : null
-        }
-      />
-      <CardBody className="space-y-4">
-        {status.discovered.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            No host found yet. Make sure FlowKVM runs on the host in Host role, both PCs are on the same
-            network, and UDP 47801 is allowed through the firewall — or use the manual address below.
-          </p>
-        ) : (
-          <div className="divide-y rounded-md border">
-            {status.discovered.map((d) => (
-              <div key={d.machine_id} className="flex items-center gap-3 px-3 py-2.5">
-                <HugeiconsIcon icon={ComputerIcon} size={20} strokeWidth={1.5} className="text-muted-foreground" />
-                <div className="min-w-0">
-                  <div className="font-medium">{d.name}</div>
-                  <div className="font-mono text-[11px] text-subtle">
-                    {d.address} · {d.fingerprint}
-                  </div>
-                </div>
-                <div className="ml-auto flex items-center gap-2">
-                  {d.paired ? (
-                    <Badge tone="lime">paired</Badge>
-                  ) : (
-                    <>
-                      <Input
-                        className="w-[130px] font-mono uppercase"
-                        placeholder="XXXX-XXXX"
-                        maxLength={9}
-                        value={codes[d.machine_id] ?? ""}
-                        onChange={(e) => setCodes((c) => ({ ...c, [d.machine_id]: e.target.value }))}
-                      />
-                      <Button
-                        size="sm"
-                        disabled={(codes[d.machine_id] ?? "").replace(/[-\s]/g, "").length !== 8}
-                        onClick={() => pair(codes[d.machine_id], d.machine_id)}
-                      >
-                        Pair
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="grid grid-cols-[1fr_150px_auto] items-end gap-2">
-          <div className="space-y-1">
-            <Label>Host address (manual)</Label>
-            <Input placeholder="192.168.1.20 or 192.168.1.20:47800" value={manualAddr} onChange={(e) => setManualAddr(e.target.value)} />
-          </div>
-          <div className="space-y-1">
-            <Label>Pairing code</Label>
-            <Input className="font-mono uppercase" placeholder="XXXX-XXXX" maxLength={9} value={manualCode} onChange={(e) => setManualCode(e.target.value)} />
-          </div>
-          <Button
-            variant="secondary"
-            disabled={!manualAddr.trim() || manualCode.replace(/[-\s]/g, "").length !== 8}
-            onClick={() => pair(manualCode, manualAddr.trim())}
-          >
-            Pair
-          </Button>
-        </div>
-        <div className="flex gap-2">
-          <Button size="sm" variant="secondary" onClick={() => api.reconnect().then(refresh)}>
-            Reconnect
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => api.disconnect().then(refresh)}>
-            Disconnect
-          </Button>
-        </div>
-      </CardBody>
-    </Card>
-  );
-}
+import { DeviceGlyph } from "@/components/DeviceGlyph";
+import { NearbyList } from "@/components/NearbyList";
+import {
+  Button,
+  CodeDisplay,
+  CodeInput,
+  Dialog,
+  Dot,
+  Expander,
+  Ico,
+  InfoBar,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  ProgressRing,
+  SectionTitle,
+  Stack,
+  SubRow,
+  TextBox,
+} from "@/components/ui/fluent";
+import { api, errorText, type PairingView, type StatusSnapshot } from "@/lib/api";
+import { availableDevices, deviceLabel, myDevices, relationText, type MyDevice } from "@/lib/describe";
+import type { Push } from "@/lib/hooks";
+import { fmtDuration, fmtUs } from "@/lib/utils";
 
 export function Devices({ status, refresh, push }: { status: StatusSnapshot; refresh: () => void; push: Push }) {
+  const devices = myDevices(status);
+  const [forget, setForget] = useState<MyDevice | null>(null);
+
   return (
-    <div className="mx-auto max-w-[920px] space-y-4">
-      {status.role === "host" ? (
-        <HostPairing status={status} refresh={refresh} push={push} />
+    <div>
+      <SectionTitle className="mt-0">Paired PCs</SectionTitle>
+      {devices.length === 0 ? (
+        <div className="surface-card px-4 py-5 text-body text-fg-2">
+          No paired PCs yet. Connect one below. Once paired, PCs reconnect by themselves whenever FlowKVM runs on both.
+        </div>
       ) : (
-        <ClientPairing status={status} refresh={refresh} push={push} />
+        <Stack>
+          {devices.map((d) => (
+            <DeviceCard key={d.machine_id} d={d} status={status} refresh={refresh} push={push} onForget={() => setForget(d)} />
+          ))}
+        </Stack>
       )}
-      <PeerList status={status} refresh={refresh} push={push} />
+
+      <SectionTitle>Available on your network</SectionTitle>
+      <NearbyList status={status} devices={availableDevices(status)} emptyHint />
+
+      <SectionTitle>Advanced</SectionTitle>
+      <ManualConnect status={status} refresh={refresh} push={push} />
+
+      <Dialog
+        open={!!forget}
+        onOpenChange={(o) => !o && setForget(null)}
+        title={`Forget ${forget?.name}?`}
+        footer={
+          <>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                if (!forget) return;
+                try {
+                  await api.unpair(forget.machine_id);
+                  push("success", `${forget.name} was removed`);
+                  refresh();
+                } catch (e) {
+                  push("error", errorText(e));
+                }
+                setForget(null);
+              }}
+            >
+              Forget
+            </Button>
+            <Button onClick={() => setForget(null)}>Cancel</Button>
+          </>
+        }
+      >
+        <p className="text-body text-fg-2">
+          The connection closes and this PC stops trusting {forget?.name}. To use it again, connect it again with a new code.
+        </p>
+      </Dialog>
     </div>
+  );
+}
+
+function DeviceCard({ d, status, refresh, push, onForget }: { d: MyDevice; status: StatusSnapshot; refresh: () => void; push: Push; onForget: () => void }) {
+  const isClient = status.role === "client";
+  const run = (f: () => Promise<void>) => async () => {
+    try {
+      await f();
+      refresh();
+    } catch (e) {
+      push("error", errorText(e));
+    }
+  };
+  return (
+    <Expander
+      title={
+        <span className="flex items-center gap-3">
+          <DeviceGlyph kind={d.device} size={28} active={d.connected} offline={!d.online} />
+          <span className="flex flex-col">
+            <span>{d.name}</span>
+            <span className="text-caption text-fg-2">{relationText(d)}</span>
+          </span>
+        </span>
+      }
+      header={
+        <>
+          <span className="flex items-center gap-2 text-caption text-fg-2">
+            <Dot tone={d.connected ? "success" : d.online ? "warning" : "neutral"} pulse={!d.connected && d.online} />
+            {d.connected ? (d.rtt_us !== null ? `Connected · ${fmtUs(d.rtt_us)}` : "Connected") : d.online ? "Connecting…" : "Offline"}
+          </span>
+          <Menu
+            trigger={
+              <Button variant="subtle" size="icon" aria-label={`More options for ${d.name}`}>
+                <Ico icon={MoreHorizontalIcon} size={16} />
+              </Button>
+            }
+          >
+            {isClient && d.connected && <MenuItem icon={Unlink04Icon} onSelect={run(api.disconnect)}>Disconnect</MenuItem>}
+            {isClient && !d.connected && <MenuItem icon={RefreshIcon} onSelect={run(api.reconnect)}>Reconnect now</MenuItem>}
+            {!isClient && d.connected && <MenuItem icon={Unlink04Icon} onSelect={run(api.disconnect)}>Disconnect all</MenuItem>}
+            <MenuSeparator />
+            <MenuItem icon={Delete02Icon} danger onSelect={onForget}>
+              Forget this PC
+            </MenuItem>
+          </Menu>
+        </>
+      }
+    >
+      <SubRow title="Type">{deviceLabel(d.device)}</SubRow>
+      <SubRow title="Address">
+        <span className="selectable tabular">{d.address ?? "—"}</span>
+      </SubRow>
+      {d.connected && (
+        <>
+          <SubRow title="Connected for">{d.connected_secs !== null ? fmtDuration(d.connected_secs) : "—"}</SubRow>
+          <SubRow title="Network round trip" description="Median over recent heartbeats">
+            {d.rtt_us !== null ? fmtUs(d.rtt_us) : "measuring…"}
+          </SubRow>
+          <SubRow title="FlowKVM version">{d.version ?? "—"}</SubRow>
+        </>
+      )}
+      <SubRow title="Security fingerprint" description="Compare with Settings → About on that PC to verify it">
+        <span className="font-mono text-caption selectable">{d.fingerprint}</span>
+      </SubRow>
+      <SubRow title="Paired">{d.paired_at ? new Date(d.paired_at * 1000).toLocaleDateString() : "—"}</SubRow>
+    </Expander>
+  );
+}
+
+/** For networks that block discovery: classic code + address pairing. */
+function ManualConnect({ status, refresh, push }: { status: StatusSnapshot; refresh: () => void; push: Push }) {
+  const [code, setCode] = useState("");
+  const [address, setAddress] = useState("");
+  const [shown, setShown] = useState<PairingView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pairing = status.pairing ?? shown;
+
+  const showCode = async () => {
+    setBusy(true);
+    try {
+      setShown(await api.startPairing());
+      refresh();
+    } catch (e) {
+      push("error", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const join = async () => {
+    setBusy(true);
+    try {
+      await api.pairWith(code, address.trim() || null);
+      push("info", "Connecting…");
+      setCode("");
+      refresh();
+    } catch (e) {
+      push("error", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Expander icon={Link04Icon} title="Connect manually" description="When PCs can't find each other automatically (VPNs, guest or segmented networks)">
+      <div className="space-y-4 px-[52px] py-4">
+        <InfoBar severity="info">
+          On the PC whose keyboard and mouse you want to use, show a code. On the other PC, enter that PC's address and the code.
+        </InfoBar>
+        <div className="grid grid-cols-2 gap-6">
+          <div className="space-y-3">
+            <div className="text-body-strong">Share this PC's keyboard and mouse</div>
+            <p className="text-caption text-fg-2">
+              This PC's address: <span className="selectable font-medium text-fg">{status.interfaces.map((i) => i.ip).join(", ") || "—"}</span>
+            </p>
+            {pairing && status.pairing ? (
+              <div className="space-y-2">
+                <CodeDisplay code={pairing.code} />
+                <div className="flex items-center justify-between text-caption text-fg-2">
+                  <span>Valid for {status.pairing.expires_in_secs}s</span>
+                  <Button size="compact" variant="subtle" onClick={() => api.cancelPairing().then(() => (setShown(null), refresh()))}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button onClick={showCode} disabled={busy}>
+                Show a code
+              </Button>
+            )}
+          </div>
+          <div className="space-y-3">
+            <div className="text-body-strong">Use another PC's keyboard and mouse</div>
+            <TextBox placeholder="Address of the other PC, e.g. 192.168.1.20" value={address} onChange={(e) => setAddress(e.target.value)} />
+            <CodeInput value={code} onChange={setCode} />
+            <Button variant="accent" onClick={join} disabled={busy || code.length !== 8}>
+              {busy ? <ProgressRing size={16} /> : "Connect"}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Expander>
   );
 }

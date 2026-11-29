@@ -116,8 +116,19 @@ its own.
 `Disconnected → Discovering → Connecting → (Pairing) → Connected → Reconnecting → …`, plus `Error`
 (terminal until configuration changes, e.g. certificate mismatch).
 
-* The **host listens** (TCP 47800) and broadcasts discovery beacons (UDP 47801). The **client connects
-  out**: the client never exposes a listening socket, so there is no inbound path to the injector.
+* Every machine **announces itself** once a second (UDP 47801 broadcast) and listens for the others,
+  whatever its role, so the UI can list nearby PCs. Beacons (v2) carry machine id, name, TCP port,
+  certificate fingerprint, role, device kind (desktop/laptop), live session count and at most one
+  **connection invite** addressed to one machine. Hosts also send the v1 beacon so FlowKVM 0.1
+  clients keep finding them. Beacons are unauthenticated hints; trust comes only from TLS pinning
+  and the one-time pairing code.
+* **Roles are assigned by the connect flow** (`crates/core/src/nearby.rs`): the PC whose keyboard is
+  shared becomes the host, opens a pairing window and announces an `Offer` invite; the target
+  prompts the user for the code, switches itself to client and pairs. A PC can instead announce a
+  `Request` ("share yours with me"); the target asks the user, becomes host and answers with an
+  `Offer`. Role switches restart the role service only; discovery keeps running.
+* The **host listens** (TCP 47800). The **client connects out**: the client never exposes a
+  listening socket, so there is no inbound path to the injector.
 * Handshake: TLS 1.3 (mutual, self-signed certs) → `HELLO` both ways → if the peer certificate
   fingerprint is paired: `AUTHENTICATE` both ways (HMAC over nonces, fingerprints, session id);
   otherwise `PAIR_*` (SPAKE2) if the host is in pairing mode, else `ERROR` + close.

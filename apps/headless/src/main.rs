@@ -86,6 +86,16 @@ fn run() -> Result<(), String> {
     }
 
     let mut events = engine.subscribe();
+    // Interactive commands on stdin (see `help`).
+    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let mut line = String::new();
+        while stdin.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
+            let _ = cmd_tx.send(line.trim().to_string());
+            line.clear();
+        }
+    });
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -95,6 +105,14 @@ fn run() -> Result<(), String> {
         loop {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => break,
+                Some(line) = cmd_rx.recv() => {
+                    if line == "quit" || line == "exit" {
+                        break;
+                    }
+                    if let Err(e) = command(&engine, &line) {
+                        println!("error: {e}");
+                    }
+                }
                 ev = events.recv() => {
                     match ev {
                         Ok(EngineEvent::Status) | Err(_) => {}
@@ -120,5 +138,56 @@ fn run() -> Result<(), String> {
     });
     println!("stopping…");
     engine.shutdown();
+    Ok(())
+}
+
+/// `nearby` | `connect NAME share|receive` | `accept NAME [CODE]` | `decline NAME` | `status`
+#[cfg(windows)]
+fn command(engine: &flowkvm_core::Engine, line: &str) -> Result<(), String> {
+    let mut parts = line.split_whitespace();
+    let cmd = parts.next().unwrap_or_default();
+    let s = engine.status();
+    let find = |name: Option<&str>| -> Result<String, String> {
+        let name = name.ok_or("which PC? (name or id)")?;
+        s.nearby
+            .iter()
+            .find(|n| n.name.eq_ignore_ascii_case(name) || n.machine_id == name)
+            .map(|n| n.machine_id.clone())
+            .ok_or_else(|| format!("no PC named {name} on the network (try `nearby`)"))
+    };
+    match cmd {
+        "" => {}
+        "nearby" => {
+            for n in &s.nearby {
+                println!(
+                    "{:<20} {:<15} {:?} {:?} online={} paired={} connected={}",
+                    n.name, n.address, n.role, n.device, n.online, n.paired, n.connected
+                );
+            }
+            for i in &s.invites {
+                println!("invite from {}: {:?}", i.name, i.kind);
+            }
+        }
+        "connect" => {
+            let id = find(parts.next())?;
+            let share = !matches!(parts.next(), Some("receive"));
+            match engine.connect_device(&id, share)? {
+                Some(p) => println!("Code: {} (enter it on the other PC)", p.code),
+                None => println!("Request sent; accept it on the other PC"),
+            }
+        }
+        "accept" => {
+            let id = find(parts.next())?;
+            if let Some(p) = engine.accept_invite(&id, parts.next())? {
+                println!("Code: {} (enter it on the other PC)", p.code);
+            } else {
+                println!("Connecting…");
+            }
+        }
+        "decline" => engine.decline_invite(&find(parts.next())?),
+        "cancel" => engine.cancel_connect(),
+        "status" => println!("{}", serde_json::to_string_pretty(&s).unwrap_or_default()),
+        _ => println!("commands: nearby | connect NAME [share|receive] | accept NAME [CODE] | decline NAME | cancel | status | quit"),
+    }
     Ok(())
 }

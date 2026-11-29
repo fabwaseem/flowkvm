@@ -6,6 +6,23 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Automatic connection flow: every PC lists the others on the network (Home → Connect a PC).
+  Click **Connect**, choose whose keyboard and mouse to use, and type the code that appears on the
+  other PC. No host/client role to set up: roles are assigned, and switched, automatically.
+- The other PC is prompted by itself (window comes to the front) when someone connects to it; a PC
+  can also ask another to share its keyboard and mouse.
+- Desktop or laptop detection, shown with matching device artwork.
+- `flowkvmd` interactive commands: `nearby`, `connect`, `accept`, `decline`, `cancel`, `status`.
+- `scripts/dev.ps1` and `scripts/peer.ps1` to run and test the app next to an installed copy.
+
+### Changed
+- New desktop UI in the Windows 11 style: Mica window backdrop, navigation pane, settings cards
+  that apply immediately (no Save button), light and dark themes following Windows, a live
+  connection view on Home, and a code entry that accepts typing and pasting.
+- Discovery beacons v2 (role, device kind, invites). Hosts still send v1 beacons for 0.1 clients.
+- Manual pairing (Devices → Advanced → Connect manually) also switches roles automatically.
+
 ## [0.1.0] - 2026-11-29
 
 First public release.

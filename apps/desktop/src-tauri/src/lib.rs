@@ -26,6 +26,7 @@ struct AppState {
     tray_update: MenuItem<Wry>,
     /// Update found by the last check, kept so "install" doesn't need to check again.
     pending_update: Mutex<Option<Update>>,
+    mica: bool,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -163,6 +164,45 @@ fn pair_with(s: State<'_, AppState>, code: String, target: Option<String>) -> Re
 }
 
 #[tauri::command]
+fn connect_device(
+    s: State<'_, AppState>,
+    machine_id: String,
+    share_from_here: bool,
+) -> Res<Option<PairingView>> {
+    s.engine.connect_device(&machine_id, share_from_here)
+}
+
+#[tauri::command]
+fn cancel_connect(s: State<'_, AppState>) {
+    s.engine.cancel_connect();
+}
+
+#[tauri::command]
+fn accept_invite(
+    s: State<'_, AppState>,
+    machine_id: String,
+    code: Option<String>,
+) -> Res<Option<PairingView>> {
+    s.engine.accept_invite(&machine_id, code.as_deref())
+}
+
+#[tauri::command]
+fn decline_invite(s: State<'_, AppState>, machine_id: String) {
+    s.engine.decline_invite(&machine_id);
+}
+
+#[derive(serde::Serialize)]
+struct UiInfo {
+    /// The window has the Mica backdrop (Windows 11); otherwise the UI paints its own.
+    mica: bool,
+}
+
+#[tauri::command]
+fn ui_info(s: State<'_, AppState>) -> UiInfo {
+    UiInfo { mica: s.mica }
+}
+
+#[tauri::command]
 fn unpair(s: State<'_, AppState>, machine_id: String) -> Res<()> {
     s.engine.unpair(&machine_id)
 }
@@ -215,6 +255,22 @@ fn open_config_dir(s: State<'_, AppState>) -> Res<()> {
         .map_err(|e| e.to_string())
 }
 
+/// Mica backdrop on Windows 11 (build 22000+). Older Windows keeps an opaque window and the
+/// UI paints its own background.
+fn apply_backdrop(app: &AppHandle) -> bool {
+    let Some(w) = app.get_webview_window("main") else {
+        return false;
+    };
+    let build = flowkvm_core::engine::windows_build();
+    if build >= 22000 {
+        use tauri::window::{Effect, EffectsBuilder};
+        w.set_effects(EffectsBuilder::new().effect(Effect::Mica).build())
+            .is_ok()
+    } else {
+        false
+    }
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -263,6 +319,8 @@ pub fn run() {
                 Engine::start(EngineOptions::windows(None))
                     .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?,
             );
+
+            let mica = apply_backdrop(app.handle());
 
             let open = MenuItem::with_id(app, "open", "Open FlowKVM", true, None::<&str>)?;
             let status = MenuItem::with_id(app, "status", "Starting…", false, None::<&str>)?;
@@ -357,6 +415,10 @@ pub fn run() {
                         Err(RecvError::Lagged(_)) => EngineEvent::Status,
                         Err(RecvError::Closed) => break,
                     };
+                    if matches!(ev, EngineEvent::Invite { .. }) {
+                        // Another PC wants to connect: bring the prompt to the front.
+                        show_main(&handle);
+                    }
                     let _ = handle.emit("engine-event", &ev);
                     if let Some(s) = handle.try_state::<AppState>() {
                         refresh_tray(&s);
@@ -369,6 +431,7 @@ pub fn run() {
                 tray_sharing: sharing,
                 tray_update: update_item,
                 pending_update: Mutex::new(None),
+                mica,
             });
 
             // Background update checks: shortly after start, then every 6 hours.
@@ -425,6 +488,11 @@ pub fn run() {
             get_layout,
             save_layout,
             open_config_dir,
+            connect_device,
+            cancel_connect,
+            accept_invite,
+            decline_invite,
+            ui_info,
             check_update,
             install_update,
             app_version,
