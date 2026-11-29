@@ -29,6 +29,8 @@ pub struct PendingPair {
     pub code: String,
     /// Specific host to pair with; `None` = manual address or the only discovered host.
     pub target: Option<SocketAddr>,
+    /// One-click invites: the host must present this certificate.
+    pub expect_host: Option<[u8; 32]>,
 }
 
 pub struct ClientCtx {
@@ -163,6 +165,13 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
 
         let attempt = async {
             let conn = transport.connect(addr).await.map_err(Attempt::Net)?;
+            if let Some(expected) = pairing.as_ref().and_then(|p| p.expect_host) {
+                if conn.peer_fingerprint != expected {
+                    return Err(Attempt::Net(NetError::Other(
+                        "the PC at that address is not the one that invited this PC".into(),
+                    )));
+                }
+            }
             let (r, w) = tokio::io::split(conn.stream);
             let mut r = FrameReader::new(r);
             let mut w = FrameWriter::new(w);

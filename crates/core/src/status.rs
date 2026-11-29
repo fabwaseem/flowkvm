@@ -37,6 +37,10 @@ pub enum EngineEvent {
         name: String,
         kind: flowkvm_networking::discovery::InviteKind,
     },
+    /// The PC this one invited declined.
+    Declined {
+        name: String,
+    },
     Error {
         message: String,
     },

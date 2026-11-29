@@ -50,7 +50,7 @@ and ports 47810/47811):
 
 To try the connect flow on one PC, run a headless second instance in another terminal. It shows
 up in the dev app as `TEST-PEER` and takes commands (`nearby`, `connect YOUR-PC share|receive`,
-`accept NAME CODE`, `decline NAME`, `quit`); its own sharing is off so it never takes your input:
+`accept NAME`, `decline NAME`, `quit`); its own sharing is off so it never takes your input:
 
 ```powershell
 ./scripts/peer.ps1
@@ -134,10 +134,9 @@ the client and is larger than FlowKVM's own pipeline overhead.
 
 1. Build the installer (`npx tauri build`) and install it on both PCs (or copy
    `target\release\flowkvm-desktop.exe`).
-2. Main PC: Settings → Role = Host. Laptop: Settings → Role = Client.
-3. Main PC: Devices → **Pair new device**. Laptop: Devices → enter the code next to the discovered
-   host (or type the host's IP + code).
-4. Main PC: Arrangement → drag the laptop next to the monitor edge you want → Save.
+2. Main PC: Home → **Connect** next to the laptop → *This PC's keyboard and mouse*.
+3. Laptop: click **Accept** in the prompt that appears (both show the same security number).
+4. Main PC: Screen layout → drag the laptop next to the monitor edge you want → Apply.
 5. Move the pointer across that edge.
 
 Failure drills worth doing on real hardware: pull the laptop's cable while holding Shift; kill

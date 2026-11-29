@@ -17,7 +17,7 @@ on the laptop. Only input events travel over the network — no video.
 
 * **Rust engine** independent of the UI: low-level hooks on a dedicated thread, `SendInput`
   injection, bounded queues, no polling, no disk I/O in the input path.
-* **Secure by default**: mutually authenticated TLS 1.3, SPAKE2 device pairing with one-time codes,
+* **Secure by default**: mutually authenticated TLS 1.3, one-click pairing bound to each PC's certificate,
   DPAPI-protected keys, no inbound injection endpoint on the laptop.
 * **Never a stuck key**: ownership-at-press routing, state snapshots, watchdog, release-all on
   every disconnect path, emergency hotkey (Ctrl+Alt+Shift+F12).
@@ -32,7 +32,7 @@ on the laptop. Only input events travel over the network — no video.
 2. Open FlowKVM on both. Each PC lists the other under **Home → Connect a PC** within a few
    seconds; no addresses or roles to set up.
 3. On the PC whose keyboard and mouse you want to use, click **Connect** next to the other PC and
-   choose **This PC's keyboard and mouse**. A prompt appears on the other PC: type the code shown.
+   choose **This PC's keyboard and mouse**. The other PC asks to connect: click **Accept**.
    (You can also start from the other PC and pick its keyboard and mouse instead.)
 4. **Screen layout** → drag the other PC next to the edge you want → **Apply**.
 

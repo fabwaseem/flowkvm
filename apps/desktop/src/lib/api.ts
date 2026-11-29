@@ -55,7 +55,7 @@ export interface SessionView {
 }
 
 export type DeviceKind = "desktop" | "laptop";
-export type InviteKind = "offer" | "request";
+export type InviteKind = "offer" | "request" | "decline";
 
 /** Another FlowKVM PC on the network. */
 export interface NearbyView {
@@ -81,6 +81,8 @@ export interface InviteView {
   kind: InviteKind;
   nonce: number;
   answers_ours: boolean;
+  /** Six digits also shown on the other PC. */
+  security: string;
 }
 
 export interface OutgoingView {
@@ -88,6 +90,7 @@ export interface OutgoingView {
   name: string;
   kind: InviteKind;
   expires_in_secs: number;
+  security: string;
 }
 
 export interface PeerView {
@@ -261,6 +264,7 @@ export type EngineEvent =
   | { type: "control_changed"; owner: string; reason: string }
   | { type: "paired"; name: string }
   | { type: "invite"; name: string; kind: InviteKind }
+  | { type: "declined"; name: string }
   | { type: "error"; message: string }
   | { type: "notice"; message: string };
 
@@ -274,10 +278,9 @@ export const api = {
   cancelPairing: () => invoke<void>("cancel_pairing"),
   pairWith: (code: string, target: string | null) => invoke<void>("pair_with", { code, target }),
   connectDevice: (machineId: string, shareFromHere: boolean) =>
-    invoke<PairingView | null>("connect_device", { machineId, shareFromHere }),
+    invoke<void>("connect_device", { machineId, shareFromHere }),
   cancelConnect: () => invoke<void>("cancel_connect"),
-  acceptInvite: (machineId: string, code: string | null) =>
-    invoke<PairingView | null>("accept_invite", { machineId, code }),
+  acceptInvite: (machineId: string) => invoke<void>("accept_invite", { machineId }),
   declineInvite: (machineId: string) => invoke<void>("decline_invite", { machineId }),
   uiInfo: () => invoke<{ mica: boolean }>("ui_info"),
   unpair: (machineId: string) => invoke<void>("unpair", { machineId }),

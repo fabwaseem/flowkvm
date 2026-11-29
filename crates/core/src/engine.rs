@@ -316,44 +316,55 @@ impl Engine {
         Ok(())
     }
 
-    /// Start connecting this PC with another FlowKVM PC found on the network.
+    /// Start connecting this PC with another FlowKVM PC found on the network. The other PC
+    /// gets a prompt with Accept / Decline; nothing has to be typed.
     ///
     /// `share_from_here = true`: this PC's keyboard and mouse control the other PC. This PC
-    /// becomes the host (switching roles if needed) and returns the code to type on the
-    /// other PC, which is prompted automatically.
-    /// `share_from_here = false`: ask the other PC to share its keyboard and mouse with this
-    /// one; once it accepts, this PC is prompted for the code it shows.
+    /// becomes the host (switching roles if needed) and accepts pairing only from the other
+    /// PC's certificate. `share_from_here = false`: ask the other PC to share its keyboard and
+    /// mouse with this one; when it allows, its offer is accepted automatically.
     pub fn connect_device(
         &self,
         machine_id_hex: &str,
         share_from_here: bool,
-    ) -> Result<Option<PairingView>, String> {
+    ) -> Result<(), String> {
         let id = flowkvm_security::unhex::<16>(machine_id_hex).ok_or("unknown device")?;
-        if !self.inner.discovered.lock().contains_key(&id) {
-            return Err("that PC is no longer on the network".into());
-        }
-        let result = if share_from_here {
+        let peer_fp = self
+            .inner
+            .discovered
+            .lock()
+            .get(&id)
+            .filter(|d| d.online())
+            .map(|d| d.beacon.fingerprint)
+            .ok_or("that PC is no longer on the network")?;
+        let nonce = new_nonce();
+        if share_from_here {
             self.inner.ensure_role(Role::Host)?;
-            let view = self.start_pairing()?;
-            self.inner.invites.lock().outgoing = Some(Outgoing {
-                target: id,
-                kind: InviteKind::Offer,
-                nonce: new_nonce(),
-                expires: Instant::now() + PAIRING_TTL,
-            });
-            Some(view)
-        } else {
-            self.inner.invites.lock().outgoing = Some(Outgoing {
-                target: id,
-                kind: InviteKind::Request,
-                nonce: new_nonce(),
-                expires: Instant::now() + INVITE_TTL,
-            });
-            None
-        };
+            let code = flowkvm_security::derive_pairing_code(
+                nonce,
+                &self.inner.store.identity.fingerprint,
+                &peer_fp,
+            );
+            self.open_pairing_window(PairingWindow::for_invite(&code, PAIRING_TTL, peer_fp))?;
+        }
+        self.inner.invites.lock().outgoing = Some(Outgoing {
+            target: id,
+            kind: if share_from_here {
+                InviteKind::Offer
+            } else {
+                InviteKind::Request
+            },
+            nonce,
+            expires: Instant::now()
+                + if share_from_here {
+                    PAIRING_TTL
+                } else {
+                    INVITE_TTL
+                },
+        });
         self.inner.refresh_beacon();
         self.inner.hub.emit(EngineEvent::Status);
-        Ok(result)
+        Ok(())
     }
 
     /// Stop announcing an invite and close the pairing window / pending pairing.
@@ -363,21 +374,17 @@ impl Engine {
         self.inner.refresh_beacon();
     }
 
-    /// Answer an invite from another PC.
+    /// Accept an invite from another PC.
     ///
-    /// An `Offer` (the other PC shares its keyboard and mouse) needs the code it shows: this
-    /// PC becomes its client. A `Request` (the other PC wants this one's keyboard and mouse)
-    /// needs no code here: this PC becomes the host and the returned code is typed there.
-    pub fn accept_invite(
-        &self,
-        machine_id_hex: &str,
-        code: Option<&str>,
-    ) -> Result<Option<PairingView>, String> {
+    /// `Offer` (the other PC shares its keyboard and mouse): this PC becomes its client.
+    /// `Request` (the other PC wants this one's keyboard and mouse): this PC becomes the host
+    /// and offers back; the requesting PC accepts that offer automatically.
+    pub fn accept_invite(&self, machine_id_hex: &str) -> Result<(), String> {
         let id = flowkvm_security::unhex::<16>(machine_id_hex).ok_or("unknown device")?;
-        let (invite, online) = {
+        let (invite, host_fp, online) = {
             let d = self.inner.discovered.lock();
             let e = d.get(&id).ok_or("that PC is no longer on the network")?;
-            (e.beacon.invite, e.online())
+            (e.beacon.invite, e.beacon.fingerprint, e.online())
         };
         let invite = invite
             .filter(|i| i.target == self.inner.store.machine_id)
@@ -387,25 +394,28 @@ impl Engine {
         }
         match invite.kind {
             InviteKind::Offer => {
-                let code = code.ok_or("enter the code shown on the other PC")?;
-                normalize_pairing_code(code)
-                    .ok_or("the code must be 8 characters (e.g. ABCD-1234)")?;
+                let code = flowkvm_security::derive_pairing_code(
+                    invite.nonce,
+                    &host_fp,
+                    &self.inner.store.identity.fingerprint,
+                );
                 self.inner.ensure_role(Role::Client)?;
-                self.pair_with(code, Some(machine_id_hex))?;
+                self.start_pair(&code, Some(machine_id_hex), Some(host_fp))?;
                 self.inner.mark_handled(id, invite.nonce);
                 self.inner.invites.lock().outgoing = None;
                 self.inner.refresh_beacon();
                 self.inner.hub.emit(EngineEvent::Status);
-                Ok(None)
+                Ok(())
             }
             InviteKind::Request => {
                 self.inner.mark_handled(id, invite.nonce);
                 self.connect_device(machine_id_hex, true)
             }
+            InviteKind::Decline => Err("that PC declined".into()),
         }
     }
 
-    /// Dismiss an invite without connecting.
+    /// Decline an invite. The other PC is told (its dialog shows that this PC declined).
     pub fn decline_invite(&self, machine_id_hex: &str) {
         let Some(id) = flowkvm_security::unhex::<16>(machine_id_hex) else {
             return;
@@ -416,9 +426,18 @@ impl Engine {
             .lock()
             .get(&id)
             .and_then(|d| d.beacon.invite)
+            .filter(|i| i.kind != InviteKind::Decline)
             .map(|i| i.nonce);
         if let Some(n) = nonce {
             self.inner.mark_handled(id, n);
+            // Answer for a few seconds, long enough for the other PC to hear it.
+            self.inner.invites.lock().outgoing = Some(Outgoing {
+                target: id,
+                kind: InviteKind::Decline,
+                nonce: n,
+                expires: Instant::now() + Duration::from_secs(8),
+            });
+            self.inner.refresh_beacon();
         }
         self.inner.hub.emit(EngineEvent::Status);
     }
@@ -465,14 +484,18 @@ impl Engine {
         }
     }
 
-    /// Open a pairing window and return the code to show (this PC becomes the host).
+    /// Open a pairing window and return the code to show (this PC becomes the host). Manual
+    /// pairing for networks where PCs can't see each other.
     pub fn start_pairing(&self) -> Result<PairingView, String> {
         self.inner.ensure_role(Role::Host)?;
+        self.open_pairing_window(PairingWindow::new(PAIRING_TTL))
+    }
+
+    fn open_pairing_window(&self, w: PairingWindow) -> Result<PairingView, String> {
         let guard = self.inner.service.lock();
         let Some(Service::Host { ctx, .. }) = &*guard else {
             return Err("pairing codes are generated on the host".into());
         };
-        let w = PairingWindow::new(PAIRING_TTL);
         let view = PairingView {
             code: w.display.clone(),
             expires_in_secs: PAIRING_TTL.as_secs(),
@@ -494,6 +517,15 @@ impl Engine {
     /// Pair with a host using the code it displays (this PC becomes a client). `target` is an address
     /// ("192.168.1.10[:port]") or a discovered machine id; empty = automatic.
     pub fn pair_with(&self, code: &str, target: Option<&str>) -> Result<(), String> {
+        self.start_pair(code, target, None)
+    }
+
+    fn start_pair(
+        &self,
+        code: &str,
+        target: Option<&str>,
+        expect_host: Option<[u8; 32]>,
+    ) -> Result<(), String> {
         let code =
             normalize_pairing_code(code).ok_or("the code must be 8 characters (e.g. ABCD-1234)")?;
         self.inner.ensure_role(Role::Client)?;
@@ -514,7 +546,11 @@ impl Engine {
                 )
             }
         };
-        *ctx.pending_pair.lock() = Some(PendingPair { code, target });
+        *ctx.pending_pair.lock() = Some(PendingPair {
+            code,
+            target,
+            expect_host,
+        });
         ctx.paused.store(false, Relaxed);
         ctx.kick.notify_one();
         Ok(())
@@ -859,19 +895,36 @@ impl Inner {
             },
         );
         let mut st = self.invites.lock();
-        let outgoing = st.active_outgoing().map(|o| OutgoingView {
-            machine_id: hex(&o.target),
-            name: map
-                .get(&o.target)
-                .map(|d| d.beacon.name.clone())
-                .unwrap_or_default(),
-            kind: o.kind,
-            expires_in_secs: o
-                .expires
-                .saturating_duration_since(Instant::now())
-                .as_secs(),
-        });
-        let invites = incoming_invites(&map, &self.store.machine_id, &st);
+        let outgoing = st
+            .active_outgoing()
+            .map(|o| OutgoingView {
+                machine_id: hex(&o.target),
+                name: map
+                    .get(&o.target)
+                    .map(|d| d.beacon.name.clone())
+                    .unwrap_or_default(),
+                kind: o.kind,
+                expires_in_secs: o
+                    .expires
+                    .saturating_duration_since(Instant::now())
+                    .as_secs(),
+                security: map
+                    .get(&o.target)
+                    .map(|d| {
+                        flowkvm_security::security_number(
+                            &self.store.identity.fingerprint,
+                            &d.beacon.fingerprint,
+                        )
+                    })
+                    .unwrap_or_default(),
+            })
+            .filter(|o| o.kind != InviteKind::Decline);
+        let invites = incoming_invites(
+            &map,
+            &self.store.machine_id,
+            &self.store.identity.fingerprint,
+            &st,
+        );
         (nearby, invites, outgoing)
     }
 
@@ -1025,9 +1078,34 @@ impl Inner {
         ) else {
             return;
         };
-        if let Some((name, kind)) = seen.new_invite {
-            tracing::info!(from = %name, ?kind, "connection invite received");
-            self.hub.emit(EngineEvent::Invite { name, kind });
+        if let Some((name, kind, nonce)) = seen.new_invite {
+            if kind == InviteKind::Decline {
+                // Only an answer to our own current invite counts.
+                let ours = {
+                    let mut st = self.invites.lock();
+                    let ours = st.outgoing.is_some_and(|o| {
+                        o.target == seen.machine_id
+                            && o.nonce == nonce
+                            && o.kind != InviteKind::Decline
+                    });
+                    if ours {
+                        st.outgoing = None;
+                    }
+                    ours
+                };
+                if ours {
+                    tracing::info!(by = %name, "invite declined");
+                    if let Some(Service::Host { ctx, .. }) = &*self.service.lock() {
+                        *ctx.pairing.lock() = None;
+                    }
+                    self.refresh_beacon();
+                    self.hub.emit(EngineEvent::Declined { name });
+                    self.hub.emit(EngineEvent::Status);
+                }
+            } else {
+                tracing::info!(from = %name, ?kind, "connection invite received");
+                self.hub.emit(EngineEvent::Invite { name, kind });
+            }
         }
         if seen.changed {
             self.hub.emit(EngineEvent::Status);

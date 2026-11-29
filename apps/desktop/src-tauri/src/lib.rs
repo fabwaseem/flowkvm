@@ -129,11 +129,7 @@ fn pair_with(s: State<'_, AppState>, code: String, target: Option<String>) -> Re
 }
 
 #[tauri::command]
-fn connect_device(
-    s: State<'_, AppState>,
-    machine_id: String,
-    share_from_here: bool,
-) -> Res<Option<PairingView>> {
+fn connect_device(s: State<'_, AppState>, machine_id: String, share_from_here: bool) -> Res<()> {
     s.engine.connect_device(&machine_id, share_from_here)
 }
 
@@ -143,12 +139,8 @@ fn cancel_connect(s: State<'_, AppState>) {
 }
 
 #[tauri::command]
-fn accept_invite(
-    s: State<'_, AppState>,
-    machine_id: String,
-    code: Option<String>,
-) -> Res<Option<PairingView>> {
-    s.engine.accept_invite(&machine_id, code.as_deref())
+fn accept_invite(s: State<'_, AppState>, machine_id: String) -> Res<()> {
+    s.engine.accept_invite(&machine_id)
 }
 
 #[tauri::command]

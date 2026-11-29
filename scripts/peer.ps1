@@ -1,6 +1,6 @@
 # Run a second, headless FlowKVM next to ./scripts/dev.ps1 to try the connect flow on one PC.
 # It appears in the dev app as "TEST-PEER". Type commands into this window:
-#   nearby | connect WASI-PC share | connect WASI-PC receive | accept WASI-PC CODE | decline NAME | quit
+#   nearby | connect WASI-PC share | connect WASI-PC receive | accept WASI-PC | decline NAME | quit
 # Its keyboard/mouse sharing is off, so it never takes over your real input.
 param([string]$Name = "TEST-PEER")
 $ErrorActionPreference = "Stop"
