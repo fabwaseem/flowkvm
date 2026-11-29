@@ -28,9 +28,11 @@ on the laptop. Only input events travel over the network — no video.
 ## Quick start
 
 1. Download `FlowKVM_x.y.z_x64-setup.exe` from the
-   [latest release](https://github.com/fabwaseem/flowkvm/releases/latest) and install it on both PCs.
-2. Open FlowKVM on both. Each PC lists the other under **Home → Connect a PC** within a few
-   seconds; no addresses or roles to set up.
+   [latest release](https://github.com/fabwaseem/flowkvm/releases/latest) and install it on one PC.
+2. Install it on the other PC from the first one: **Home → Add a PC** shows a short link such as
+   `192.168.1.20:47802`. Open it in a browser on the other PC and run the download (it comes
+   straight from the first PC; no internet needed). Already installed there? Just open FlowKVM:
+   each PC lists the other under **Home → Connect a PC** within a few seconds.
 3. On the PC whose keyboard and mouse you want to use, click **Connect** next to the other PC and
    choose **This PC's keyboard and mouse**. The other PC asks to connect: click **Accept**.
    (You can also start from the other PC and pick its keyboard and mouse instead.)

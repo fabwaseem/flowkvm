@@ -1,13 +1,15 @@
-import { InformationCircleIcon } from "@hugeicons/core-free-icons";
+import { InformationCircleIcon, PlusSignIcon } from "@hugeicons/core-free-icons";
+import { useAddPc } from "@/components/AddPc";
 import { useConnect } from "@/components/ConnectFlow";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
-import { Button, Expander, ProgressRing, SettingsCard, Stack, SubRow, Tag } from "@/components/ui/fluent";
+import { Button, Expander, Ico, ProgressRing, SettingsCard, Stack, SubRow, Tag } from "@/components/ui/fluent";
 import type { NearbyView, StatusSnapshot } from "@/lib/api";
 import { deviceLabel } from "@/lib/describe";
 
 /** Unpaired FlowKVM PCs on the network, each with a Connect button. */
 export function NearbyList({ status, devices, emptyHint }: { status: StatusSnapshot; devices: NearbyView[]; emptyHint?: boolean }) {
   const { connect } = useConnect();
+  const addPc = useAddPc();
   return (
     <Stack>
       {devices.map((d) => (
@@ -35,16 +37,25 @@ export function NearbyList({ status, devices, emptyHint }: { status: StatusSnaps
           <div className="text-body">{devices.length ? "Looking for more PCs…" : "Looking for PCs on your network…"}</div>
           <div className="mt-0.5 text-caption text-fg-2">
             {emptyHint
-              ? "Open FlowKVM on another PC on this network and it appears here."
-              : "Install and open FlowKVM on the other PC. It appears here within a few seconds; no addresses or settings needed."}
+              ? "Any PC on this network running FlowKVM appears here."
+              : "PCs running FlowKVM on this network appear here within a few seconds."}
           </div>
         </div>
       </div>
+      <SettingsCard
+        icon={PlusSignIcon}
+        title="Install FlowKVM on another PC"
+        description="Get a link to open on the other PC. It downloads straight from this PC; no internet needed."
+      >
+        <Button onClick={addPc.open}>
+          <Ico icon={PlusSignIcon} size={16} /> Add a PC
+        </Button>
+      </SettingsCard>
       <Expander icon={InformationCircleIcon} title="Don't see your PC?" description="Things to check">
         <SubRow title="Same network" description="Both PCs must be on the same local network (Wi-Fi or cable). Guest networks often block PCs from seeing each other." />
         <SubRow title="FlowKVM open on both" description="It can stay minimised in the system tray, but it has to be running." />
         <SubRow title="Network type is Private" description="Windows blocks discovery on Public networks. Settings → Network & internet → your network → Private network." />
-        <SubRow title="Firewall" description="Allow FlowKVM when Windows Firewall asks. Ports: TCP 47800, UDP 47801." />
+        <SubRow title="Firewall" description="Allow FlowKVM when Windows Firewall asks. Ports: TCP 47800 and 47802, UDP 47801." />
         <SubRow title={`This PC: ${status.interfaces.map((i) => i.ip).join(", ") || "no network"}`} description="Devices → Connect manually works when discovery is blocked." />
       </Expander>
     </Stack>

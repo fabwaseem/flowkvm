@@ -244,6 +244,18 @@ export interface LayoutMachine {
   monitors: MonitorInfo[];
 }
 
+/** "Add a PC" download server (src-tauri/src/share.rs). */
+export interface ShareState {
+  active: boolean;
+  preparing: boolean;
+  port: number;
+  urls: string[];
+  version: string;
+  size: number;
+  error: string | null;
+  downloads: { ip: string; started: number; sent: number; done: boolean }[];
+}
+
 export type UpdatePhase = "idle" | "checking" | "up_to_date" | "downloading" | "ready" | "installing" | "error";
 
 /** Background updater state (apps/desktop/src-tauri/src/updates.rs). */
@@ -291,6 +303,9 @@ export const api = {
   saveLayout: (placements: { id: string; x: number; y: number }[], disabledEdges: DisabledEdge[]) =>
     invoke<void>("save_layout", { placements, disabledEdges }),
   openConfigDir: () => invoke<void>("open_config_dir"),
+  shareStart: () => invoke<ShareState>("share_start"),
+  shareStop: () => invoke<void>("share_stop"),
+  shareState: () => invoke<ShareState>("get_share_state"),
   updateState: () => invoke<UpdateState>("get_update_state"),
   checkUpdate: () => invoke<UpdateState>("check_update"),
   installUpdate: () => invoke<void>("install_update"),

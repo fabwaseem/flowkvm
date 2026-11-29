@@ -137,6 +137,12 @@ its own.
   of the PCs; both dialogs therefore show the same six-digit security number
   (`security_number(fp_a, fp_b)`), which differs for any other certificate. Manual pairing
   (Devices → Advanced) still uses a random typed code for networks without discovery.
+* **Add a PC** (`apps/desktop/src-tauri/src/share.rs`): while that dialog is open, the desktop app
+  serves a download page and the installer on TCP 47802 (GET only, three fixed paths, closes with
+  the dialog or after 30 idle minutes). The installer is the copy the NSIS installer leaves next to
+  the app; development builds download the signed release once and verify its minisign signature
+  with the updater key. The dialog follows the download by client IP and offers **Connect** when
+  that PC's beacon appears.
 * The **host listens** (TCP 47800). The **client connects out**: the client never exposes a
   listening socket, so there is no inbound path to the injector.
 * Handshake: TLS 1.3 (mutual, self-signed certs) → `HELLO` both ways → if the peer certificate

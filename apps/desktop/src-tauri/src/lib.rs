@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tokio::sync::broadcast::error::RecvError;
 
+mod share;
 mod updates;
 
 pub(crate) struct AppState {
@@ -69,6 +70,22 @@ async fn check_update(app: AppHandle) -> updates::UpdateState {
 #[tauri::command]
 fn install_update(app: AppHandle) -> Res<()> {
     updates::install(&app)
+}
+
+/// "Add a PC": serve the installer on the local network while the dialog is open.
+#[tauri::command]
+async fn share_start(app: AppHandle) -> Res<share::ShareState> {
+    share::start(&app).await
+}
+
+#[tauri::command]
+fn share_stop(app: AppHandle) {
+    share::stop(&app);
+}
+
+#[tauri::command]
+fn get_share_state(s: State<'_, share::Share>) -> share::ShareState {
+    s.state()
 }
 
 #[tauri::command]
@@ -402,6 +419,22 @@ pub fn run() {
             });
 
             // Updates: checked and downloaded in the background (see updates.rs).
+            app.manage(share::Share::default());
+            // Development aid: FLOWKVM_SHARE_ON_START=1 opens the Add a PC server at launch, so it
+            // can be tested with a browser or curl without clicking through the UI.
+            #[cfg(debug_assertions)]
+            if std::env::var_os("FLOWKVM_SHARE_ON_START").is_some() {
+                let h = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    match share::start(&h).await {
+                        Ok(s) => {
+                            tracing::info!(urls = ?s.urls, "share started (FLOWKVM_SHARE_ON_START)")
+                        }
+                        Err(e) => tracing::warn!(error = %e, "share failed to start"),
+                    }
+                });
+            }
             app.manage(updates::Updates::new(
                 app.package_info().version.to_string(),
             ));
@@ -455,6 +488,9 @@ pub fn run() {
             check_update,
             install_update,
             get_update_state,
+            share_start,
+            share_stop,
+            get_share_state,
             app_version,
         ])
         .build(tauri::generate_context!())
