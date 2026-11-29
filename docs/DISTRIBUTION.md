@@ -14,9 +14,10 @@ one at a time.
 | Scoop (bucket in this repo) | Live | Yes (CI updates `bucket/flowkvm.json`) | Nothing |
 | winget | First version submitted: [microsoft/winget-pkgs#492506](https://github.com/microsoft/winget-pkgs/pull/492506) | Yes, with `WINGET_TOKEN` | Accept the CLA on that PR; add the token |
 | Chocolatey | Ready | Yes, with `CHOCO_API_KEY` | Create an account; add the key |
-| SourceForge | Ready | Yes (SourceForge's own GitHub sync) | Create the project; switch on the sync |
+| SourceForge: https://sourceforge.net/projects/flowkvm/ | Live | Yes (SourceForge's own GitHub sync) | Done |
 | UniGetUI, WingetUI-style front-ends | Automatic | Yes | Nothing (they read winget, Scoop and Chocolatey) |
 | Microsoft Store | Blocked on code signing | Partly | Code signing first, then a Partner Center account |
+| AlternativeTo | Submitted, in the free review queue | Listing only | Done; add `AnjumLabs.FlowKVM` as its winget ID once winget approves it |
 | Download sites (Softpedia, Uptodown…) | Not listed | Mostly (they track updates) | Submit once (list below) |
 
 ## winget
