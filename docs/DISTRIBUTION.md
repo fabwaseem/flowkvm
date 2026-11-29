@@ -1,5 +1,8 @@
 # Distribution: where FlowKVM is published
 
+The full checklist of platforms, with what is done and what is left, is in
+[PLATFORMS.md](PLATFORMS.md).
+
 Every push to `main` that passes CI releases a new version on GitHub (see
 [CONTRIBUTING.md](../CONTRIBUTING.md#releases-maintainers)). The **Publish** workflow
 (`.github/workflows/publish.yml`) then sends that version to each package manager. A channel
@@ -76,9 +79,11 @@ The Store accepts the existing EXE installer, but only if it is **Authenticode-s
 certificate from a trusted CA. The Store does not sign EXE/MSI installers for you. So the order
 is:
 
-1. **Code signing.** Apply to the free SignPath Foundation programme for open-source projects
-   (https://signpath.org). Signing the installer in CI also removes the "Windows protected your
-   PC" warning for everyone.
+1. **Code signing.** A certificate in Anjum Labs' name (paid). SignPath Foundation's free
+   programme was ruled out: its certificate shows SignPath Foundation as the publisher, and every
+   release would need manual approval. Signing the installer in CI also removes the "Windows
+   protected your PC" warning for everyone. Alternatively, an MSIX package is signed by the Store
+   itself, which avoids buying a certificate for the Store listing only.
 2. **Partner Center.** Register a Windows developer account at
    https://partner.microsoft.com/dashboard/registration (check the current individual fee).
    Reserve the name **FlowKVM**, then create an **EXE or MSI app**:
