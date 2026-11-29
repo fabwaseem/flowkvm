@@ -6,6 +6,17 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Updates download in the background and verify before offering **Restart to update** (in the
+  window, the sidebar, the tray and a Windows notification); "What's new" is shown after the
+  restart. Checks run soon after start, every 2 hours and when the window is opened, retry after
+  network errors, and time out instead of hanging.
+
+### Fixed
+- Forgetting a PC now removes the pairing on both PCs. A PC that is no longer recognised stops
+  reconnecting instead of filling the other PC with "Rejected unpaired device" notifications, and
+  that notification is limited to once per address every 10 minutes.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

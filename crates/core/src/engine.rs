@@ -1101,6 +1101,7 @@ impl Inner {
             router: sink,
             platform: self.platform.clone(),
             pairing: Mutex::new(None),
+            rejected: Default::default(),
             machines: Mutex::new(Default::default()),
             controls: Mutex::new(Default::default()),
             clipboard: ClipboardSync::default(),

@@ -163,6 +163,7 @@ impl Harness {
             router: router.clone(),
             platform: host_platform.clone(),
             pairing: Mutex::new(None),
+            rejected: Default::default(),
             machines: Mutex::new(Default::default()),
             controls: Mutex::new(Default::default()),
             clipboard: ClipboardSync::default(),

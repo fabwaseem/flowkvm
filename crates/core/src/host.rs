@@ -167,6 +167,8 @@ pub struct HostCtx {
     pub router: Arc<dyn RouterSink>,
     pub platform: Arc<dyn Platform>,
     pub pairing: Mutex<Option<PairingWindow>>,
+    /// Last "unpaired device" notice per address.
+    pub rejected: Mutex<std::collections::HashMap<std::net::IpAddr, std::time::Instant>>,
     pub machines: Mutex<MachineTable>,
     pub controls: Mutex<SessionControls>,
     pub clipboard: ClipboardSync,
@@ -175,6 +177,18 @@ pub struct HostCtx {
 }
 
 impl HostCtx {
+    /// Rate limit for "unpaired device" notices (per address).
+    pub fn should_notify_rejected(&self, ip: std::net::IpAddr) -> bool {
+        let mut seen = self.rejected.lock();
+        let now = std::time::Instant::now();
+        seen.retain(|_, t| now.duration_since(*t) < Duration::from_secs(600));
+        if seen.contains_key(&ip) {
+            return false;
+        }
+        seen.insert(ip, now);
+        true
+    }
+
     pub fn rebuild_layout(&self) {
         let layout = {
             let cfg = self.cfg.read();
@@ -369,9 +383,17 @@ pub async fn handle_connection<R, W>(
                         .set_error("Pairing failed: wrong code. Start pairing again.");
                 }
                 HandshakeError::NotPaired => {
-                    ctx.hub.emit(EngineEvent::Notice {
-                        message: format!("Rejected unpaired device at {peer}"),
-                    });
+                    // Usually a PC this one forgot, still retrying. FlowKVM 0.2+ drops the
+                    // pairing on its side after this refusal; tell the user at most once per
+                    // address every 10 minutes so an older version can't flood notifications.
+                    if ctx.should_notify_rejected(peer.ip()) {
+                        ctx.hub.emit(EngineEvent::Notice {
+                            message: format!(
+                                "A PC at {} tried to connect but isn't paired with this one. Connect it again from Home if you still use it.",
+                                peer.ip()
+                            ),
+                        });
+                    }
                 }
                 _ => {}
             }
@@ -488,6 +510,7 @@ async fn run_session<R, W>(
     };
 
     let rctx = ctx.clone();
+    let (client_id, client_name) = (mid, name.clone());
     let rlive = live.clone();
     let reader = async move {
         let mut seq = SequenceValidator::new();
@@ -531,7 +554,16 @@ async fn run_session<R, W>(
                         }
                     }
                 }
-                Message::Disconnect(_) => return Ok(()),
+                Message::Disconnect(reason) => {
+                    if reason == DisconnectReason::Unpaired {
+                        // The client forgot this PC: forget it here too.
+                        let _ = rctx.store.remove_peer(&client_id);
+                        rctx.hub.emit(EngineEvent::Notice {
+                            message: format!("{client_name} removed this PC. Connect them again from Home to use it."),
+                        });
+                    }
+                    return Ok(());
+                }
                 Message::Error(e) => return Err(NetError::Other(e.message)),
                 _ => {}
             }

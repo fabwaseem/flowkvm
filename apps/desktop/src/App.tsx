@@ -6,10 +6,10 @@ import {
   Settings01Icon,
   UnavailableIcon,
 } from "@hugeicons/core-free-icons";
-import { listen } from "@tauri-apps/api/event";
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ConnectFlowProvider, useConnect } from "@/components/ConnectFlow";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
+import { UpdatesProvider, useUpdates } from "@/components/Updates";
 import { Button, Dot, Ico, InfoBar, ProgressRing, type Icon } from "@/components/ui/fluent";
 import { api, errorText, type StatusSnapshot } from "@/lib/api";
 import { headline } from "@/lib/describe";
@@ -46,38 +46,40 @@ export default function App() {
   useNativeFeel();
 
   return (
-    <ConnectFlowProvider status={status} refresh={refresh} onArrange={() => setView("layout")}>
-      <ErrorToasts push={push} />
-      <div className="flex h-full">
-        <Sidebar view={view} setView={setView} status={status} refresh={refresh} push={push} />
-        <main className="relative min-w-0 flex-1 overflow-hidden rounded-tl-[var(--radius-overlay)] border-t border-l border-layer-stroke bg-layer">
-          <div className="h-full overflow-y-auto [scrollbar-gutter:stable]">
-            <div key={view} className="anim-page mx-auto max-w-[1060px] px-10 pt-7 pb-12">
-              <h1 className="mb-6 text-title">{TITLES[view]}</h1>
-              <UpdateBar onOpen={() => setView("settings")} hidden={view === "settings"} />
-              <ErrorBoundary>
-                {!status ? (
-                  <div className="flex items-center gap-3 text-fg-2">
-                    <ProgressRing size={20} /> Starting FlowKVM…
-                  </div>
-                ) : view === "home" ? (
-                  <Home status={status} refresh={refresh} push={push} onNavigate={setView} />
-                ) : view === "devices" ? (
-                  <Devices status={status} refresh={refresh} push={push} />
-                ) : view === "layout" ? (
-                  <Arrangement status={status} push={push} />
-                ) : view === "diagnostics" ? (
-                  <Diagnostics status={status} />
-                ) : (
-                  <Settings status={status} refresh={refresh} push={push} />
-                )}
-              </ErrorBoundary>
+    <UpdatesProvider status={status}>
+      <ConnectFlowProvider status={status} refresh={refresh} onArrange={() => setView("layout")}>
+        <ErrorToasts push={push} />
+        <div className="flex h-full">
+          <Sidebar view={view} setView={setView} status={status} refresh={refresh} push={push} />
+          <main className="relative min-w-0 flex-1 overflow-hidden rounded-tl-[var(--radius-overlay)] border-t border-l border-layer-stroke bg-layer">
+            <div className="h-full overflow-y-auto [scrollbar-gutter:stable]">
+              <div key={view} className="anim-page mx-auto max-w-[1060px] px-10 pt-7 pb-12">
+                <h1 className="mb-6 text-title">{TITLES[view]}</h1>
+                <UpdateBar onOpen={() => setView("settings")} hidden={view === "settings"} />
+                <ErrorBoundary>
+                  {!status ? (
+                    <div className="flex items-center gap-3 text-fg-2">
+                      <ProgressRing size={20} /> Starting FlowKVM…
+                    </div>
+                  ) : view === "home" ? (
+                    <Home status={status} refresh={refresh} push={push} onNavigate={setView} />
+                  ) : view === "devices" ? (
+                    <Devices status={status} refresh={refresh} push={push} />
+                  ) : view === "layout" ? (
+                    <Arrangement status={status} push={push} />
+                  ) : view === "diagnostics" ? (
+                    <Diagnostics status={status} />
+                  ) : (
+                    <Settings status={status} refresh={refresh} push={push} />
+                  )}
+                </ErrorBoundary>
+              </div>
             </div>
-          </div>
-        </main>
-      </div>
-      <Toasts toasts={toasts} dismiss={dismiss} />
-    </ConnectFlowProvider>
+          </main>
+        </div>
+        <Toasts toasts={toasts} dismiss={dismiss} />
+      </ConnectFlowProvider>
+    </UpdatesProvider>
   );
 }
 
@@ -151,6 +153,7 @@ function Sidebar({
       </div>
 
       <div className="mt-auto space-y-1">
+        <UpdatePill onOpen={() => setView("settings")} />
         <button
           onClick={release}
           title={status ? `Return the pointer to this PC and release all keys (${status.emergency_hotkey})` : undefined}
@@ -167,30 +170,60 @@ function Sidebar({
 /* ───────────────────────────── Update banner ───────────────────────────── */
 
 function UpdateBar({ onOpen, hidden }: { onOpen: () => void; hidden: boolean }) {
-  const [version, setVersion] = useState<string | null>(null);
-  const [dismissed, setDismissed] = useState(false);
-  useEffect(() => {
-    const un = listen<{ version: string }>("update-available", (e) => setVersion(e.payload.version));
-    return () => {
-      un.then((f) => f());
-    };
-  }, []);
-  if (!version || dismissed || hidden) return null;
+  const { state, restart } = useUpdates();
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  if (hidden || state?.phase !== "ready" || !state.version || dismissed === state.version) return null;
   return (
     <InfoBar
-      severity="info"
-      title="Update available"
+      severity="success"
+      title={`FlowKVM ${state.version} is ready`}
       className="mb-5"
-      onClose={() => setDismissed(true)}
+      onClose={() => setDismissed(state.version)}
       action={
-        <Button size="compact" variant="accent" onClick={onOpen}>
-          Install {version}
-        </Button>
+        <div className="flex gap-2">
+          <Button size="compact" variant="subtle" onClick={onOpen}>
+            What's new
+          </Button>
+          <Button size="compact" variant="accent" onClick={restart}>
+            Restart to update
+          </Button>
+        </div>
       }
     >
-      FlowKVM {version} is ready to install.
+      Downloaded and verified. Restarting takes a few seconds.
     </InfoBar>
   );
+}
+
+/** Sidebar status for downloads and ready updates (like the badge other desktop apps show). */
+function UpdatePill({ onOpen }: { onOpen: () => void }) {
+  const { state, restart } = useUpdates();
+  if (state?.phase === "downloading") {
+    const pct = state.total ? Math.round((state.downloaded / state.total) * 100) : null;
+    return (
+      <button onClick={onOpen} className="flex h-9 w-full items-center gap-3.5 rounded-[var(--radius-control)] px-3 text-body text-fg-2 hover:bg-subtle-hover">
+        <ProgressRing size={18} value={pct !== null ? pct / 100 : undefined} />
+        <span className="flex-1 truncate text-left">Downloading update{pct !== null ? ` · ${pct}%` : "…"}</span>
+      </button>
+    );
+  }
+  if (state?.phase === "ready") {
+    return (
+      <button
+        onClick={restart}
+        title={`FlowKVM ${state.version} is downloaded. Restart to finish updating.`}
+        className="anim-fade flex h-9 w-full items-center gap-3.5 rounded-[var(--radius-control)] bg-accent-soft px-3 text-body font-semibold text-accent-text transition-colors hover:bg-accent/20"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M20 11a8 8 0 1 0-2.34 5.66" />
+          <path d="M20 4v7h-7" />
+        </svg>
+        <span className="flex-1 truncate text-left">Restart to update</span>
+        <span className="text-caption font-normal">{state.version}</span>
+      </button>
+    );
+  }
+  return null;
 }
 
 /* ───────────────────────────── Notifications ───────────────────────────── */
