@@ -6,6 +6,8 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
 ### Added
 - Automatic connection flow: every PC lists the others on the network (Home → Connect a PC).
   Click **Connect**, choose whose keyboard and mouse to use, and type the code that appears on the
@@ -22,6 +24,8 @@ All notable changes are documented here. The format follows
   connection view on Home, and a code entry that accepts typing and pasting.
 - Discovery beacons v2 (role, device kind, invites). Hosts still send v1 beacons for 0.1 clients.
 - Manual pairing (Devices → Advanced → Connect manually) also switches roles automatically.
+- Every push to `main` that passes CI is released automatically (next patch version unless the
+  version was bumped); no tags or separate release step.
 
 ## [0.1.0] - 2026-11-29
 

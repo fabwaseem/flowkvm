@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flowkvm-core",
  "flowkvm-diagnostics",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
  "flowkvm-diagnostics",
@@ -1120,7 +1120,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flowkvm-core",
  "flowkvm-protocol",
@@ -1137,14 +1137,14 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-diagnostics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "flowkvm-headless"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flowkvm-core",
  "flowkvm-protocol",
@@ -1154,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-input-windows"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flowkvm-protocol",
  "serde",
@@ -1164,7 +1164,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-networking"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flowkvm-protocol",
  "flowkvm-security",
@@ -1181,7 +1181,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1189,14 +1189,14 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-protocol-test"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flowkvm-protocol",
 ]
 
 [[package]]
 name = "flowkvm-screen-layout"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flowkvm-protocol",
  "serde",
@@ -1204,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-security"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hkdf",
  "hmac",
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-state"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flowkvm-protocol",
 ]
