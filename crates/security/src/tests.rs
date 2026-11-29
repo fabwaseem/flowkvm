@@ -114,6 +114,8 @@ fn hex_roundtrip_and_session_ids() {
 fn secret_store_roundtrip() {
     let secret = b"super secret pairing key material";
     let blob = secret_store::protect(secret).unwrap();
+    // DPAPI only exists on Windows; elsewhere the store is a plain passthrough.
+    #[cfg(windows)]
     assert_ne!(
         &blob[8..],
         secret.as_slice(),

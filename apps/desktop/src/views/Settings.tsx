@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge, Card, CardBody, CardHeader, Input, Label, NativeSelect, Switch } from "@/components/ui/primitives";
 import { api, errorText, type Config, type StatusSnapshot } from "@/lib/api";
 import type { Toast } from "@/lib/hooks";
+import { UpdatesCard } from "@/components/Updates";
 
 type Push = (k: Toast["kind"], t: string) => void;
 
@@ -68,6 +69,10 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
 
   return (
     <div className="mx-auto max-w-[920px] space-y-4 pb-16">
+      <UpdatesCard
+        autoCheck={cfg.app.auto_check_updates}
+        onAutoCheck={(v) => set((c) => (c.app.auto_check_updates = v))}
+      />
       <Card>
         <CardHeader title="Role" description="The host owns the physical keyboard and mouse; clients receive input." />
         <CardBody>

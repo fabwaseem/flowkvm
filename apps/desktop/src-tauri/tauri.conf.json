@@ -29,7 +29,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "publisher": "FlowKVM",
     "category": "Utility",
     "shortDescription": "Ultra-low-latency software KVM for Windows",
@@ -43,6 +45,18 @@
       "nsis": {
         "installMode": "currentUser",
         "installerHooks": "./installer-hooks.nsh"
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU1OEFENjA4MUU1Mzg5QjEKUldTeGlWTWVDTmFLNVFIZ2pucng1UFJvNkIxZmxjVWVjTWU3dkZJU01iWUtkM09RUTdOYk13K2sK",
+      "endpoints": [
+        "https://github.com/fabwaseem/flowkvm/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

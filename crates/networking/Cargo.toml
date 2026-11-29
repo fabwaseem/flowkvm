@@ -4,6 +4,8 @@ description = "FlowKVM framed TCP/TLS transport, reconnect backoff and LAN disco
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
 
 [dependencies]
 flowkvm-protocol.workspace = true

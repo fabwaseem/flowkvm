@@ -122,6 +122,8 @@ pub struct AppConfig {
     pub start_with_windows: bool,
     pub minimize_to_tray: bool,
     pub log_level: String,
+    /// Check GitHub Releases for signed updates in the background.
+    pub auto_check_updates: bool,
 }
 
 impl Default for AppConfig {
@@ -130,6 +132,7 @@ impl Default for AppConfig {
             start_with_windows: false,
             minimize_to_tray: true,
             log_level: "info".into(),
+            auto_check_updates: true,
         }
     }
 }

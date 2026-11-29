@@ -183,7 +183,12 @@ export interface Config {
     mouse_mode: "absolute" | "relative";
   };
   clipboard: { enabled: boolean; max_bytes: number; debounce_ms: number };
-  app: { start_with_windows: boolean; minimize_to_tray: boolean; log_level: string };
+  app: {
+    start_with_windows: boolean;
+    minimize_to_tray: boolean;
+    log_level: string;
+    auto_check_updates: boolean;
+  };
   layout: {
     machines: { machine_id: string; x: number; y: number; monitors: MonitorInfo[] }[];
     disabled_edges: DisabledEdge[];
@@ -204,6 +209,13 @@ export interface LayoutMachine {
   x: number;
   y: number;
   monitors: MonitorInfo[];
+}
+
+export interface UpdateInfo {
+  current_version: string;
+  version: string;
+  notes: string | null;
+  date: string | null;
 }
 
 export type EngineEvent =
@@ -230,6 +242,9 @@ export const api = {
   saveLayout: (placements: { id: string; x: number; y: number }[], disabledEdges: DisabledEdge[]) =>
     invoke<void>("save_layout", { placements, disabledEdges }),
   openConfigDir: () => invoke<void>("open_config_dir"),
+  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
+  appVersion: () => invoke<string>("app_version"),
 };
 
 export function errorText(e: unknown): string {

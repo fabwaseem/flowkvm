@@ -1,8 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect x="32" y="32" width="960" height="960" rx="224" fill="#161616"/>
-  <rect x="32.5" y="32.5" width="959" height="959" rx="223.5" fill="none" stroke="#2c2c2c" stroke-width="8"/>
-  <rect x="196" y="300" width="300" height="220" rx="36" fill="none" stroke="#EDEDE6" stroke-width="44"/>
-  <rect x="528" y="504" width="300" height="220" rx="36" fill="none" stroke="#EDEDE6" stroke-width="44"/>
-  <path d="M430 700 C 430 600, 590 420, 690 390" fill="none" stroke="#CFFF1A" stroke-width="56" stroke-linecap="round"/>
-  <path d="M640 330 L 720 384 L 662 462" fill="none" stroke="#CFFF1A" stroke-width="56" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="FlowKVM"><title>FlowKVM</title><rect width="1024" height="1024" rx="235.52" fill="#CFFF1A"/><path transform="matrix(3.3792 0 0 3.3792 79.46 82.74)" d="M54 72 H106 A26 26 0 0 1 132 98 V102 C132 112 148 112 148 102 V102 A18 18 0 0 1 166 84 H210 A18 18 0 0 1 228 102 V146 A18 18 0 0 1 210 164 H166 A18 18 0 0 1 148 146 V146 C148 136 132 136 132 146 V150 A26 26 0 0 1 106 176 H54 A26 26 0 0 1 28 150 V98 A26 26 0 0 1 54 72 Z" fill="#141414"/></svg>

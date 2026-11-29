@@ -7,7 +7,9 @@ import {
   Settings02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useState } from "react";
+import lockup from "@/assets/flowkvm-lockup.svg";
 import { StatePill } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/primitives";
@@ -30,20 +32,16 @@ const NAV: { id: View; label: string; icon: typeof DashboardSquare01Icon }[] = [
   { id: "settings", label: "Settings", icon: Settings02Icon },
 ];
 
-function Logo() {
-  return (
-    <svg viewBox="0 0 1024 1024" className="h-6 w-6" aria-hidden>
-      <rect x="196" y="300" width="300" height="220" rx="36" fill="none" stroke="#EDEDE6" strokeWidth="60" />
-      <rect x="528" y="504" width="300" height="220" rx="36" fill="none" stroke="#EDEDE6" strokeWidth="60" />
-      <path d="M430 700 C 430 600, 590 420, 690 390" fill="none" stroke="#CFFF1A" strokeWidth="72" strokeLinecap="round" />
-      <path d="M640 330 L 720 384 L 662 462" fill="none" stroke="#CFFF1A" strokeWidth="72" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 export default function App() {
   const [view, setView] = useState<View>("dashboard");
   const { status, refresh, toasts, push } = useEngine();
+  const [updateVersion, setUpdateVersion] = useState<string | null>(null);
+  useEffect(() => {
+    const un = listen<{ version: string }>("update-available", (e) => setUpdateVersion(e.payload.version));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
 
   const toggleSharing = async (on: boolean) => {
     try {
@@ -57,9 +55,8 @@ export default function App() {
   return (
     <div className="flex h-full">
       <aside className="flex w-[200px] shrink-0 flex-col border-r bg-card">
-        <div className="flex h-14 items-center gap-2.5 px-4">
-          <Logo />
-          <span className="font-display text-[15px] font-semibold tracking-tight">FlowKVM</span>
+        <div className="flex h-14 items-center px-4">
+          <img src={lockup} alt="FlowKVM" className="h-7 w-auto" draggable={false} />
         </div>
         <nav className="flex flex-col gap-0.5 px-2">
           {NAV.map((n) => (
@@ -118,6 +115,19 @@ export default function App() {
           </div>
         </header>
 
+        {updateVersion && view !== "settings" && (
+          <div className="flex items-center gap-3 border-b border-lime/30 bg-lime/[0.06] px-5 py-2 text-[13px]">
+            <span>
+              FlowKVM <span className="font-medium text-lime">{updateVersion}</span> is available.
+            </span>
+            <Button size="sm" className="ml-auto" onClick={() => setView("settings")}>
+              Update
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setUpdateVersion(null)}>
+              Later
+            </Button>
+          </div>
+        )}
         <main className="min-h-0 flex-1 overflow-y-auto p-5">
           {!status ? (
             <div className="text-muted-foreground">Starting engine…</div>

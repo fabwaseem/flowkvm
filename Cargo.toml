@@ -19,6 +19,8 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+repository = "https://github.com/fabwaseem/flowkvm"
+authors = ["Waseem Anjum and FlowKVM contributors"]
 
 [workspace.dependencies]
 flowkvm-protocol = { path = "crates/protocol" }
