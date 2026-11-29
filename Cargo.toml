@@ -20,7 +20,8 @@ version = "0.3.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/fabwaseem/flowkvm"
-authors = ["Waseem Anjum and FlowKVM contributors"]
+homepage = "https://fabwaseem.github.io/flowkvm/"
+authors = ["fabwaseem (Anjum Labs) <https://fabwaseem.com>"]
 
 [workspace.dependencies]
 flowkvm-protocol = { path = "crates/protocol" }

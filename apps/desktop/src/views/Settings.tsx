@@ -242,7 +242,9 @@ function UpdatesSection({ autoCheck, onAutoCheck }: { autoCheck: boolean; onAuto
   const busy = phase === "checking" || phase === "downloading" || phase === "installing";
 
   const title =
-    phase === "ready"
+    phase === "managed"
+      ? `FlowKVM ${state?.version} is available`
+      : phase === "ready"
       ? `FlowKVM ${state?.version} is ready to install`
       : phase === "downloading"
         ? `Downloading FlowKVM ${state?.version}`
@@ -256,7 +258,9 @@ function UpdatesSection({ autoCheck, onAutoCheck }: { autoCheck: boolean; onAuto
                 ? "Couldn't check for updates"
                 : "Updates";
   const description =
-    phase === "ready"
+    phase === "managed"
+      ? `Installed with ${state?.managed_by}: update it there with "scoop update flowkvm".`
+      : phase === "ready"
       ? "Downloaded and verified. Restart FlowKVM to finish; it takes a few seconds."
       : phase === "downloading"
         ? `${state?.total ? `${fmtBytes(state.downloaded)} of ${fmtBytes(state.total)}` : "Starting download…"} · Installs with one click when done`

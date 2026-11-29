@@ -1,0 +1,112 @@
+name: Publish
+
+# Publishes a released version to package managers. Runs after every release (called by CI)
+# and can be started by hand for any version. Each channel runs only when its secret is set
+# and otherwise leaves a notice; see docs/DISTRIBUTION.md for the one-time setup.
+#
+#   winget      WINGET_TOKEN    (classic PAT, public_repo; fork of microsoft/winget-pkgs)
+#   Chocolatey  CHOCO_API_KEY   (community.chocolatey.org API key)
+#   Scoop       nothing         (bucket/ in this repository, updated by this workflow)
+#   SourceForge nothing here    (SourceForge's own GitHub release sync)
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, e.g. 0.3.0 (the release must exist)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  winget:
+    name: winget
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check token
+        id: t
+        env:
+          T: ${{ secrets.WINGET_TOKEN }}
+        run: echo "ok=$([ -n "$T" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Submit to winget-pkgs
+        if: steps.t.outputs.ok == 'true'
+        uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: AnjumLabs.FlowKVM
+          version: ${{ inputs.version }}
+          release-tag: v${{ inputs.version }}
+          installers-regex: '_x64-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
+      - name: Skipped
+        if: steps.t.outputs.ok != 'true'
+        run: echo "::notice title=winget skipped::Add the WINGET_TOKEN secret to publish to winget (docs/DISTRIBUTION.md)."
+
+  scoop:
+    name: Scoop bucket
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Update bucket/flowkvm.json
+        env:
+          V: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${V}/FlowKVM_${V}_x64-setup.exe"
+          curl -fsSL --retry 5 -o setup.exe "$url"
+          hash=$(sha256sum setup.exe | cut -d' ' -f1)
+          python3 - "$V" "$url" "$hash" <<'PY'
+          import json, sys
+          v, url, h = sys.argv[1:]
+          p = "bucket/flowkvm.json"
+          m = json.load(open(p, encoding="utf-8"))
+          m["version"] = v
+          m["architecture"]["64bit"]["url"] = url + "#/dl.7z"
+          m["architecture"]["64bit"]["hash"] = h
+          open(p, "w", encoding="utf-8", newline="\n").write(json.dumps(m, indent=4, ensure_ascii=False) + "\n")
+          PY
+          rm setup.exe
+          if git diff --quiet; then echo "Bucket already at $V"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Scoop: FlowKVM ${V} [skip release]"
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
+
+  chocolatey:
+    name: Chocolatey
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pack and push
+        shell: pwsh
+        env:
+          V: ${{ inputs.version }}
+          KEY: ${{ secrets.CHOCO_API_KEY }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:KEY) {
+            "::notice title=Chocolatey skipped::Add the CHOCO_API_KEY secret to publish to Chocolatey (docs/DISTRIBUTION.md)."
+            exit 0
+          }
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:V/FlowKVM_$($env:V)_x64-setup.exe"
+          Invoke-WebRequest $url -OutFile setup.exe
+          $hash = (Get-FileHash setup.exe -Algorithm SHA256).Hash
+          Remove-Item setup.exe
+          $dir = "packaging/chocolatey"
+          foreach ($f in @("$dir/flowkvm.nuspec", "$dir/tools/chocolateyinstall.ps1")) {
+            (Get-Content $f -Raw).Replace("__VERSION__", $env:V).Replace("__SHA256__", $hash) |
+              Set-Content $f -NoNewline -Encoding utf8
+          }
+          choco pack "$dir/flowkvm.nuspec" --outputdirectory .
+          choco push "flowkvm.$($env:V).nupkg" --source https://push.chocolatey.org/ --api-key $env:KEY

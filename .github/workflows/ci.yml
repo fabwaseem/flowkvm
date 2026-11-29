@@ -94,3 +94,15 @@ jobs:
       contents: write
     uses: ./.github/workflows/release.yml
     secrets: inherit
+
+  # Then winget, Scoop and Chocolatey (each needs its own one-time setup; see
+  # docs/DISTRIBUTION.md). Missing secrets skip a channel with a notice, never fail.
+  publish:
+    name: Publish
+    needs: release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+    secrets: inherit
