@@ -7,6 +7,14 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- Connecting needs no code any more: the other PC shows **Accept / Decline** and one click
+  connects. Pairing is bound to each PC's certificate, and both dialogs show the same six-digit
+  security number to compare.
+- Declining a connection is shown on the PC that asked, right away.
+
+## [0.2.1] - 2026-11-29
+
+### Changed
 - Updates download in the background and verify before offering **Restart to update** (in the
   window, the sidebar, the tray and a Windows notification); "What's new" is shown after the
   restart. Checks run soon after start, every 2 hours and when the window is opened, retry after

@@ -233,7 +233,11 @@ impl Harness {
             inject_stats: injector.stats.clone(),
             discovered: Default::default(),
             kick: tokio::sync::Notify::new(),
-            pending_pair: Mutex::new(Some(PendingPair { code, target: None })),
+            pending_pair: Mutex::new(Some(PendingPair {
+                code,
+                target: None,
+                expect_host: None,
+            })),
             control: Mutex::new(None),
             clipboard: ClipboardSync::default(),
             epoch: Instant::now(),

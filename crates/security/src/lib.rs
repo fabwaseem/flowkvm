@@ -156,6 +156,37 @@ pub fn normalize_pairing_code(input: &str) -> Option<String> {
     (out.len() == 8).then_some(out)
 }
 
+/// Pairing secret for one-click connections. Both PCs derive it from the invite nonce and both
+/// certificate fingerprints, so nobody has to type it. It is NOT secret (beacons are public):
+/// safety comes from each side only pairing with the certificate it expects (the host checks
+/// the client's fingerprint, the client checks the host's) and from [`security_number`].
+pub fn derive_pairing_code(nonce: u32, host_fp: &Fingerprint, client_fp: &Fingerprint) -> String {
+    let mut h = Sha256::new();
+    h.update(b"flowkvm-invite-code-v1");
+    h.update(nonce.to_le_bytes());
+    h.update(host_fp);
+    h.update(client_fp);
+    let d = h.finalize();
+    let v = d[..5].iter().fold(0u64, |v, x| (v << 8) | *x as u64);
+    (0..8)
+        .rev()
+        .map(|i| CROCKFORD[((v >> (i * 5)) & 31) as usize] as char)
+        .collect()
+}
+
+/// Six digits shown on both PCs while connecting ("123 456"). The same pair of certificates
+/// always gives the same number on both sides; a different (impostor) certificate does not.
+pub fn security_number(a: &Fingerprint, b: &Fingerprint) -> String {
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let mut h = Sha256::new();
+    h.update(b"flowkvm-security-number-v1");
+    h.update(lo);
+    h.update(hi);
+    let d = h.finalize();
+    let n = u32::from_le_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000;
+    format!("{:03} {:03}", n / 1000, n % 1000)
+}
+
 const ID_CLIENT: &[u8] = b"flowkvm-client";
 const ID_HOST: &[u8] = b"flowkvm-host";
 

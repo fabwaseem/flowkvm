@@ -1,10 +1,10 @@
-// The connection flow. Users never pick "host" or "client": they pick which PC's keyboard and
-// mouse to use, and the engine assigns roles. One dialog covers both directions and incoming
-// invites from other PCs.
-import { ArrowRight02Icon, Alert02Icon, KeyboardIcon } from "@hugeicons/core-free-icons";
+// The connection flow. Users never pick "host" or "client" and never type a code: they pick
+// whose keyboard and mouse to use, and the other PC asks its user to accept with one click.
+// Roles are assigned by the engine. One dialog covers both directions and incoming requests.
+import { ArrowRight02Icon, KeyboardIcon, Shield01Icon } from "@hugeicons/core-free-icons";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
-import { Button, CodeDisplay, CodeInput, Dialog, Ico, InfoBar, ProgressRing } from "@/components/ui/fluent";
+import { Button, Dialog, Ico, InfoBar, ProgressRing } from "@/components/ui/fluent";
 import { api, errorText, type DeviceKind, type InviteView, type NearbyView, type StatusSnapshot } from "@/lib/api";
 import { useEngineEvent } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -17,12 +17,13 @@ interface Peer {
 
 type Phase =
   | { step: "choose"; peer: Peer; legacy: boolean; choice: Choice }
-  | { step: "share"; peer: Peer; code: string; expiresAt: number; ttl: number }
-  | { step: "requested"; peer: Peer }
-  | { step: "allow"; peer: Peer }
-  | { step: "enter"; peer: Peer; incoming: boolean; error?: string }
-  | { step: "joining"; peer: Peer; code: string }
+  /** We invited; waiting for the other PC's user. `sharing`: this PC's keyboard is shared. */
+  | { step: "waiting"; peer: Peer; sharing: boolean; since: number }
+  /** The other PC invited this one. `sharing`: the other PC offers its keyboard. */
+  | { step: "incoming"; peer: Peer; offer: boolean; security: string }
+  | { step: "joining"; peer: Peer }
   | { step: "done"; peer: Peer; sharing: boolean }
+  | { step: "declined"; peer: Peer; retry: () => void }
   | { step: "failed"; peer: Peer; message: string; retry?: () => void };
 
 interface Ctx {
@@ -47,26 +48,52 @@ export function ConnectFlowProvider({
 }) {
   const [phase, setPhase] = useState<Phase | null>(null);
   const [working, setWorking] = useState(false);
-  const [code, setCode] = useState("");
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const statusRef = useRef(status);
   statusRef.current = status;
-  /** Invites this dialog already opened (so closing it does not reopen it). */
+  /** Invites this dialog already handled (so closing it does not reopen it). */
   const seenInvites = useRef(new Set<string>());
 
   const close = useCallback(() => {
     setPhase(null);
-    setCode("");
     setWorking(false);
   }, []);
 
   const connect = useCallback((d: NearbyView) => {
-    setCode("");
     setPhase({ step: "choose", peer: d, legacy: d.legacy, choice: recommend(me(statusRef.current), d) });
   }, []);
 
-  // Incoming invites open the dialog by themselves.
+  const invite = async (peer: Peer, sharing: boolean) => {
+    setWorking(true);
+    try {
+      await api.connectDevice(peer.machine_id, sharing);
+      setPhase({ step: "waiting", peer, sharing, since: Date.now() });
+      refresh();
+    } catch (e) {
+      setPhase({ step: "failed", peer, message: errorText(e) });
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const accept = async (peer: Peer, offer: boolean) => {
+    setWorking(true);
+    try {
+      await api.acceptInvite(peer.machine_id);
+      // Accepting an offer pairs now; accepting a request makes this PC offer back, and the
+      // other PC accepts that by itself.
+      setPhase(offer ? { step: "joining", peer } : { step: "waiting", peer, sharing: true, since: Date.now() });
+      refresh();
+    } catch (e) {
+      setPhase({ step: "failed", peer, message: errorText(e) });
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  // Incoming invites open the dialog by themselves; the answer to our own request is
+  // accepted automatically (the user already chose on this PC).
   const invites = status?.invites;
   useEffect(() => {
     if (!invites?.length) return;
@@ -74,60 +101,50 @@ export function ConnectFlowProvider({
     for (const inv of invites) {
       const key = `${inv.machine_id}:${inv.nonce}`;
       if (seenInvites.current.has(key)) continue;
-      // Answer to our own request: go straight to code entry.
-      if (cur?.step === "requested" && inv.machine_id === cur.peer.machine_id && inv.kind === "offer") {
+      if (cur?.step === "waiting" && !cur.sharing && inv.machine_id === cur.peer.machine_id && inv.kind === "offer") {
         seenInvites.current.add(key);
-        setCode("");
-        setPhase({ step: "enter", peer: cur.peer, incoming: false });
+        accept(cur.peer, true);
         return;
       }
-      if (cur && cur.step !== "done" && cur.step !== "failed") continue; // busy; the invite waits
+      if (cur && cur.step !== "done" && cur.step !== "failed" && cur.step !== "declined") continue; // busy
       seenInvites.current.add(key);
-      setCode("");
       setPhase(openInvite(inv));
       return;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invites]);
 
   // Watch the engine for the end of each step.
   useEngineEvent((ev) => {
     const cur = phaseRef.current;
     if (!cur) return;
-    if (ev.type === "paired" && (cur.step === "share" || cur.step === "joining")) {
-      setPhase({ step: "done", peer: cur.peer, sharing: cur.step === "share" });
+    if (ev.type === "paired" && (cur.step === "waiting" || cur.step === "joining")) {
+      setPhase({ step: "done", peer: cur.peer, sharing: cur.step === "waiting" });
       refresh();
     }
-    // A code works once: after a wrong code both sides need a fresh one.
-    if (ev.type === "error" && cur.step === "joining") {
-      setCode("");
-      setPhase({
-        step: "failed",
-        peer: cur.peer,
-        message: `${friendly(ev.message)} Each code works once: on ${cur.peer.name}, click "Try again" to get a new code. This window will ask for it.`,
-      });
+    if (ev.type === "declined" && cur.step === "waiting") {
+      const { peer, sharing } = cur;
+      setPhase({ step: "declined", peer, retry: () => invite(peer, sharing) });
     }
-    if (ev.type === "error" && cur.step === "share") {
-      setPhase({
-        step: "failed",
-        peer: cur.peer,
-        message: `${cur.peer.name} entered a wrong code. Each code works once.`,
-        retry: () => startShare(cur.peer),
-      });
+    if (ev.type === "error" && cur.step === "joining") {
+      setPhase({ step: "failed", peer: cur.peer, message: ev.message });
     }
   });
 
-  // Expiry / cancellation from the other side.
+  // Expiry or cancellation on the other side.
   useEffect(() => {
     if (!status || !phase) return;
-    if (phase.step === "share" && !status.pairing && Date.now() > phase.expiresAt - 1000) {
-      setPhase({ step: "failed", peer: phase.peer, message: "The code expired before it was entered.", retry: () => startShare(phase.peer) });
+    if (phase.step === "waiting" && !status.outgoing && !working && Date.now() - phase.since > 3000) {
+      const { peer, sharing } = phase;
+      setPhase({
+        step: "failed",
+        peer,
+        message: `${peer.name} didn't answer in time. Make sure FlowKVM is open there.`,
+        retry: () => invite(peer, sharing),
+      });
     }
-    if (phase.step === "requested" && !status.outgoing) {
-      setPhase({ step: "failed", peer: phase.peer, message: `${phase.peer.name} didn't answer. Make sure FlowKVM is open there.`, retry: () => startRequest(phase.peer) });
-    }
-    // The other PC cancelled (or its invite expired) while we were asked.
-    if ((phase.step === "allow" || phase.step === "enter") && !working && !status.invites.some((i) => i.machine_id === phase.peer.machine_id)) {
-      setPhase({ step: "failed", peer: phase.peer, message: `${phase.peer.name} stopped connecting. Start again from either PC.` });
+    if (phase.step === "incoming" && !working && !status.invites.some((i) => i.machine_id === phase.peer.machine_id)) {
+      setPhase({ step: "failed", peer: phase.peer, message: `${phase.peer.name} stopped connecting.` });
     }
     if (phase.step === "joining" && status.state === "connected" && status.sessions.some((s) => s.machine_id === phase.peer.machine_id)) {
       setPhase({ step: "done", peer: phase.peer, sharing: false });
@@ -135,69 +152,13 @@ export function ConnectFlowProvider({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, phase]);
 
-  const startShare = async (peer: Peer) => {
-    setWorking(true);
-    try {
-      const p = await api.connectDevice(peer.machine_id, true);
-      if (!p) throw new Error("no code returned");
-      setPhase({ step: "share", peer, code: p.code, expiresAt: Date.now() + p.expires_in_secs * 1000, ttl: p.expires_in_secs });
-      refresh();
-    } catch (e) {
-      setPhase({ step: "failed", peer, message: errorText(e) });
-    } finally {
-      setWorking(false);
-    }
-  };
-
-  const startRequest = async (peer: Peer) => {
-    setWorking(true);
-    try {
-      await api.connectDevice(peer.machine_id, false);
-      setPhase({ step: "requested", peer });
-      refresh();
-    } catch (e) {
-      setPhase({ step: "failed", peer, message: errorText(e) });
-    } finally {
-      setWorking(false);
-    }
-  };
-
-  const submitCode = async (peer: Peer, value: string) => {
-    if (value.length !== 8 || working) return;
-    setWorking(true);
-    try {
-      await api.acceptInvite(peer.machine_id, value);
-      setPhase({ step: "joining", peer, code: value });
-      refresh();
-    } catch (e) {
-      setPhase({ step: "enter", peer, incoming: true, error: errorText(e) });
-      setCode("");
-    } finally {
-      setWorking(false);
-    }
-  };
-
-  const allow = async (peer: Peer) => {
-    setWorking(true);
-    try {
-      const p = await api.acceptInvite(peer.machine_id, null);
-      if (!p) throw new Error("no code returned");
-      setPhase({ step: "share", peer, code: p.code, expiresAt: Date.now() + p.expires_in_secs * 1000, ttl: p.expires_in_secs });
-      refresh();
-    } catch (e) {
-      setPhase({ step: "failed", peer, message: errorText(e) });
-    } finally {
-      setWorking(false);
-    }
-  };
-
   const cancel = async () => {
     const cur = phaseRef.current;
     close();
     if (!cur) return;
     try {
-      if (cur.step === "share" || cur.step === "requested") await api.cancelConnect();
-      if (cur.step === "allow" || (cur.step === "enter" && cur.incoming)) await api.declineInvite(cur.peer.machine_id);
+      if (cur.step === "waiting") await api.cancelConnect();
+      if (cur.step === "incoming") await api.declineInvite(cur.peer.machine_id);
       if (cur.step === "joining") await api.cancelPairing();
     } catch {
       /* best effort */
@@ -214,16 +175,12 @@ export function ConnectFlowProvider({
         <FlowDialog
           phase={phase}
           status={status}
-          code={code}
-          setCode={setCode}
           working={working}
           onCancel={cancel}
           onClose={close}
           onChoose={(c) => setPhase((p) => (p?.step === "choose" ? { ...p, choice: c } : p))}
-          onShare={startShare}
-          onRequest={startRequest}
-          onSubmit={submitCode}
-          onAllow={allow}
+          onInvite={invite}
+          onAccept={accept}
           onArrange={() => {
             close();
             onArrange();
@@ -235,13 +192,12 @@ export function ConnectFlowProvider({
 }
 
 function openInvite(inv: InviteView): Phase {
-  const peer = { machine_id: inv.machine_id, name: inv.name, device: inv.device };
-  return inv.kind === "offer" ? { step: "enter", peer, incoming: !inv.answers_ours } : { step: "allow", peer };
-}
-
-function friendly(msg: string) {
-  const m = msg.replace(/^Pairing failed: /, "");
-  return /wrong code/i.test(m) ? "That code was wrong." : m;
+  return {
+    step: "incoming",
+    peer: { machine_id: inv.machine_id, name: inv.name, device: inv.device },
+    offer: inv.kind === "offer",
+    security: inv.security,
+  };
 }
 
 /* ───────────────────────────── Dialog content ───────────────────────────── */
@@ -249,16 +205,12 @@ function friendly(msg: string) {
 function FlowDialog(props: {
   phase: Phase;
   status: StatusSnapshot;
-  code: string;
-  setCode: (c: string) => void;
   working: boolean;
   onCancel: () => void;
   onClose: () => void;
   onChoose: (c: Choice) => void;
-  onShare: (p: Peer) => void;
-  onRequest: (p: Peer) => void;
-  onSubmit: (p: Peer, code: string) => void;
-  onAllow: (p: Peer) => void;
+  onInvite: (p: Peer, sharing: boolean) => void;
+  onAccept: (p: Peer, offer: boolean) => void;
   onArrange: () => void;
 }) {
   const { phase, status, working } = props;
@@ -269,88 +221,64 @@ function FlowDialog(props: {
   let footer: React.ReactNode;
 
   switch (phase.step) {
-    case "choose": {
+    case "choose":
       title = `Connect to ${p.name}`;
       body = <ChooseBody me={me} peer={p} status={status} legacy={phase.legacy} choice={phase.choice} onChange={props.onChoose} />;
       footer = (
         <>
-          <Button
-            variant="accent"
-            disabled={working || phase.legacy}
-            onClick={() => (phase.choice === "share" ? props.onShare(p) : props.onRequest(p))}
-          >
-            {working ? <ProgressRing size={16} /> : "Continue"}
+          <Button variant="accent" disabled={working || phase.legacy} onClick={() => props.onInvite(p, phase.choice === "share")}>
+            {working ? <ProgressRing size={16} /> : "Connect"}
           </Button>
           <Button onClick={props.onCancel}>Cancel</Button>
         </>
       );
       break;
-    }
-    case "share":
-      title = `Enter this code on ${p.name}`;
-      body = <ShareBody phase={phase} me={me} />;
-      footer = <Button onClick={props.onCancel}>Cancel</Button>;
-      break;
-    case "requested":
+    case "waiting": {
+      const security = status.outgoing?.machine_id === p.machine_id ? status.outgoing.security : "";
       title = `Waiting for ${p.name}`;
       body = (
         <div className="space-y-5">
-          <Pair me={me} peer={p} direction="in" waiting />
-          <p className="text-body text-fg-2">
-            A request appeared on <b className="text-fg">{p.name}</b>. Click <b className="text-fg">Allow</b> there, then enter the code it shows here.
-          </p>
+          <Pair me={me} peer={p} direction={phase.sharing ? "out" : "in"} waiting />
           <div className="flex items-center gap-3 text-body text-fg-2">
-            <ProgressRing size={16} /> Waiting for an answer…
+            <ProgressRing size={16} />
+            <span>
+              A request appeared on <b className="text-fg">{p.name}</b>. Click <b className="text-fg">{phase.sharing ? "Accept" : "Allow"}</b> there to connect.
+            </span>
           </div>
+          {security && <SecurityNumber value={security} other={p.name} />}
         </div>
       );
       footer = <Button onClick={props.onCancel}>Cancel</Button>;
       break;
-    case "allow":
-      title = `${p.name} wants to connect`;
+    }
+    case "incoming":
+      title = phase.offer ? `${p.name} wants to connect` : `${p.name} wants to use this PC's keyboard`;
       body = (
         <div className="space-y-5">
-          <Pair me={me} peer={p} direction="out" />
+          <Pair me={me} peer={p} direction={phase.offer ? "in" : "out"} />
           <p className="text-body text-fg-2">
-            <b className="text-fg">{p.name}</b> asks to use this PC's keyboard and mouse. If you allow it, you'll move the pointer off the edge of this screen to control {p.name}.
-          </p>
-          <RoleWarning status={status} becoming="host" />
-        </div>
-      );
-      footer = (
-        <>
-          <Button variant="accent" disabled={working} onClick={() => props.onAllow(p)}>
-            {working ? <ProgressRing size={16} /> : "Allow"}
-          </Button>
-          <Button onClick={props.onCancel}>Decline</Button>
-        </>
-      );
-      break;
-    case "enter":
-      title = phase.incoming ? `Connect to ${p.name}?` : `Enter the code from ${p.name}`;
-      body = (
-        <div className="space-y-5">
-          <Pair me={me} peer={p} direction="in" />
-          <p className="text-body text-fg-2">
-            {phase.incoming ? (
+            {phase.offer ? (
               <>
-                <b className="text-fg">{p.name}</b> wants to share its keyboard and mouse with this PC. To accept, type the code shown on {p.name}.
+                Use <b className="text-fg">{p.name}</b>'s keyboard and mouse on this PC. Its pointer crosses over at the screen edge.
               </>
             ) : (
-              <>Type the code shown on {p.name}.</>
+              <>
+                Let <b className="text-fg">{p.name}</b> be controlled with this PC's keyboard and mouse. You'll move the pointer off the edge of this screen to cross over.
+              </>
             )}
           </p>
-          <CodeInput value={props.code} onChange={props.setCode} onComplete={(c) => props.onSubmit(p, c)} autoFocus error={!!phase.error} disabled={working} />
-          {phase.error && <InfoBar severity="error">{phase.error}</InfoBar>}
-          <RoleWarning status={status} becoming="client" />
+          <SecurityNumber value={phase.security} other={p.name} />
+          <RoleWarning status={status} becoming={phase.offer ? "client" : "host"} />
         </div>
       );
       footer = (
         <>
-          <Button variant="accent" disabled={working || props.code.length !== 8} onClick={() => props.onSubmit(p, props.code)}>
-            {working ? <ProgressRing size={16} /> : "Connect"}
+          <Button variant="accent" disabled={working} onClick={() => props.onAccept(p, phase.offer)}>
+            {working ? <ProgressRing size={16} /> : phase.offer ? "Accept" : "Allow"}
           </Button>
-          <Button onClick={props.onCancel}>{phase.incoming ? "Decline" : "Cancel"}</Button>
+          <Button disabled={working} onClick={props.onCancel}>
+            Decline
+          </Button>
         </>
       );
       break;
@@ -360,7 +288,7 @@ function FlowDialog(props: {
         <div className="space-y-5">
           <Pair me={me} peer={p} direction="in" waiting />
           <div className="flex items-center gap-3 text-body text-fg-2">
-            <ProgressRing size={16} /> Checking the code and setting up an encrypted connection…
+            <ProgressRing size={16} /> Setting up an encrypted connection…
           </div>
         </div>
       );
@@ -400,6 +328,25 @@ function FlowDialog(props: {
         </Button>
       );
       break;
+    case "declined":
+      title = `${p.name} declined`;
+      body = (
+        <div className="space-y-5">
+          <Pair me={me} peer={p} direction="out" />
+          <p className="text-body text-fg-2">
+            Someone at <b className="text-fg">{p.name}</b> clicked Decline, so nothing was connected.
+          </p>
+        </div>
+      );
+      footer = (
+        <>
+          <Button variant="accent" onClick={phase.retry}>
+            Ask again
+          </Button>
+          <Button onClick={props.onClose}>Close</Button>
+        </>
+      );
+      break;
     case "failed":
       title = "Couldn't connect";
       body = <InfoBar severity="error">{phase.message}</InfoBar>;
@@ -420,6 +367,20 @@ function FlowDialog(props: {
     <Dialog open onOpenChange={(o) => !o && props.onCancel()} title={title} footer={footer} width={phase.step === "choose" ? 580 : 540}>
       {body}
     </Dialog>
+  );
+}
+
+/** Same six digits on both PCs; a mismatch means something else answered. */
+function SecurityNumber({ value, other }: { value: string; other: string }) {
+  if (!value) return null;
+  return (
+    <div className="flex items-center gap-3 rounded-[var(--radius-card)] border border-card-stroke bg-card px-4 py-3">
+      <Ico icon={Shield01Icon} size={20} className="text-accent-text" />
+      <div className="min-w-0 flex-1 text-caption text-fg-2">
+        Security check: {other} shows the same number.
+      </div>
+      <span className="font-mono text-[18px] font-semibold tracking-wider tabular selectable">{value}</span>
+    </div>
   );
 }
 
@@ -528,34 +489,6 @@ function Machine({ peer, you, active }: { peer: Peer; you: boolean; active?: boo
       <DeviceGlyph kind={peer.device} size={92} active={active} />
       <div className="max-w-full truncate text-caption font-semibold">{peer.name}</div>
       <div className="-mt-1 text-caption text-fg-3">{you ? "This PC" : peer.device === "laptop" ? "Laptop" : "Desktop"}</div>
-    </div>
-  );
-}
-
-function ShareBody({ phase, me }: { phase: Extract<Phase, { step: "share" }>; me: Peer }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 500);
-    return () => window.clearInterval(id);
-  }, []);
-  const left = Math.max(0, Math.round((phase.expiresAt - now) / 1000));
-  return (
-    <div className="space-y-5">
-      <Pair me={me} peer={phase.peer} direction="out" waiting />
-      <p className="text-body text-fg-2">
-        A prompt has appeared on <b className="text-fg">{phase.peer.name}</b>. Type this code there to connect.
-      </p>
-      <CodeDisplay code={phase.code} />
-      <div className="flex items-center justify-center gap-2.5 text-caption text-fg-2">
-        <ProgressRing size={16} value={left / phase.ttl} />
-        <span className="tabular">
-          Waiting for {phase.peer.name} · code valid for {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
-        </span>
-      </div>
-      <p className="flex items-start gap-2 text-caption text-fg-3">
-        <Ico icon={Alert02Icon} size={14} className="mt-0.5" />
-        The code proves both PCs are yours. Never type it on a PC you don't recognise.
-      </p>
     </div>
   );
 }

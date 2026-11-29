@@ -141,7 +141,7 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// `nearby` | `connect NAME share|receive` | `accept NAME [CODE]` | `decline NAME` | `status`
+/// `nearby` | `connect NAME share|receive` | `accept NAME` | `decline NAME` | `status`
 #[cfg(windows)]
 fn command(engine: &flowkvm_core::Engine, line: &str) -> Result<(), String> {
     let mut parts = line.split_whitespace();
@@ -171,23 +171,18 @@ fn command(engine: &flowkvm_core::Engine, line: &str) -> Result<(), String> {
         "connect" => {
             let id = find(parts.next())?;
             let share = !matches!(parts.next(), Some("receive"));
-            match engine.connect_device(&id, share)? {
-                Some(p) => println!("Code: {} (enter it on the other PC)", p.code),
-                None => println!("Request sent; accept it on the other PC"),
-            }
+            engine.connect_device(&id, share)?;
+            println!("Invite sent; accept it on the other PC");
         }
         "accept" => {
             let id = find(parts.next())?;
-            if let Some(p) = engine.accept_invite(&id, parts.next())? {
-                println!("Code: {} (enter it on the other PC)", p.code);
-            } else {
-                println!("Connecting…");
-            }
+            engine.accept_invite(&id)?;
+            println!("Connecting…");
         }
         "decline" => engine.decline_invite(&find(parts.next())?),
         "cancel" => engine.cancel_connect(),
         "status" => println!("{}", serde_json::to_string_pretty(&s).unwrap_or_default()),
-        _ => println!("commands: nearby | connect NAME [share|receive] | accept NAME [CODE] | decline NAME | cancel | status | quit"),
+        _ => println!("commands: nearby | connect NAME [share|receive] | accept NAME | decline NAME | cancel | status | quit"),
     }
     Ok(())
 }

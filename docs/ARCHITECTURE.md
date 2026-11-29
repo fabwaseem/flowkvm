@@ -120,13 +120,23 @@ its own.
   whatever its role, so the UI can list nearby PCs. Beacons (v2) carry machine id, name, TCP port,
   certificate fingerprint, role, device kind (desktop/laptop), live session count and at most one
   **connection invite** addressed to one machine. Hosts also send the v1 beacon so FlowKVM 0.1
-  clients keep finding them. Beacons are unauthenticated hints; trust comes only from TLS pinning
-  and the one-time pairing code.
+  clients keep finding them. Beacons are unauthenticated hints; trust comes from TLS certificate
+  pinning (see below).
 * **Roles are assigned by the connect flow** (`crates/core/src/nearby.rs`): the PC whose keyboard is
-  shared becomes the host, opens a pairing window and announces an `Offer` invite; the target
-  prompts the user for the code, switches itself to client and pairs. A PC can instead announce a
-  `Request` ("share yours with me"); the target asks the user, becomes host and answers with an
-  `Offer`. Role switches restart the role service only; discovery keeps running.
+  shared becomes the host and announces an `Offer` invite; the target asks its user to **Accept**,
+  switches itself to client and pairs. A PC can instead announce a `Request` ("share yours with
+  me"); the target asks its user to **Allow**, becomes host and offers back, and the requesting PC
+  accepts that offer automatically. Declining answers with a `Decline` invite carrying the
+  declined nonce, so the inviting PC shows it at once. Role switches restart the role service only;
+  discovery keeps running.
+* **One-click pairing security.** Nobody types a code: both PCs derive the SPAKE2 password from the
+  invite nonce and both certificate fingerprints (`derive_pairing_code`). That value is public, so
+  it is not what protects the pairing. The host's pairing window accepts only the TLS certificate of
+  the invited PC, and the client accepts only the certificate the inviting host announced; TLS
+  proves possession of those keys. The remaining risk is a forged beacon on the LAN posing as one
+  of the PCs; both dialogs therefore show the same six-digit security number
+  (`security_number(fp_a, fp_b)`), which differs for any other certificate. Manual pairing
+  (Devices → Advanced) still uses a random typed code for networks without discovery.
 * The **host listens** (TCP 47800). The **client connects out**: the client never exposes a
   listening socket, so there is no inbound path to the injector.
 * Handshake: TLS 1.3 (mutual, self-signed certs) → `HELLO` both ways → if the peer certificate

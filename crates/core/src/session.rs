@@ -49,6 +49,8 @@ pub struct PairingWindow {
     pub normalized: String,
     pub display: String,
     pub expires: Instant,
+    /// One-click invites: only this client certificate may pair.
+    pub expect_peer: Option<flowkvm_security::Fingerprint>,
 }
 
 impl PairingWindow {
@@ -59,6 +61,18 @@ impl PairingWindow {
             normalized,
             display,
             expires: Instant::now() + ttl,
+            expect_peer: None,
+        }
+    }
+
+    /// Window for a one-click invite: a derived code, accepted only from `peer`.
+    pub fn for_invite(code: &str, ttl: Duration, peer: flowkvm_security::Fingerprint) -> Self {
+        let normalized = flowkvm_security::normalize_pairing_code(code).expect("valid code");
+        Self {
+            display: format!("{}-{}", &normalized[..4], &normalized[4..]),
+            normalized,
+            expires: Instant::now() + ttl,
+            expect_peer: Some(peer),
         }
     }
     pub fn is_valid(&self) -> bool {
@@ -175,8 +189,15 @@ where
     let mut newly_paired = false;
     let mut msg = read(r, timeout).await?;
     if let Message::PairRequest(pr) = msg {
-        // Single attempt per code: the window is consumed whatever the outcome.
-        let window = pairing.lock().take();
+        // Single attempt per code: the window is consumed whatever the outcome. A window bound
+        // to one certificate ignores (and survives) attempts from any other.
+        let window = {
+            let mut g = pairing.lock();
+            match &*g {
+                Some(w) if w.expect_peer.is_some_and(|e| e != *peer_fp) => None,
+                _ => g.take(),
+            }
+        };
         let Some(window) = window.filter(|w| w.is_valid()) else {
             send_error(
                 w,
@@ -423,6 +444,34 @@ mod tests {
         let (h2, c2) = (h2.unwrap(), c2.unwrap());
         assert_eq!(h2.session_id, c2.session_id);
         assert_ne!(h2.session_id, h.session_id);
+    }
+
+    /// One-click invites: the derived code is public, so the window must only accept the
+    /// invited PC's certificate, and must survive an attempt from any other.
+    #[tokio::test]
+    async fn invite_window_accepts_only_the_invited_certificate() {
+        let host = temp_store();
+        let invited = temp_store();
+        let impostor = temp_store();
+        let code = flowkvm_security::derive_pairing_code(
+            42,
+            &host.identity.fingerprint,
+            &invited.identity.fingerprint,
+        );
+        let win =
+            PairingWindow::for_invite(&code, Duration::from_secs(60), invited.identity.fingerprint);
+        let pairing = Some(win);
+        let (h, c) = run(
+            host.clone(),
+            impostor.clone(),
+            pairing.clone(),
+            Some(code.clone()),
+        )
+        .await;
+        assert!(h.is_err() && c.is_err(), "impostor must not pair");
+        assert!(host.peers().is_empty());
+        let (h, c) = run(host.clone(), invited.clone(), pairing, Some(code)).await;
+        assert!(h.unwrap().newly_paired && c.unwrap().newly_paired);
     }
 
     #[tokio::test]

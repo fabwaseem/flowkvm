@@ -44,6 +44,8 @@ pub enum InviteKind {
     Offer,
     /// "Please share your keyboard and mouse with me": the target is asked to host.
     Request,
+    /// Answer to the target's invite with this nonce: the user declined it.
+    Decline,
 }
 
 /// A connection invite addressed to one machine. It only triggers a prompt: pairing still
@@ -96,6 +98,7 @@ impl Beacon {
                 w.u8(match i.kind {
                     InviteKind::Offer => 1,
                     InviteKind::Request => 2,
+                    InviteKind::Decline => 3,
                 });
                 w.bytes(&i.target);
                 w.u32(i.nonce);
@@ -150,11 +153,11 @@ impl Beacon {
             beacon.sessions = r.u8().ok()?;
             beacon.invite = match r.u8().ok()? {
                 0 => None,
-                k @ (1 | 2) => Some(Invite {
-                    kind: if k == 1 {
-                        InviteKind::Offer
-                    } else {
-                        InviteKind::Request
+                k @ (1..=3) => Some(Invite {
+                    kind: match k {
+                        1 => InviteKind::Offer,
+                        2 => InviteKind::Request,
+                        _ => InviteKind::Decline,
                     },
                     target: r.array().ok()?,
                     nonce: r.u32().ok()?,

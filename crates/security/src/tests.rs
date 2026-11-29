@@ -124,3 +124,16 @@ fn secret_store_roundtrip() {
     assert_eq!(secret_store::unprotect(&blob).unwrap(), secret);
     assert!(secret_store::unprotect(b"garbage").is_err());
 }
+
+#[test]
+fn derived_codes_and_security_numbers_are_stable_and_symmetric() {
+    let (a, b) = ([1u8; 32], [2u8; 32]);
+    let c = derive_pairing_code(7, &a, &b);
+    assert_eq!(normalize_pairing_code(&c).as_deref(), Some(c.as_str()));
+    assert_eq!(c, derive_pairing_code(7, &a, &b));
+    assert_ne!(c, derive_pairing_code(8, &a, &b));
+    assert_ne!(c, derive_pairing_code(7, &b, &a));
+    assert_eq!(security_number(&a, &b), security_number(&b, &a));
+    assert_ne!(security_number(&a, &b), security_number(&a, &[3u8; 32]));
+    assert_eq!(security_number(&a, &b).len(), 7);
+}

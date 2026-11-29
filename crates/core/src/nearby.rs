@@ -97,6 +97,8 @@ pub struct InviteView {
     pub nonce: u32,
     /// The sender is answering an invite this machine sent (so no extra prompt is needed).
     pub answers_ours: bool,
+    /// Six digits also shown on the other PC; they match unless something impersonates it.
+    pub security: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -105,6 +107,8 @@ pub struct OutgoingView {
     pub name: String,
     pub kind: InviteKind,
     pub expires_in_secs: u64,
+    /// Six digits also shown on the other PC.
+    pub security: String,
 }
 
 pub fn new_nonce() -> u32 {
@@ -115,12 +119,13 @@ pub fn new_nonce() -> u32 {
 pub fn incoming_invites(
     map: &HashMap<[u8; 16], Discovered>,
     me: &[u8; 16],
+    my_fp: &[u8; 32],
     st: &InviteState,
 ) -> Vec<InviteView> {
     map.values()
         .filter(|d| d.last_seen.elapsed() < INVITE_WINDOW)
         .filter_map(|d| {
-            let inv = d.beacon.invite?;
+            let inv = d.beacon.invite.filter(|i| i.kind != InviteKind::Decline)?;
             (inv.target == *me && !st.handled.contains(&(d.beacon.machine_id, inv.nonce))).then(
                 || InviteView {
                     machine_id: hex(&d.beacon.machine_id),
@@ -133,6 +138,7 @@ pub fn incoming_invites(
                             && o.kind == InviteKind::Request
                             && inv.kind == InviteKind::Offer
                     }),
+                    security: flowkvm_security::security_number(my_fp, &d.beacon.fingerprint),
                 },
             )
         })
@@ -170,7 +176,7 @@ pub struct BeaconSeen {
     /// First beacon from this machine, or its role/name/address/invite changed.
     pub changed: bool,
     /// A new invite addressed to us (not announced before).
-    pub new_invite: Option<(String, InviteKind)>,
+    pub new_invite: Option<(String, InviteKind, u32)>,
     pub machine_id: [u8; 16],
     pub fingerprint: [u8; 32],
     pub role: BeaconRole,
@@ -230,7 +236,7 @@ pub fn record_beacon(
     let new_invite = invite.and_then(|i| {
         let mut st = invites.lock();
         let key = (id, i.nonce);
-        (!st.handled.contains(&key) && st.notified.insert(key)).then_some((name, i.kind))
+        (!st.handled.contains(&key) && st.notified.insert(key)).then_some((name, i.kind, i.nonce))
     });
     Some(BeaconSeen {
         changed,
@@ -305,9 +311,12 @@ mod tests {
         assert!(s.new_invite.is_none());
         assert!(!s.changed);
         assert_eq!(map.lock()[&OTHER].addr.port(), 47800);
-        assert_eq!(incoming_invites(&map.lock(), &ME, &inv.lock()).len(), 1);
+        assert_eq!(
+            incoming_invites(&map.lock(), &ME, &[0; 32], &inv.lock()).len(),
+            1
+        );
         inv.lock().handled.insert((OTHER, 42));
-        assert!(incoming_invites(&map.lock(), &ME, &inv.lock()).is_empty());
+        assert!(incoming_invites(&map.lock(), &ME, &[0; 32], &inv.lock()).is_empty());
     }
 
     #[test]
@@ -321,7 +330,7 @@ mod tests {
         };
         let s = record_beacon(&map, &inv, &ME, beacon(Some(invite), BEACON_V2), from()).unwrap();
         assert!(s.new_invite.is_none());
-        assert!(incoming_invites(&map.lock(), &ME, &inv.lock()).is_empty());
+        assert!(incoming_invites(&map.lock(), &ME, &[0; 32], &inv.lock()).is_empty());
     }
 
     #[test]
@@ -340,7 +349,7 @@ mod tests {
             nonce: 6,
         };
         record_beacon(&map, &inv, &ME, beacon(Some(invite), BEACON_V2), from()).unwrap();
-        let v = incoming_invites(&map.lock(), &ME, &inv.lock());
+        let v = incoming_invites(&map.lock(), &ME, &[0; 32], &inv.lock());
         assert!(v[0].answers_ours);
     }
 
