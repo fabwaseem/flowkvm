@@ -1,15 +1,16 @@
 name: Release
 
-# Every push to main that passes CI publishes a release for the version in
-# apps/desktop/src-tauri/tauri.conf.json — unless a release for that version already exists.
-# So: bump the version (scripts/release.ps1), push, and the signed installer + update manifest
-# appear on GitHub. Pushes without a version bump don't create releases.
+# Pushing a version tag publishes a release:
+#   ./scripts/release.ps1 -Version 0.2.0   (bumps versions, prints the commands below)
+#   git commit -am "Release v0.2.0"; git tag -a v0.2.0 -m "FlowKVM v0.2.0"; git push --follow-tags
+# Builds the signed installer and latest.json, which installed copies poll for updates.
+#
+# Why a tag and not "after CI on main": runs started by a workflow_run event are refused
+# permission to create releases even with contents: write. Tag pushes and manual runs work.
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  push:
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -20,42 +21,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  version:
-    name: Decide whether to release
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.v.outputs.version }}
-      publish: ${{ steps.v.outputs.publish }}
-      sha: ${{ steps.v.outputs.sha }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - id: v
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "v$version is already released; nothing to do."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "Publishing v$version"
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
-
   release:
     name: Build, sign and publish
-    needs: version
-    if: needs.version.outputs.publish == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.version.outputs.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v7
@@ -63,6 +33,24 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Check version
+        id: v
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          "version=$version" >> $env:GITHUB_OUTPUT
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$version") {
+            throw "Tag ${{ github.ref_name }} does not match tauri.conf.json version $version. Run scripts/release.ps1 first."
+          }
+          gh release view "v$version" --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            throw "v$version is already released. Bump the version with scripts/release.ps1."
+          }
+          $global:LASTEXITCODE = 0
+
       - name: Install frontend dependencies
         working-directory: apps/desktop
         run: npm ci
@@ -75,7 +63,6 @@ jobs:
         with:
           projectPath: apps/desktop
           tagName: v__VERSION__
-          releaseCommitish: ${{ needs.version.outputs.sha }}
           releaseName: FlowKVM v__VERSION__
           releaseBody: |
             Download the **FlowKVM_…_x64-setup.exe** below and run it on both PCs.
@@ -91,6 +78,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cargo build --release -p flowkvm-headless -p flowkvm-bench -p flowkvm-protocol-test
-          gh release upload "v${{ needs.version.outputs.version }}" `
+          gh release upload "v${{ steps.v.outputs.version }}" `
             target/release/flowkvmd.exe target/release/flowkvm-bench.exe `
             target/release/flowkvm-protocol-test.exe --clobber

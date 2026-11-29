@@ -49,9 +49,10 @@ with `Fixes #123` where relevant.
 ## Releases (maintainers)
 
 `./scripts/release.ps1 -Version 0.2.0` sets the version in Cargo, Tauri and npm and stamps the
-changelog. Commit and push to `main`: once CI passes, the Release workflow publishes `v0.2.0`
-(signed installer + update manifest) because no release exists for that version yet. Pushes that
-don't change the version never create a release. Installed copies pick the update up
-automatically.
+changelog, then prints three commands: commit, `git tag -a v0.2.0`, and `git push --follow-tags`.
+That push sends the commit and the tag together; the tag triggers the Release workflow, which
+publishes the signed installer and update manifest. Installed copies pick the update up
+automatically. (Releases can't be triggered by CI finishing: GitHub refuses release creation to
+`workflow_run`-triggered jobs.)
 
 By contributing you agree that your contributions are licensed under the [MIT License](LICENSE).

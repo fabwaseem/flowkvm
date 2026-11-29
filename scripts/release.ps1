@@ -1,7 +1,7 @@
 # Prepare a release: set the version everywhere and stamp the changelog.
 #   ./scripts/release.ps1 -Version 0.2.0
-# Then review, commit and push to main. When CI passes, .github/workflows/release.yml publishes
-# v<version> (signed installer + update manifest) because that release doesn't exist yet.
+# Then review, commit, tag and push (commands printed at the end). The pushed tag runs
+# .github/workflows/release.yml, which publishes the signed installer and update manifest.
 param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -39,5 +39,6 @@ if ($log -notmatch "## \[$([regex]::Escape($Version))\]") {
 
 Write-Host "Version set to $Version. Review the diff, then:" -ForegroundColor Green
 Write-Host "  git commit -am `"Release v$Version`""
-Write-Host "  git push"
-Write-Host "CI runs, then the Release workflow publishes v$Version automatically."
+Write-Host "  git tag -a v$Version -m `"FlowKVM v$Version`""
+Write-Host "  git push --follow-tags"
+Write-Host "The tag push publishes v$Version on GitHub; installed copies then update themselves."
