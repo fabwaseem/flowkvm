@@ -71,13 +71,3 @@ jobs:
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
-
-      - name: Attach headless daemon and tools
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cargo build --release -p flowkvm-headless -p flowkvm-bench -p flowkvm-protocol-test
-          gh release upload "v${{ steps.v.outputs.version }}" `
-            target/release/flowkvmd.exe target/release/flowkvm-bench.exe `
-            target/release/flowkvm-protocol-test.exe --clobber
