@@ -1,0 +1,164 @@
+//! End-to-end tests over real TCP + TLS 1.3 on 127.0.0.1 using [`crate::harness`]: pairing,
+//! authentication, routing, injection, abrupt disconnect recovery and automatic reconnection.
+
+use crate::harness::{wait_until, Harness, HarnessOptions};
+use crate::status::ConnState;
+use crate::sync::Control;
+use flowkvm_input_windows::{RawKey, RawMouse};
+use flowkvm_protocol::{InputEvent, MouseButton};
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::Duration;
+
+const T: Duration = Duration::from_secs(10);
+
+fn key(vk: u16, scan: u16, up: bool) -> RawKey {
+    RawKey {
+        vk,
+        scan,
+        extended: false,
+        up,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pair_route_inject_disconnect_release_reconnect() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    assert_eq!(h.host_store.peers().len(), 1);
+    assert_eq!(h.client_store.peers().len(), 1);
+    assert!(h.client.pending_pair.lock().is_none());
+    assert_eq!(
+        h.host.layout_view()[1].x,
+        2560,
+        "laptop placed right of the host"
+    );
+
+    h.enter_remote().unwrap();
+    assert_eq!(h.park(), (1280, 720), "host cursor parked");
+    {
+        let mut r = h.router.0.lock();
+        r.on_mouse(RawMouse::Move {
+            x: 1280 + 30,
+            y: 720 + 10,
+        });
+        assert!(r.on_key(key(0xA2, 0x1D, false)));
+        assert!(r.on_key(key(0x41, 0x1E, false)));
+        assert!(r.on_mouse(RawMouse::Button {
+            button: MouseButton::Right,
+            down: true,
+            x: 0,
+            y: 0
+        }));
+    }
+    wait_until("held input injected", T, || {
+        let p = h.sink.pressed();
+        p.held_key_count() == 2 && p.held_button_count() == 1
+    })
+    .await
+    .unwrap();
+    assert!(h
+        .sink
+        .events
+        .lock()
+        .iter()
+        .any(|(_, e)| matches!(e, InputEvent::Move(m) if m.x == 31 && m.y == 730)));
+    wait_until("rtt sample", T, || {
+        h.host
+            .hub
+            .sessions
+            .read()
+            .first()
+            .is_some_and(|s| s.rtt.percentiles().samples > 0)
+    })
+    .await
+    .unwrap();
+    assert!(h.host.hub.diag.capture_to_send.percentiles().samples >= 3);
+
+    // Abrupt host-side connection loss with keys and a button held.
+    let first_session = h.client.hub.sessions.read()[0].session_id;
+    h.client.paused.store(true, Relaxed); // observe the host side before reconnect
+    h.kill_connections();
+    wait_until("client released everything", T, || {
+        h.sink.pressed().is_empty()
+    })
+    .await
+    .unwrap();
+    {
+        // The aborted task never ran its cleanup; the router must notice the dead queue and
+        // give the host its input back instead of swallowing it.
+        let mut r = h.router.0.lock();
+        assert!(
+            !r.on_mouse(RawMouse::Move { x: 1300, y: 720 }),
+            "input flows locally again"
+        );
+        assert_eq!(r.owner(), 0);
+    }
+
+    // Automatic reconnect with a new session.
+    h.client.paused.store(false, Relaxed);
+    h.client.kick.notify_one();
+    wait_until("reconnected", T, || {
+        h.client.hub.conn.read().state == ConnState::Connected
+            && h.client
+                .hub
+                .sessions
+                .read()
+                .first()
+                .is_some_and(|s| s.session_id != first_session)
+    })
+    .await
+    .unwrap();
+    assert!(h.client.hub.diag.reconnects.get() >= 1);
+    assert!(h.sink.pressed().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn emergency_hotkey_releases_client_input() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    h.enter_remote().unwrap();
+    h.router.0.lock().on_key(key(0x41, 0x1E, false));
+    wait_until("A held", T, || h.sink.pressed().held_key_count() == 1)
+        .await
+        .unwrap();
+    {
+        let mut r = h.router.0.lock();
+        r.on_key(key(0xA2, 0x1D, false));
+        r.on_key(key(0xA4, 0x38, false));
+        r.on_key(key(0xA0, 0x2A, false));
+        assert!(r.on_key(key(0x7B, 0x58, false)), "hotkey swallowed");
+        assert_eq!(r.owner(), 0);
+    }
+    wait_until("emergency release reached client", T, || {
+        h.sink.pressed().is_empty()
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clipboard_roundtrip_without_echo() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    crate::host::on_local_clipboard(&h.host, "from host".into());
+    wait_until("client clipboard", T, || {
+        h.client.platform.clipboard_read(1000).as_deref() == Some("from host")
+    })
+    .await
+    .unwrap();
+    // The client's own change notification for that text must not echo back.
+    assert!(h
+        .client
+        .clipboard
+        .local_changed(&*h.client.platform, 1000)
+        .is_none());
+    h.client.platform.clipboard_write("from laptop".into());
+    let t = h
+        .client
+        .clipboard
+        .local_changed(&*h.client.platform, 1000)
+        .unwrap();
+    h.client.send_control(Control::Clipboard(t));
+    wait_until("host clipboard", T, || {
+        h.host.platform.clipboard_read(1000).as_deref() == Some("from laptop")
+    })
+    .await
+    .unwrap();
+}

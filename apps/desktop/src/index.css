@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+/* FlowKVM tokens: charcoal surfaces, off-white type, one lime accent. */
+@theme {
+  --color-background: #121212;
+  --color-foreground: #ededE6;
+  --color-card: #171717;
+  --color-card-foreground: #ededE6;
+  --color-elevated: #1d1d1d;
+  --color-muted: #1f1f1f;
+  --color-muted-foreground: #8e8e87;
+  --color-subtle: #5d5d58;
+  --color-border: #262626;
+  --color-border-strong: #333333;
+  --color-input: #2a2a2a;
+  --color-ring: #cfff1a;
+  --color-primary: #cfff1a;
+  --color-primary-foreground: #121212;
+  --color-secondary: #222222;
+  --color-secondary-foreground: #ededE6;
+  --color-accent: #232323;
+  --color-accent-foreground: #ededE6;
+  --color-destructive: #ff5a4f;
+  --color-warning: #ffb547;
+  --color-lime: #cfff1a;
+
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", Inter, system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-size: 13px;
+    -webkit-user-select: none;
+    user-select: none;
+    overflow: hidden;
+  }
+  input,
+  textarea,
+  .selectable {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-lime) 35%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2b2b2b;
+    border-radius: 999px;
+    border: 3px solid var(--color-background);
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}

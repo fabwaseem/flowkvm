@@ -1,0 +1,263 @@
+//! TOML configuration. Read at startup and on explicit changes only — never on the input path.
+
+use flowkvm_protocol::{MonitorInfo, MoveMode, Role};
+use flowkvm_screen_layout::Side;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_PORT: u16 = 47800;
+pub const DEFAULT_DISCOVERY_PORT: u16 = 47801;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Config {
+    pub role: Role,
+    /// Display name; empty = computer name.
+    pub machine_name: String,
+    pub network: NetworkConfig,
+    pub input: InputConfig,
+    pub clipboard: ClipboardConfig,
+    pub app: AppConfig,
+    pub layout: LayoutConfig,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            role: Role::Host,
+            machine_name: String::new(),
+            network: NetworkConfig::default(),
+            input: InputConfig::default(),
+            clipboard: ClipboardConfig::default(),
+            app: AppConfig::default(),
+            layout: LayoutConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct NetworkConfig {
+    pub port: u16,
+    pub discovery_port: u16,
+    /// Host: local address to listen/announce on ("0.0.0.0" = all interfaces).
+    pub bind_address: String,
+    /// Client: manual host address ("192.168.1.10" or "192.168.1.10:47800"); empty = discovery.
+    pub host_address: String,
+    pub discovery: bool,
+    pub auto_reconnect: bool,
+    pub heartbeat_ms: u64,
+    /// A session with no traffic for this long is considered dead.
+    pub session_timeout_ms: u64,
+    /// Client: release all injected input if nothing arrives for this long.
+    pub watchdog_ms: u64,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            port: DEFAULT_PORT,
+            discovery_port: DEFAULT_DISCOVERY_PORT,
+            bind_address: "0.0.0.0".into(),
+            host_address: String::new(),
+            discovery: true,
+            auto_reconnect: true,
+            heartbeat_ms: 250,
+            session_timeout_ms: 2000,
+            watchdog_ms: 1500,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InputConfig {
+    pub sharing_enabled: bool,
+    pub emergency_hotkey: String,
+    pub corner_dead_zone_px: i32,
+    pub adjacency_tolerance_px: i32,
+    pub switch_cooldown_ms: u64,
+    pub lock_while_button_held: bool,
+    pub mouse_mode: MoveMode,
+}
+
+impl Default for InputConfig {
+    fn default() -> Self {
+        Self {
+            sharing_enabled: true,
+            emergency_hotkey: "Ctrl+Alt+Shift+F12".into(),
+            corner_dead_zone_px: 0,
+            adjacency_tolerance_px: 8,
+            switch_cooldown_ms: 50,
+            lock_while_button_held: true,
+            mouse_mode: MoveMode::Absolute,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ClipboardConfig {
+    pub enabled: bool,
+    pub max_bytes: usize,
+    pub debounce_ms: u64,
+}
+
+impl Default for ClipboardConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_bytes: 256 * 1024,
+            debounce_ms: 150,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AppConfig {
+    pub start_with_windows: bool,
+    pub minimize_to_tray: bool,
+    pub log_level: String,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            start_with_windows: false,
+            minimize_to_tray: true,
+            log_level: "info".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct LayoutConfig {
+    pub machines: Vec<MachinePlacement>,
+    pub disabled_edges: Vec<DisabledEdge>,
+}
+
+/// Saved world offset and last known monitors for a remote machine.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MachinePlacement {
+    pub machine_id: String,
+    pub x: i32,
+    pub y: i32,
+    #[serde(default)]
+    pub monitors: Vec<MonitorInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub struct DisabledEdge {
+    pub machine_id: String,
+    pub monitor_id: String,
+    pub side: Side,
+}
+
+impl Config {
+    pub fn load(path: &Path) -> std::io::Result<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(s) => toml::from_str(&s)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let s = toml::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+        write_atomic(path, s.as_bytes())
+    }
+
+    /// Validate values that would make the engine misbehave.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.network.port == 0 || self.network.discovery_port == 0 {
+            return Err("ports must be non-zero".into());
+        }
+        if self.network.port == self.network.discovery_port {
+            return Err("TCP and discovery ports must differ".into());
+        }
+        if self.network.heartbeat_ms < 50 || self.network.heartbeat_ms > 5000 {
+            return Err("heartbeat must be 50..5000 ms".into());
+        }
+        if self.network.session_timeout_ms < self.network.heartbeat_ms * 3 {
+            return Err("session timeout must be at least 3 heartbeats".into());
+        }
+        if self.network.watchdog_ms < self.network.heartbeat_ms * 2 {
+            return Err("watchdog must be at least 2 heartbeats".into());
+        }
+        if self.clipboard.max_bytes > flowkvm_protocol::MAX_CLIPBOARD_BYTES {
+            return Err("clipboard limit too large".into());
+        }
+        if !self.network.bind_address.is_empty()
+            && self
+                .network
+                .bind_address
+                .parse::<std::net::Ipv4Addr>()
+                .is_err()
+        {
+            return Err("bind address must be an IPv4 address".into());
+        }
+        crate::hotkey::Hotkey::parse(&self.input.emergency_hotkey)?;
+        Ok(())
+    }
+}
+
+/// Write via temp file + rename so a crash never leaves a truncated file.
+pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Application data directory: `%FLOWKVM_HOME%` or `%APPDATA%\FlowKVM`.
+pub fn default_home() -> PathBuf {
+    if let Ok(h) = std::env::var("FLOWKVM_HOME") {
+        return PathBuf::from(h);
+    }
+    if let Ok(a) = std::env::var("APPDATA") {
+        return PathBuf::from(a).join("FlowKVM");
+    }
+    PathBuf::from(".flowkvm")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_roundtrips_and_validates() {
+        let c = Config::default();
+        c.validate().unwrap();
+        let s = toml::to_string_pretty(&c).unwrap();
+        let back: Config = toml::from_str(&s).unwrap();
+        assert_eq!(back, c);
+    }
+
+    #[test]
+    fn partial_file_uses_defaults() {
+        let c: Config =
+            toml::from_str("role = \"client\"\n[network]\nhost_address = \"10.0.0.2\"\n").unwrap();
+        assert_eq!(c.role, Role::Client);
+        assert_eq!(c.network.host_address, "10.0.0.2");
+        assert_eq!(c.network.port, DEFAULT_PORT);
+    }
+
+    #[test]
+    fn validation_rejects_bad_values() {
+        let mut c = Config::default();
+        c.network.discovery_port = c.network.port;
+        assert!(c.validate().is_err());
+        let mut c = Config::default();
+        c.input.emergency_hotkey = "Ctrl+Nope".into();
+        assert!(c.validate().is_err());
+        let mut c = Config::default();
+        c.network.bind_address = "not-an-ip".into();
+        assert!(c.validate().is_err());
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "flowkvm-headless"
+description = "FlowKVM engine without UI (testing, scripting, future Windows service)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "flowkvmd"
+path = "src/main.rs"
+
+[dependencies]
+flowkvm-core.workspace = true
+flowkvm-protocol.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["signal"] }

@@ -1,0 +1,292 @@
+//! FlowKVM wire protocol, version 1.
+//!
+//! Pure encoding/decoding: no I/O, no allocation on the input hot path beyond the
+//! caller-supplied output buffer. See `docs/PROTOCOL.md` for the normative description.
+
+mod codec;
+mod input;
+mod messages;
+
+pub use codec::{ByteReader, ByteWriter};
+pub use input::*;
+pub use messages::*;
+
+use thiserror::Error;
+
+/// Frame format version written in every header.
+pub const PROTOCOL_VERSION: u8 = 1;
+/// Lowest protocol version this build can speak.
+pub const MIN_PROTOCOL_VERSION: u8 = 1;
+/// Size of the fixed frame header.
+pub const HEADER_LEN: usize = 24;
+/// Global hard limit for any payload.
+pub const MAX_PAYLOAD: u32 = 1 << 20;
+/// Hard limit for clipboard text (payload minus its own framing).
+pub const MAX_CLIPBOARD_BYTES: usize = MAX_PAYLOAD as usize - 16;
+/// Maximum number of monitors in one topology message.
+pub const MAX_MONITORS: usize = 32;
+/// Maximum length of names / short strings.
+pub const MAX_NAME_BYTES: usize = 256;
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum ProtocolError {
+    #[error("unsupported protocol version {0}")]
+    UnsupportedVersion(u8),
+    #[error("unknown message type 0x{0:02x}")]
+    UnknownType(u8),
+    #[error("reserved flags set: 0x{0:04x}")]
+    ReservedFlags(u16),
+    #[error("payload too large for {ty:?}: {len} bytes (max {max})")]
+    PayloadTooLarge { ty: MessageType, len: u32, max: u32 },
+    #[error("invalid payload length for {ty:?}: {len} bytes (expected {expected})")]
+    BadLength {
+        ty: MessageType,
+        len: u32,
+        expected: u32,
+    },
+    #[error("truncated payload")]
+    Truncated,
+    #[error("trailing bytes after payload")]
+    TrailingBytes,
+    #[error("invalid field value: {0}")]
+    InvalidField(&'static str),
+    #[error("string is not valid UTF-8")]
+    InvalidUtf8,
+}
+
+pub type Result<T, E = ProtocolError> = std::result::Result<T, E>;
+
+/// Wire message type identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
+pub enum MessageType {
+    Hello = 0x01,
+    PairRequest = 0x02,
+    PairResponse = 0x03,
+    Authenticate = 0x04,
+    InputMouseMove = 0x10,
+    InputMouseButton = 0x11,
+    InputMouseWheel = 0x12,
+    InputKey = 0x13,
+    InputStateSnapshot = 0x14,
+    Heartbeat = 0x20,
+    HeartbeatAck = 0x21,
+    ScreenTopology = 0x30,
+    ClipboardUpdate = 0x31,
+    ReleaseAll = 0x40,
+    Disconnect = 0x41,
+    Error = 0x42,
+}
+
+/// Exact or maximum payload size rule for a message type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthRule {
+    Exact(u32),
+    Max(u32),
+}
+
+impl MessageType {
+    pub const ALL: [MessageType; 16] = [
+        MessageType::Hello,
+        MessageType::PairRequest,
+        MessageType::PairResponse,
+        MessageType::Authenticate,
+        MessageType::InputMouseMove,
+        MessageType::InputMouseButton,
+        MessageType::InputMouseWheel,
+        MessageType::InputKey,
+        MessageType::InputStateSnapshot,
+        MessageType::Heartbeat,
+        MessageType::HeartbeatAck,
+        MessageType::ScreenTopology,
+        MessageType::ClipboardUpdate,
+        MessageType::ReleaseAll,
+        MessageType::Disconnect,
+        MessageType::Error,
+    ];
+
+    pub fn from_u8(v: u8) -> Result<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|t| *t as u8 == v)
+            .ok_or(ProtocolError::UnknownType(v))
+    }
+
+    /// Size rule enforced on the header before any payload is read.
+    pub fn length_rule(self) -> LengthRule {
+        use MessageType::*;
+        match self {
+            Hello => LengthRule::Max(2 + 1 + 16 + 32 + 2 * (2 + MAX_NAME_BYTES as u32)),
+            PairRequest => LengthRule::Max(2 + 1024 + 2 + MAX_NAME_BYTES as u32),
+            PairResponse => LengthRule::Max(1 + 2 + 1024 + 32),
+            Authenticate => LengthRule::Exact(8 + 32),
+            InputMouseMove => LengthRule::Exact(9),
+            InputMouseButton => LengthRule::Exact(2),
+            InputMouseWheel => LengthRule::Exact(5),
+            InputKey => LengthRule::Exact(5),
+            InputStateSnapshot => LengthRule::Exact(64 + 32 + 1),
+            Heartbeat => LengthRule::Exact(8),
+            HeartbeatAck => LengthRule::Exact(8 + ClientStats::ENCODED_LEN as u32),
+            ScreenTopology => {
+                LengthRule::Max(1 + MAX_MONITORS as u32 * (2 + MAX_NAME_BYTES as u32 + 19))
+            }
+            ClipboardUpdate => LengthRule::Max(MAX_PAYLOAD),
+            ReleaseAll => LengthRule::Exact(0),
+            Disconnect => LengthRule::Exact(1),
+            Error => LengthRule::Max(2 + 2 + MAX_NAME_BYTES as u32),
+        }
+    }
+
+    /// True for message types that carry input and must only appear inside an authenticated session.
+    pub fn is_input(self) -> bool {
+        matches!(
+            self,
+            MessageType::InputMouseMove
+                | MessageType::InputMouseButton
+                | MessageType::InputMouseWheel
+                | MessageType::InputKey
+                | MessageType::InputStateSnapshot
+                | MessageType::ReleaseAll
+        )
+    }
+
+    /// True for handshake messages (valid only with session id 0).
+    pub fn is_handshake(self) -> bool {
+        matches!(
+            self,
+            MessageType::Hello
+                | MessageType::PairRequest
+                | MessageType::PairResponse
+                | MessageType::Authenticate
+        )
+    }
+}
+
+/// Fixed 24-byte frame header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Header {
+    pub version: u8,
+    pub msg_type: MessageType,
+    pub flags: u16,
+    pub payload_len: u32,
+    pub session_id: u64,
+    pub seq: u64,
+}
+
+impl Header {
+    pub fn encode(&self, out: &mut [u8; HEADER_LEN]) {
+        out[0] = self.version;
+        out[1] = self.msg_type as u8;
+        out[2..4].copy_from_slice(&self.flags.to_le_bytes());
+        out[4..8].copy_from_slice(&self.payload_len.to_le_bytes());
+        out[8..16].copy_from_slice(&self.session_id.to_le_bytes());
+        out[16..24].copy_from_slice(&self.seq.to_le_bytes());
+    }
+
+    /// Decode and validate a header. Rejects bad versions, reserved flags, unknown types and
+    /// payload lengths that violate the type's size rule, so a caller can safely allocate
+    /// `payload_len` bytes afterwards.
+    pub fn decode(b: &[u8; HEADER_LEN]) -> Result<Self> {
+        let version = b[0];
+        if !(MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&version) {
+            return Err(ProtocolError::UnsupportedVersion(version));
+        }
+        let msg_type = MessageType::from_u8(b[1])?;
+        let flags = u16::from_le_bytes([b[2], b[3]]);
+        if flags != 0 {
+            return Err(ProtocolError::ReservedFlags(flags));
+        }
+        let payload_len = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);
+        if payload_len > MAX_PAYLOAD {
+            return Err(ProtocolError::PayloadTooLarge {
+                ty: msg_type,
+                len: payload_len,
+                max: MAX_PAYLOAD,
+            });
+        }
+        match msg_type.length_rule() {
+            LengthRule::Exact(n) if payload_len != n => {
+                return Err(ProtocolError::BadLength {
+                    ty: msg_type,
+                    len: payload_len,
+                    expected: n,
+                })
+            }
+            LengthRule::Max(n) if payload_len > n => {
+                return Err(ProtocolError::PayloadTooLarge {
+                    ty: msg_type,
+                    len: payload_len,
+                    max: n,
+                })
+            }
+            _ => {}
+        }
+        let session_id = u64::from_le_bytes(b[8..16].try_into().unwrap());
+        let seq = u64::from_le_bytes(b[16..24].try_into().unwrap());
+        Ok(Header {
+            version,
+            msg_type,
+            flags,
+            payload_len,
+            session_id,
+            seq,
+        })
+    }
+}
+
+/// A decoded frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub session_id: u64,
+    pub seq: u64,
+    pub message: Message,
+}
+
+/// Append a complete frame (header + payload) to `out`.
+pub fn encode_frame(session_id: u64, seq: u64, message: &Message, out: &mut Vec<u8>) {
+    let start = out.len();
+    out.extend_from_slice(&[0u8; HEADER_LEN]);
+    let mut w = ByteWriter::new(out);
+    message.encode_payload(&mut w);
+    let payload_len = (out.len() - start - HEADER_LEN) as u32;
+    let header = Header {
+        version: PROTOCOL_VERSION,
+        msg_type: message.msg_type(),
+        flags: 0,
+        payload_len,
+        session_id,
+        seq,
+    };
+    let mut hb = [0u8; HEADER_LEN];
+    header.encode(&mut hb);
+    out[start..start + HEADER_LEN].copy_from_slice(&hb);
+}
+
+/// Decode a frame from a validated header and its payload bytes.
+pub fn decode_frame(header: &Header, payload: &[u8]) -> Result<Frame> {
+    if payload.len() != header.payload_len as usize {
+        return Err(ProtocolError::Truncated);
+    }
+    let message = Message::decode(header.msg_type, payload)?;
+    Ok(Frame {
+        session_id: header.session_id,
+        seq: header.seq,
+        message,
+    })
+}
+
+/// Decode one frame from the front of `buf`. Returns the frame and number of bytes consumed,
+/// or `Ok(None)` if more bytes are needed.
+pub fn decode_from_slice(buf: &[u8]) -> Result<Option<(Frame, usize)>> {
+    if buf.len() < HEADER_LEN {
+        return Ok(None);
+    }
+    let header = Header::decode(buf[..HEADER_LEN].try_into().unwrap())?;
+    let total = HEADER_LEN + header.payload_len as usize;
+    if buf.len() < total {
+        return Ok(None);
+    }
+    let frame = decode_frame(&header, &buf[HEADER_LEN..total])?;
+    Ok(Some((frame, total)))
+}

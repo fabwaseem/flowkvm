@@ -1,0 +1,201 @@
+//! Engine state shared with the UI. Updated from network tasks (never from the hook thread,
+//! which only touches atomics in `RouterShared`).
+
+use flowkvm_diagnostics::{Counter, LatencyWindow, Percentiles};
+use flowkvm_protocol::{ClientStats, MonitorInfo, Role};
+use parking_lot::RwLock;
+use serde::Serialize;
+use std::time::Instant;
+use tokio::sync::broadcast;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnState {
+    Disconnected,
+    Discovering,
+    Pairing,
+    Connecting,
+    Connected,
+    Reconnecting,
+    Error,
+}
+
+/// Events pushed to the UI.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EngineEvent {
+    Status,
+    ControlChanged { owner: String, reason: String },
+    Paired { name: String },
+    Error { message: String },
+    Notice { message: String },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionView {
+    pub machine_id: String,
+    pub name: String,
+    pub peer_address: String,
+    pub local_address: String,
+    pub connected_secs: u64,
+    pub peer_version: String,
+    pub rtt: Percentiles,
+    pub client_stats: ClientStats,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DiscoveredView {
+    pub machine_id: String,
+    pub name: String,
+    pub address: String,
+    pub fingerprint: String,
+    pub paired: bool,
+    pub seen_secs_ago: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PairingView {
+    pub code: String,
+    pub expires_in_secs: u64,
+}
+
+/// Live per-session data kept by the role services.
+pub struct LiveSession {
+    pub machine_id: [u8; 16],
+    pub session_id: u64,
+    pub name: String,
+    pub peer_address: String,
+    pub local_address: String,
+    pub since: Instant,
+    pub peer_version: String,
+    pub rtt: LatencyWindow,
+    pub client_stats: parking_lot::Mutex<ClientStats>,
+}
+
+impl LiveSession {
+    pub fn view(&self) -> SessionView {
+        SessionView {
+            machine_id: flowkvm_security::hex(&self.machine_id),
+            name: self.name.clone(),
+            peer_address: self.peer_address.clone(),
+            local_address: self.local_address.clone(),
+            connected_secs: self.since.elapsed().as_secs(),
+            peer_version: self.peer_version.clone(),
+            rtt: self.rtt.percentiles(),
+            client_stats: *self.client_stats.lock(),
+        }
+    }
+}
+
+pub struct ConnInfo {
+    pub state: ConnState,
+    pub detail: String,
+    pub last_error: Option<String>,
+    pub listen_address: String,
+}
+
+/// Network-path diagnostics (atomics + windows).
+pub struct NetDiag {
+    pub capture_to_send: LatencyWindow,
+    pub reconnect_ms: LatencyWindow,
+    pub frames_sent: Counter,
+    pub frames_received: Counter,
+    pub bytes_sent: Counter,
+    pub stale_frames: Counter,
+    pub reconnects: Counter,
+    pub handshake_failures: Counter,
+    pub session_timeouts: Counter,
+    pub inject_queue_overflows: Counter,
+    pub clipboard_sent: Counter,
+    pub clipboard_received: Counter,
+}
+
+impl Default for NetDiag {
+    fn default() -> Self {
+        Self {
+            capture_to_send: LatencyWindow::new(8192),
+            reconnect_ms: LatencyWindow::new(64),
+            frames_sent: Counter::new(),
+            frames_received: Counter::new(),
+            bytes_sent: Counter::new(),
+            stale_frames: Counter::new(),
+            reconnects: Counter::new(),
+            handshake_failures: Counter::new(),
+            session_timeouts: Counter::new(),
+            inject_queue_overflows: Counter::new(),
+            clipboard_sent: Counter::new(),
+            clipboard_received: Counter::new(),
+        }
+    }
+}
+
+pub struct StatusHub {
+    pub conn: RwLock<ConnInfo>,
+    pub sessions: RwLock<Vec<std::sync::Arc<LiveSession>>>,
+    pub diag: NetDiag,
+    pub events: broadcast::Sender<EngineEvent>,
+    pub role: RwLock<Role>,
+    pub local_monitors: RwLock<Vec<MonitorInfo>>,
+}
+
+impl StatusHub {
+    pub fn new(role: Role) -> Self {
+        Self {
+            conn: RwLock::new(ConnInfo {
+                state: ConnState::Disconnected,
+                detail: String::new(),
+                last_error: None,
+                listen_address: String::new(),
+            }),
+            sessions: RwLock::new(Vec::new()),
+            diag: NetDiag::default(),
+            events: broadcast::channel(256).0,
+            role: RwLock::new(role),
+            local_monitors: RwLock::new(Vec::new()),
+        }
+    }
+
+    pub fn emit(&self, e: EngineEvent) {
+        let _ = self.events.send(e);
+    }
+
+    pub fn set_state(&self, state: ConnState, detail: impl Into<String>) {
+        let detail = detail.into();
+        let changed = {
+            let mut c = self.conn.write();
+            let changed = c.state != state || c.detail != detail;
+            c.state = state;
+            c.detail = detail;
+            if state == ConnState::Connected {
+                c.last_error = None;
+            }
+            changed
+        };
+        if changed {
+            self.emit(EngineEvent::Status);
+        }
+    }
+
+    pub fn set_error(&self, msg: impl Into<String>) {
+        let msg = msg.into();
+        self.conn.write().last_error = Some(msg.clone());
+        self.emit(EngineEvent::Error { message: msg });
+    }
+
+    pub fn add_session(&self, s: std::sync::Arc<LiveSession>) {
+        let mut v = self.sessions.write();
+        v.retain(|x| x.machine_id != s.machine_id);
+        v.push(s);
+        drop(v);
+        self.emit(EngineEvent::Status);
+    }
+
+    pub fn remove_session(&self, session_id: u64) {
+        self.sessions.write().retain(|x| x.session_id != session_id);
+        self.emit(EngineEvent::Status);
+    }
+
+    pub fn session_count(&self) -> usize {
+        self.sessions.read().len()
+    }
+}

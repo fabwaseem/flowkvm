@@ -1,0 +1,9 @@
+[package]
+name = "flowkvm-state"
+description = "FlowKVM authoritative input state, sequencing and session handling"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flowkvm-protocol.workspace = true

@@ -1,0 +1,26 @@
+[package]
+name = "flowkvm-bench"
+description = "FlowKVM latency benchmarks and stress tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "flowkvm-bench"
+path = "src/main.rs"
+
+[dependencies]
+flowkvm-core.workspace = true
+flowkvm-protocol.workspace = true
+flowkvm-diagnostics.workspace = true
+flowkvm-input-windows.workspace = true
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

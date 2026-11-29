@@ -1,0 +1,235 @@
+// Typed bridge to the Rust engine. Shapes mirror the serde structs in crates/core.
+import { invoke } from "@tauri-apps/api/core";
+
+export type Role = "host" | "client";
+export type ConnState =
+  | "disconnected"
+  | "discovering"
+  | "pairing"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "error";
+export type Side = "left" | "right" | "top" | "bottom";
+
+export interface Percentiles {
+  samples: number;
+  total: number;
+  p50_us: number;
+  p95_us: number;
+  p99_us: number;
+  max_us: number;
+  mean_us: number;
+}
+
+export interface ClientStats {
+  injected: number;
+  rejected_dup: number;
+  rejected_session: number;
+  inject_p50_us: number;
+  inject_p95_us: number;
+  inject_p99_us: number;
+  held_keys: number;
+  held_buttons: number;
+}
+
+export interface MonitorInfo {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dpi: number;
+  primary: boolean;
+}
+
+export interface SessionView {
+  machine_id: string;
+  name: string;
+  peer_address: string;
+  local_address: string;
+  connected_secs: number;
+  peer_version: string;
+  rtt: Percentiles;
+  client_stats: ClientStats;
+}
+
+export interface DiscoveredView {
+  machine_id: string;
+  name: string;
+  address: string;
+  fingerprint: string;
+  paired: boolean;
+  seen_secs_ago: number;
+}
+
+export interface PeerView {
+  machine_id: string;
+  name: string;
+  role: Role;
+  fingerprint: string;
+  paired_at: number;
+}
+
+export interface PairingView {
+  code: string;
+  expires_in_secs: number;
+}
+
+export interface InterfaceInfo {
+  name: string;
+  ip: string;
+  broadcast: string | null;
+  prefix_len: number;
+}
+
+export interface StatusSnapshot {
+  app_version: string;
+  machine_name: string;
+  machine_id: string;
+  os: string;
+  elevated: boolean;
+  fingerprint: string;
+  role: Role;
+  state: ConnState;
+  detail: string;
+  last_error: string | null;
+  listen_address: string;
+  sharing_enabled: boolean;
+  control_owner: string;
+  control_is_local: boolean;
+  peers: PeerView[];
+  sessions: SessionView[];
+  discovered: DiscoveredView[];
+  pairing: PairingView | null;
+  pairing_in_progress: boolean;
+  uptime_secs: number;
+  local_monitors: MonitorInfo[];
+  interfaces: InterfaceInfo[];
+  emergency_hotkey: string;
+  config_dir: string;
+}
+
+export interface HookStats {
+  mouse_events: number;
+  key_events: number;
+  injected_ignored: number;
+  reinstalls: number;
+  handler_panics: number;
+  max_callback_us: number;
+}
+
+export interface DiagnosticsSnapshot {
+  capture_to_send: Percentiles;
+  route_decision: Percentiles;
+  network_rtt: Percentiles;
+  receive_to_inject: { p50_us: number; p95_us: number; p99_us: number };
+  estimated_end_to_end_p50_us: number | null;
+  estimated_end_to_end_p95_us: number | null;
+  frames_sent: number;
+  frames_received: number;
+  bytes_sent: number;
+  events_forwarded: number;
+  events_per_sec: number;
+  dropped_moves: number;
+  overflow_aborts: number;
+  switches: number;
+  emergencies: number;
+  stale_frames: number;
+  reconnects: number;
+  reconnect_ms: Percentiles;
+  handshake_failures: number;
+  session_timeouts: number;
+  injected: number;
+  rejected_duplicates: number;
+  rejected_stale_session: number;
+  sequence_gaps: number;
+  watchdog_releases: number;
+  inject_failures: number;
+  held_keys: number;
+  held_buttons: number;
+  clipboard_sent: number;
+  clipboard_received: number;
+  hook: HookStats | null;
+  cpu_percent: number;
+  working_set_mb: number;
+  private_mb: number;
+  input_devices: { kind: string; name: string }[];
+}
+
+export interface Config {
+  role: Role;
+  machine_name: string;
+  network: {
+    port: number;
+    discovery_port: number;
+    bind_address: string;
+    host_address: string;
+    discovery: boolean;
+    auto_reconnect: boolean;
+    heartbeat_ms: number;
+    session_timeout_ms: number;
+    watchdog_ms: number;
+  };
+  input: {
+    sharing_enabled: boolean;
+    emergency_hotkey: string;
+    corner_dead_zone_px: number;
+    adjacency_tolerance_px: number;
+    switch_cooldown_ms: number;
+    lock_while_button_held: boolean;
+    mouse_mode: "absolute" | "relative";
+  };
+  clipboard: { enabled: boolean; max_bytes: number; debounce_ms: number };
+  app: { start_with_windows: boolean; minimize_to_tray: boolean; log_level: string };
+  layout: {
+    machines: { machine_id: string; x: number; y: number; monitors: MonitorInfo[] }[];
+    disabled_edges: DisabledEdge[];
+  };
+}
+
+export interface DisabledEdge {
+  machine_id: string;
+  monitor_id: string;
+  side: Side;
+}
+
+export interface LayoutMachine {
+  id: string;
+  name: string;
+  is_host: boolean;
+  connected: boolean;
+  x: number;
+  y: number;
+  monitors: MonitorInfo[];
+}
+
+export type EngineEvent =
+  | { type: "status" }
+  | { type: "control_changed"; owner: string; reason: string }
+  | { type: "paired"; name: string }
+  | { type: "error"; message: string }
+  | { type: "notice"; message: string };
+
+export const api = {
+  status: () => invoke<StatusSnapshot>("get_status"),
+  diagnostics: () => invoke<DiagnosticsSnapshot>("get_diagnostics"),
+  config: () => invoke<Config>("get_config"),
+  saveConfig: (config: Config) => invoke<void>("save_config", { config }),
+  setSharing: (enabled: boolean) => invoke<void>("set_sharing", { enabled }),
+  startPairing: () => invoke<PairingView>("start_pairing"),
+  cancelPairing: () => invoke<void>("cancel_pairing"),
+  pairWith: (code: string, target: string | null) => invoke<void>("pair_with", { code, target }),
+  unpair: (machineId: string) => invoke<void>("unpair", { machineId }),
+  disconnect: () => invoke<void>("disconnect"),
+  reconnect: () => invoke<void>("reconnect"),
+  emergencyRelease: () => invoke<void>("emergency_release"),
+  layout: () => invoke<{ machines: LayoutMachine[]; disabled_edges: DisabledEdge[] }>("get_layout"),
+  saveLayout: (placements: { id: string; x: number; y: number }[], disabledEdges: DisabledEdge[]) =>
+    invoke<void>("save_layout", { placements, disabledEdges }),
+  openConfigDir: () => invoke<void>("open_config_dir"),
+};
+
+export function errorText(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+}

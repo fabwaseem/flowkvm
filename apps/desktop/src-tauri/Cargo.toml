@@ -1,0 +1,24 @@
+[package]
+name = "flowkvm-desktop"
+description = "FlowKVM desktop application (Tauri 2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "flowkvm_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+flowkvm-core.workspace = true
+flowkvm-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tracing.workspace = true
+tokio.workspace = true

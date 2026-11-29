@@ -1,0 +1,545 @@
+//! Client (receiver) networking: discovery, connection manager with backoff, session I/O.
+//! Input frames are forwarded to the injector thread; nothing here touches SendInput.
+
+use crate::config::{Config, DEFAULT_PORT};
+use crate::injector::{InjectCmd, InjectStats};
+use crate::platform::Platform;
+use crate::session::{client_handshake, HandshakeError};
+use crate::status::{ConnState, DiscoveredView, EngineEvent, LiveSession, StatusHub};
+use crate::store::Store;
+use crate::sync::{ClipboardSync, Control};
+use crossbeam_channel::{Sender, TrySendError};
+use flowkvm_networking::backoff::Backoff;
+use flowkvm_networking::discovery::{Beacon, DiscoveryListener};
+use flowkvm_networking::framed::{FrameReader, FrameWriter};
+use flowkvm_networking::transport::{TcpTlsTransport, Transport};
+use flowkvm_networking::{diagnose, NetError};
+use flowkvm_protocol::{ClipboardUpdate, Message, Role};
+use flowkvm_security::{fingerprint_display, hex};
+use parking_lot::{Mutex, RwLock};
+use std::collections::HashMap;
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{mpsc, Notify};
+
+#[derive(Debug, Clone)]
+pub struct Discovered {
+    pub beacon: Beacon,
+    pub addr: SocketAddr,
+    pub last_seen: Instant,
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingPair {
+    /// Normalized code.
+    pub code: String,
+    /// Specific host to pair with; `None` = manual address or the only discovered host.
+    pub target: Option<SocketAddr>,
+}
+
+pub struct ClientCtx {
+    pub store: Arc<Store>,
+    pub cfg: Arc<RwLock<Config>>,
+    pub hub: Arc<StatusHub>,
+    pub platform: Arc<dyn Platform>,
+    pub inject: Sender<InjectCmd>,
+    pub inject_stats: Arc<InjectStats>,
+    pub discovered: Mutex<HashMap<[u8; 16], Discovered>>,
+    pub kick: Notify,
+    pub pending_pair: Mutex<Option<PendingPair>>,
+    pub control: Mutex<Option<mpsc::Sender<Control>>>,
+    pub clipboard: ClipboardSync,
+    pub epoch: Instant,
+    pub name: String,
+    /// Set to stop reconnecting until the user asks (manual disconnect).
+    pub paused: std::sync::atomic::AtomicBool,
+}
+
+impl ClientCtx {
+    pub fn discovered_views(&self) -> Vec<DiscoveredView> {
+        self.discovered
+            .lock()
+            .values()
+            .map(|d| DiscoveredView {
+                machine_id: hex(&d.beacon.machine_id),
+                name: d.beacon.name.clone(),
+                address: d.addr.to_string(),
+                fingerprint: fingerprint_display(&d.beacon.fingerprint),
+                paired: self
+                    .store
+                    .find_by_machine(&d.beacon.machine_id)
+                    .is_some_and(|p| p.fingerprint == d.beacon.fingerprint),
+                seen_secs_ago: d.last_seen.elapsed().as_secs(),
+            })
+            .collect()
+    }
+
+    pub fn send_control(&self, c: Control) {
+        if let Some(tx) = self.control.lock().as_ref() {
+            let _ = tx.try_send(c);
+        }
+    }
+
+    fn manual_address(&self) -> Option<SocketAddr> {
+        let cfg = self.cfg.read();
+        parse_host_address(&cfg.network.host_address, cfg.network.port)
+    }
+
+    /// Pick where to connect next.
+    fn choose_target(&self, pairing: Option<&PendingPair>) -> Option<SocketAddr> {
+        if let Some(t) = pairing.and_then(|p| p.target) {
+            return Some(t);
+        }
+        if let Some(a) = self.manual_address() {
+            return Some(a);
+        }
+        let d = self.discovered.lock();
+        let fresh = |x: &&Discovered| x.last_seen.elapsed() < Duration::from_secs(30);
+        // Prefer a paired host whose beacon fingerprint matches what we pinned.
+        let paired = d
+            .values()
+            .filter(fresh)
+            .filter(|x| {
+                self.store
+                    .find_by_machine(&x.beacon.machine_id)
+                    .is_some_and(|p| p.role == Role::Host && p.fingerprint == x.beacon.fingerprint)
+            })
+            .max_by_key(|x| x.last_seen)
+            .map(|x| x.addr);
+        if paired.is_some() {
+            return paired;
+        }
+        if pairing.is_some() {
+            let all: Vec<_> = d.values().filter(fresh).collect();
+            if all.len() == 1 {
+                return Some(all[0].addr);
+            }
+        }
+        None
+    }
+}
+
+pub fn parse_host_address(s: &str, default_port: u16) -> Option<SocketAddr> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Ok(a) = s.parse::<SocketAddr>() {
+        return Some(a);
+    }
+    let port = if default_port == 0 {
+        DEFAULT_PORT
+    } else {
+        default_port
+    };
+    if let Ok(ip) = s.parse::<std::net::IpAddr>() {
+        return Some(SocketAddr::new(ip, port));
+    }
+    // Host name (resolved synchronously; only called from the connection manager).
+    (s, port).to_socket_addrs().ok()?.next()
+}
+
+/// Listen for host beacons. Runs until aborted.
+pub async fn run_discovery(ctx: Arc<ClientCtx>, port: u16) {
+    let mut l = match DiscoveryListener::bind(port).await {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!(error = %e, "discovery listener unavailable");
+            ctx.hub.emit(EngineEvent::Notice {
+                message: format!(
+                    "Discovery disabled (UDP {port} unavailable). Use a manual host address."
+                ),
+            });
+            return;
+        }
+    };
+    loop {
+        let Ok((beacon, from)) = l.recv().await else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            continue;
+        };
+        let addr = SocketAddr::new(from.ip(), beacon.tcp_port);
+        let id = beacon.machine_id;
+        let is_paired = ctx
+            .store
+            .find_by_machine(&id)
+            .is_some_and(|p| p.fingerprint == beacon.fingerprint);
+        let changed = {
+            let mut d = ctx.discovered.lock();
+            let prev = d.insert(
+                id,
+                Discovered {
+                    beacon,
+                    addr,
+                    last_seen: Instant::now(),
+                },
+            );
+            prev.is_none_or(|p| p.addr != addr)
+        };
+        let state = ctx.hub.conn.read().state;
+        if changed {
+            ctx.hub.emit(EngineEvent::Status);
+        }
+        if is_paired && state != ConnState::Connected {
+            // A paired host just announced itself: retry now instead of waiting for backoff.
+            ctx.kick.notify_one();
+        }
+    }
+}
+
+/// Connection manager. Runs until aborted.
+pub async fn run_client(ctx: Arc<ClientCtx>) {
+    let client_cfg = match flowkvm_security::client_config(&ctx.store.identity) {
+        Ok(c) => c,
+        Err(e) => {
+            ctx.hub.set_state(ConnState::Error, e.to_string());
+            return;
+        }
+    };
+    let transport = TcpTlsTransport::new(client_cfg, Duration::from_secs(3));
+    let mut backoff = Backoff::default();
+    let mut lost_at: Option<Instant> = None;
+    loop {
+        if ctx.paused.load(std::sync::atomic::Ordering::Relaxed) {
+            ctx.hub
+                .set_state(ConnState::Disconnected, "Disconnected by user");
+            ctx.kick.notified().await;
+            continue;
+        }
+        let pairing = ctx.pending_pair.lock().clone();
+        let Some(addr) = ctx.choose_target(pairing.as_ref()) else {
+            let detail = if ctx.store.peers().iter().any(|p| p.role == Role::Host) {
+                "Looking for the paired host on the network…"
+            } else {
+                "Not paired. Enter the pairing code shown on the host."
+            };
+            ctx.hub.set_state(ConnState::Discovering, detail);
+            tokio::select! {
+                _ = ctx.kick.notified() => {}
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            }
+            continue;
+        };
+        let state = if pairing.is_some() {
+            ConnState::Pairing
+        } else if lost_at.is_some() {
+            ConnState::Reconnecting
+        } else {
+            ConnState::Connecting
+        };
+        ctx.hub.set_state(state, format!("Connecting to {addr}"));
+
+        let attempt = async {
+            let conn = transport.connect(addr).await.map_err(Attempt::Net)?;
+            let (r, w) = tokio::io::split(conn.stream);
+            let mut r = FrameReader::new(r);
+            let mut w = FrameWriter::new(w);
+            let hs = client_handshake(
+                &mut r,
+                &mut w,
+                &conn.peer_fingerprint,
+                &ctx.store,
+                pairing.as_ref().map(|p| p.code.as_str()),
+                &ctx.name,
+                Duration::from_secs(10),
+            )
+            .await
+            .map_err(Attempt::Handshake)?;
+            Ok::<_, Attempt>((hs, r, w, conn.local_addr))
+        };
+        match attempt.await {
+            Ok((hs, r, w, local)) => {
+                if pairing.is_some() {
+                    *ctx.pending_pair.lock() = None;
+                }
+                if hs.newly_paired {
+                    ctx.hub.emit(EngineEvent::Paired {
+                        name: hs.peer.name.clone(),
+                    });
+                }
+                if let Some(t) = lost_at.take() {
+                    ctx.hub
+                        .diag
+                        .reconnect_ms
+                        .record_us(t.elapsed().as_millis() as u32);
+                    ctx.hub.diag.reconnects.inc();
+                }
+                backoff.reset();
+                run_session(&ctx, hs, r, w, addr, local).await;
+                lost_at = Some(Instant::now());
+                if !ctx.cfg.read().network.auto_reconnect {
+                    ctx.hub
+                        .set_state(ConnState::Disconnected, "Disconnected (auto-reconnect off)");
+                    ctx.kick.notified().await;
+                    continue;
+                }
+                // Reconnect immediately once, then back off.
+                continue;
+            }
+            Err(Attempt::Net(e)) => {
+                ctx.hub.diag.handshake_failures.inc();
+                let msg = format!("{addr}: {}", diagnose(&e));
+                ctx.hub.set_state(
+                    if lost_at.is_some() {
+                        ConnState::Reconnecting
+                    } else {
+                        ConnState::Connecting
+                    },
+                    msg.clone(),
+                );
+                ctx.hub.conn.write().last_error = Some(msg);
+            }
+            Err(Attempt::Handshake(e)) => {
+                ctx.hub.diag.handshake_failures.inc();
+                match e {
+                    HandshakeError::PairingFailed
+                    | HandshakeError::PairingNotActive
+                    | HandshakeError::NotPaired => {
+                        if pairing.is_some() {
+                            *ctx.pending_pair.lock() = None;
+                        }
+                        let msg = match e {
+                            HandshakeError::PairingFailed => "Pairing failed: wrong code.".to_string(),
+                            HandshakeError::PairingNotActive => {
+                                "The host is not in pairing mode. Click \"Pair new device\" on the host first.".to_string()
+                            }
+                            _ => "The host does not recognise this device. Pair again.".to_string(),
+                        };
+                        ctx.hub.set_state(ConnState::Error, msg.clone());
+                        ctx.hub.set_error(msg);
+                        // Wait for user action or a different situation; don't hammer the host.
+                        tokio::select! {
+                            _ = ctx.kick.notified() => {}
+                            _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+                        }
+                        continue;
+                    }
+                    other => {
+                        let msg = format!("{addr}: {other}");
+                        ctx.hub.set_state(ConnState::Reconnecting, msg.clone());
+                        ctx.hub.conn.write().last_error = Some(msg);
+                    }
+                }
+            }
+        }
+        let delay = backoff.next_delay();
+        tokio::select! {
+            _ = ctx.kick.notified() => backoff.reset(),
+            _ = tokio::time::sleep(delay) => {}
+        }
+    }
+}
+
+enum Attempt {
+    Net(NetError),
+    Handshake(HandshakeError),
+}
+
+fn forward(ctx: &ClientCtx, cmd: InjectCmd) -> Result<(), NetError> {
+    match ctx.inject.try_send(cmd) {
+        Ok(()) => Ok(()),
+        Err(TrySendError::Full(_)) => {
+            // Injection is stuck (should never happen): end the session, which makes the
+            // injector release everything once it catches up.
+            ctx.hub.diag.inject_queue_overflows.inc();
+            Err(NetError::Other("injector queue overflow".into()))
+        }
+        Err(TrySendError::Disconnected(_)) => Err(NetError::Other("injector stopped".into())),
+    }
+}
+
+/// Run one authenticated session until it ends.
+pub async fn run_session<R, W>(
+    ctx: &Arc<ClientCtx>,
+    hs: crate::session::HandshakeOk,
+    mut r: FrameReader<R>,
+    mut w: FrameWriter<W>,
+    peer: SocketAddr,
+    local: SocketAddr,
+) where
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send,
+{
+    let sid = hs.session_id;
+    // Blocking send is acceptable here: Begin must not be lost and the injector drains fast.
+    let _ = ctx.inject.send(InjectCmd::Begin(sid));
+    let (ctl_tx, mut ctl_rx) = mpsc::channel::<Control>(64);
+    *ctx.control.lock() = Some(ctl_tx.clone());
+    let live = Arc::new(LiveSession {
+        machine_id: hs.peer.machine_id,
+        session_id: sid,
+        name: hs.peer.name.clone(),
+        peer_address: peer.to_string(),
+        local_address: local.to_string(),
+        since: Instant::now(),
+        peer_version: hs.peer_version.clone(),
+        rtt: flowkvm_diagnostics::LatencyWindow::new(16),
+        client_stats: Mutex::new(Default::default()),
+    });
+    ctx.hub.add_session(live);
+    ctx.hub.set_state(
+        ConnState::Connected,
+        format!("Connected to {} ({peer})", hs.peer.name),
+    );
+    tracing::info!(%peer, host = %hs.peer.name, "connected to host");
+
+    let timeout_ms = ctx.cfg.read().network.session_timeout_ms;
+    let monitors = ctx.platform.monitors();
+    *ctx.hub.local_monitors.write() = monitors.clone();
+    let stats = ctx.inject_stats.clone();
+    let hub = ctx.hub.clone();
+    let writer = async move {
+        w.push(&Message::ScreenTopology(monitors));
+        w.flush().await?;
+        while let Some(c) = ctl_rx.recv().await {
+            match c {
+                Control::Ack(t_us) => {
+                    w.push(&Message::HeartbeatAck {
+                        t_us,
+                        stats: stats.to_client_stats(),
+                    });
+                }
+                Control::Topology(m) => {
+                    w.push(&Message::ScreenTopology(m));
+                }
+                Control::Clipboard(text) => {
+                    w.push(&Message::ClipboardUpdate(ClipboardUpdate {
+                        format: 1,
+                        data: text.into_bytes(),
+                    }));
+                    hub.diag.clipboard_sent.inc();
+                }
+                Control::Disconnect(reason) => {
+                    w.push(&Message::Disconnect(reason));
+                    let _ = w.flush().await;
+                    return Ok::<(), NetError>(());
+                }
+            }
+            hub.diag.frames_sent.inc();
+            w.flush().await?;
+        }
+        Ok(())
+    };
+    let rctx = ctx.clone();
+    let reader = async move {
+        loop {
+            let f = match tokio::time::timeout(Duration::from_millis(timeout_ms), r.read_frame())
+                .await
+            {
+                Ok(f) => f?,
+                Err(_) => {
+                    rctx.hub.diag.session_timeouts.inc();
+                    return Err(NetError::Timeout);
+                }
+            };
+            let received = Instant::now();
+            rctx.hub.diag.frames_received.inc();
+            if f.session_id != sid {
+                rctx.hub.diag.stale_frames.inc();
+                continue;
+            }
+            match f.message {
+                Message::Heartbeat { t_us } => {
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                    let _ = ctl_tx.try_send(Control::Ack(t_us));
+                }
+                Message::ClipboardUpdate(c) => {
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                    rctx.hub.diag.clipboard_received.inc();
+                    if rctx.cfg.read().clipboard.enabled {
+                        if let Ok(text) = String::from_utf8(c.data) {
+                            rctx.clipboard.apply_remote(&*rctx.platform, text);
+                        }
+                    }
+                }
+                Message::Disconnect(_) => {
+                    let _ = forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    );
+                    return Ok(());
+                }
+                Message::Error(e) => return Err(NetError::Other(e.message)),
+                msg @ (Message::MouseMove(_)
+                | Message::MouseButton(_)
+                | Message::MouseWheel(_)
+                | Message::Key(_)
+                | Message::ReleaseAll
+                | Message::StateSnapshot(_)) => {
+                    forward(
+                        &rctx,
+                        InjectCmd::Frame {
+                            session: sid,
+                            seq: f.seq,
+                            msg,
+                            received,
+                        },
+                    )?;
+                }
+                _ => forward(
+                    &rctx,
+                    InjectCmd::Seen {
+                        session: sid,
+                        seq: f.seq,
+                    },
+                )?,
+            }
+        }
+    };
+    let result = tokio::select! {
+        r = reader => r,
+        w = writer => w,
+    };
+    // The injector releases everything for this session. Blocking send: must not be lost.
+    let _ = ctx.inject.send(InjectCmd::End(sid));
+    *ctx.control.lock() = None;
+    ctx.hub.remove_session(sid);
+    match result {
+        Ok(()) => {
+            tracing::info!("host closed the session");
+            ctx.hub
+                .set_state(ConnState::Reconnecting, "Host closed the connection");
+        }
+        Err(e) => {
+            tracing::info!(error = %e, "session lost");
+            let msg = format!("Connection lost: {}", diagnose(&e));
+            ctx.hub.set_state(ConnState::Reconnecting, msg.clone());
+            ctx.hub.conn.write().last_error = Some(msg);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_address_parsing() {
+        assert_eq!(
+            parse_host_address("192.168.1.5", 47800),
+            Some("192.168.1.5:47800".parse().unwrap())
+        );
+        assert_eq!(
+            parse_host_address(" 10.0.0.2:5000 ", 47800),
+            Some("10.0.0.2:5000".parse().unwrap())
+        );
+        assert_eq!(parse_host_address("", 47800), None);
+    }
+}

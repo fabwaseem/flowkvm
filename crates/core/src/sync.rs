@@ -1,0 +1,74 @@
+//! Session control messages and clipboard loop prevention.
+
+use crate::platform::Platform;
+use flowkvm_protocol::{DisconnectReason, MonitorInfo};
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// Non-input messages for a session writer task.
+#[derive(Debug, Clone)]
+pub enum Control {
+    Clipboard(String),
+    Topology(Vec<MonitorInfo>),
+    /// Client: acknowledge a heartbeat carrying this timestamp.
+    Ack(u64),
+    Disconnect(DisconnectReason),
+}
+
+/// Prevents clipboard ping-pong: text we just received from the peer (or just sent) is not
+/// sent again when Windows reports the resulting clipboard change.
+#[derive(Default)]
+pub struct ClipboardSync {
+    last_hash: AtomicU64,
+    pub debounce_generation: AtomicU64,
+}
+
+fn hash(s: &str) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish() | 1
+}
+
+impl ClipboardSync {
+    pub fn apply_remote(&self, platform: &dyn Platform, text: String) {
+        let h = hash(&text);
+        if self.last_hash.swap(h, Relaxed) == h {
+            return;
+        }
+        platform.clipboard_write(text);
+    }
+
+    /// Read the local clipboard after a change; returns text to send if it is new.
+    pub fn local_changed(&self, platform: &dyn Platform, max_bytes: usize) -> Option<String> {
+        let text = platform.clipboard_read(max_bytes)?;
+        if text.is_empty() {
+            return None;
+        }
+        let h = hash(&text);
+        if self.last_hash.swap(h, Relaxed) == h {
+            return None;
+        }
+        Some(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::FakePlatform;
+
+    #[test]
+    fn no_echo_loops() {
+        let p = FakePlatform::new(vec![]);
+        let s = ClipboardSync::default();
+        *p.clipboard.lock() = Some("hello".into());
+        assert_eq!(s.local_changed(&p, 100).as_deref(), Some("hello"));
+        assert!(s.local_changed(&p, 100).is_none(), "same text not resent");
+        s.apply_remote(&p, "from peer".into());
+        assert_eq!(p.clipboard.lock().as_deref(), Some("from peer"));
+        // Windows then reports a clipboard change for the text we wrote: must not echo back.
+        assert!(s.local_changed(&p, 100).is_none());
+        *p.clipboard.lock() = Some("new local".into());
+        assert!(s.local_changed(&p, 100).is_some());
+    }
+}

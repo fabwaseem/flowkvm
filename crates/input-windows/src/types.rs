@@ -1,0 +1,92 @@
+use flowkvm_protocol::{MouseButton, WheelAxis};
+use serde::Serialize;
+
+/// Value placed in `dwExtraInfo` of every input FlowKVM injects ("FKVM").
+pub const FLOWKVM_EXTRA_INFO: usize = 0x464B_564D;
+
+/// A mouse event as seen by the low-level hook (physical pixels, virtual-desktop coords).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawMouse {
+    Move {
+        x: i32,
+        y: i32,
+    },
+    Button {
+        button: MouseButton,
+        down: bool,
+        x: i32,
+        y: i32,
+    },
+    Wheel {
+        axis: WheelAxis,
+        delta: i32,
+        x: i32,
+        y: i32,
+    },
+}
+
+/// A keyboard event as seen by the low-level hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RawKey {
+    pub vk: u16,
+    pub scan: u16,
+    pub extended: bool,
+    pub up: bool,
+}
+
+/// Callbacks executed on the hook thread. Implementations must be fast and non-blocking:
+/// Windows removes hooks that exceed `LowLevelHooksTimeout`.
+pub trait HookHandler: 'static {
+    /// Return `true` to suppress the event locally.
+    fn on_mouse(&mut self, ev: RawMouse) -> bool;
+    /// Return `true` to suppress the event locally.
+    fn on_key(&mut self, ev: RawKey) -> bool;
+    /// Another thread called [`HookWaker::wake`]; process pending commands.
+    fn on_wake(&mut self);
+    /// Periodic tick (~100 ms) for housekeeping such as snapshots and timeouts.
+    fn on_tick(&mut self);
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct HookStats {
+    pub mouse_events: u64,
+    pub key_events: u64,
+    pub injected_ignored: u64,
+    pub reinstalls: u64,
+    pub handler_panics: u64,
+    /// Longest observed callback duration in microseconds.
+    pub max_callback_us: u64,
+}
+
+/// Events from the system-events window thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SysEvent {
+    DisplayChanged,
+    Suspending,
+    Resumed,
+    ClipboardChanged,
+    SessionLocked,
+    SessionUnlocked,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct MachineInfo {
+    pub name: String,
+    pub os: String,
+    pub elevated: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct ProcessSample {
+    /// Total CPU time (user + kernel) in microseconds.
+    pub cpu_time_us: u64,
+    pub working_set_bytes: u64,
+    pub private_bytes: u64,
+    pub logical_cpus: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InputDeviceInfo {
+    pub kind: String,
+    pub name: String,
+}
