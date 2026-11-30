@@ -18,6 +18,9 @@ All notable changes are documented here. The format follows
 - **Swap** started on the PC being controlled could unpair the two PCs ("removed this PC"). Both
   PCs now drop the connection before changing roles, and a PC only forgets a pairing when the
   other one keeps refusing it for a while.
+- Screen layout: a crossing could show as turned off "by itself" when a screen was moved
+  against an edge that had been turned off in an older arrangement. Only crossings turned off
+  as a pair stay off; leftovers are cleaned up the next time you Apply.
 
 ### Changed
 - "Looking for PCs" searches for 15 seconds, then shows what it found and a **Look again**
