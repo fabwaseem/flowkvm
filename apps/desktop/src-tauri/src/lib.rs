@@ -17,6 +17,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tokio::sync::broadcast::error::RecvError;
 
 mod cli;
+mod dropzone;
 mod halo;
 mod popup;
 mod send_to;
@@ -705,6 +706,16 @@ pub fn run() {
                         if on {
                             halo::flash(&handle, x, y);
                         }
+                        continue;
+                    }
+                    if let EngineEvent::DragAtEdge {
+                        machine_id,
+                        name,
+                        x,
+                        y,
+                    } = &ev
+                    {
+                        dropzone::show(&handle, machine_id, name, *x, *y);
                         continue;
                     }
                     if matches!(ev, EngineEvent::SwapRequested { .. }) {

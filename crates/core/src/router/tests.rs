@@ -630,3 +630,24 @@ fn per_pc_pointer_and_scroll_tuning() {
         o => panic!("{o:?}"),
     }
 }
+
+#[test]
+fn dragging_against_an_edge_offers_a_drop_zone_once() {
+    let mut f = fixture(64);
+    f.mv(2500, 600);
+    f.r.on_mouse(RawMouse::Button {
+        button: MouseButton::Left,
+        down: true,
+        x: 2500,
+        y: 600,
+    });
+    f.mv(2558, 600);
+    assert!(!f.mv(2559, 600), "the drag stays on this PC");
+    f.mv(2565, 600);
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+    assert!(matches!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::DragAtEdge { to: 1, .. }
+    ));
+    assert!(f.events.try_recv().is_err(), "told once per drag");
+}

@@ -178,6 +178,9 @@ pub enum RouterEvent {
     },
     /// "Stay on this PC" was turned on or off with its hotkey.
     StayChanged(bool),
+    /// Something is being dragged (a button is held) against an edge that leads to PC `to`:
+    /// the app offers a drop zone there that sends the dragged files to it.
+    DragAtEdge { to: MachineIdx, at: (i32, i32) },
 }
 
 /// Counters shared with the engine/UI.
@@ -239,6 +242,8 @@ pub struct Router<IO: RouterIo> {
     frac: (f32, f32),
     /// A hotkey's key that was swallowed: its release is swallowed too.
     swallowed: Option<KeyCode>,
+    /// DragAtEdge was sent for the button press in progress.
+    drag_told: bool,
     shared: Arc<RouterShared>,
     events: Option<mpsc::UnboundedSender<RouterEvent>>,
 }
@@ -273,6 +278,7 @@ impl<IO: RouterIo> Router<IO> {
             edge_wait: None,
             frac: (0.0, 0.0),
             swallowed: None,
+            drag_told: false,
             shared,
             events,
         }
@@ -563,6 +569,22 @@ impl<IO: RouterIo> Router<IO> {
             // Where the cursor really is: the OS keeps it on the screens even when the hook
             // reports a point pushed past an edge.
             self.last_local = self.layout.clamp_to_machine(HOST, x, y);
+            if !self.ownership.any_button_held() {
+                self.drag_told = false;
+            } else if button_lock && !self.drag_told && self.opts.sharing_enabled {
+                // A drag against an edge: offer to send what is dragged to that PC.
+                if let Some(t) = self.layout.local_edge_transition(HOST, prev, (x, y)) {
+                    if self.alive(t.to_machine) {
+                        self.drag_told = true;
+                        if let Some(tx) = &self.events {
+                            let _ = tx.send(RouterEvent::DragAtEdge {
+                                to: t.to_machine,
+                                at: self.last_local,
+                            });
+                        }
+                    }
+                }
+            }
             if !self.opts.sharing_enabled
                 || button_lock
                 || self.in_cooldown(now)

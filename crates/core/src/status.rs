@@ -51,6 +51,14 @@ pub enum EngineEvent {
     SwapRequested {
         machine_id: String,
     },
+    /// Files may be dragged against the edge toward this PC (hex id): the app shows a drop zone
+    /// at (x, y) that sends them there.
+    DragAtEdge {
+        machine_id: String,
+        name: String,
+        x: i32,
+        y: i32,
+    },
     /// The pointer just arrived on this PC from another one (local coordinates): the app
     /// briefly highlights it.
     PointerArrived {
