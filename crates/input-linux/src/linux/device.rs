@@ -126,9 +126,45 @@ pub fn lock_screen() -> bool {
     run("loginctl", &["lock-session"]) || run("xdg-screensaver", &["lock"])
 }
 
-/// Full-screen detection isn't available on Linux yet.
+/// A full-screen window is in front (X11: the active window has _NET_WM_STATE_FULLSCREEN).
+/// Not detected under Wayland.
 pub fn foreground_is_fullscreen() -> bool {
-    false
+    if super::session() != super::Session::X11 {
+        return false;
+    }
+    fullscreen_x11().unwrap_or(false)
+}
+
+fn fullscreen_x11() -> Option<bool> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let atom = |name: &[u8]| -> Option<u32> {
+        Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom)
+    };
+    let (active, state, full) = (
+        atom(b"_NET_ACTIVE_WINDOW")?,
+        atom(b"_NET_WM_STATE")?,
+        atom(b"_NET_WM_STATE_FULLSCREEN")?,
+    );
+    let w = conn
+        .get_property(false, root, active, AtomEnum::WINDOW, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?
+        .value32()?
+        .next()?;
+    if w == 0 {
+        return Some(false);
+    }
+    let st = conn
+        .get_property(false, w, state, AtomEnum::ATOM, 0, 32)
+        .ok()?
+        .reply()
+        .ok()?;
+    let found = st.value32()?.any(|a| a == full);
+    Some(found)
 }
 
 #[cfg(test)]
