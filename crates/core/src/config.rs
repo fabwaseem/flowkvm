@@ -305,6 +305,8 @@ pub struct AppConfig {
     /// `api-token` in the data folder.
     pub local_api: bool,
     pub local_api_port: u16,
+    /// Language of the app ("de", "es", …); empty: the system's.
+    pub language: String,
     /// Serve the phone remote (touchpad and keyboard in a phone's browser) on the network.
     pub phone_remote: bool,
     pub phone_port: u16,
@@ -320,6 +322,7 @@ impl Default for AppConfig {
             send_to_menu: true,
             local_api: false,
             local_api_port: 47809,
+            language: String::new(),
             phone_remote: false,
             phone_port: 47812,
         }

@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import {
   Activity01Icon,
   Home01Icon,
@@ -57,7 +58,7 @@ export default function App() {
             <main className="relative min-w-0 flex-1 overflow-hidden rounded-tl-[var(--radius-overlay)] border-t border-l border-layer-stroke bg-layer">
               <div className="h-full overflow-y-auto [scrollbar-gutter:stable]">
                 <div key={view} className="anim-page mx-auto max-w-[1060px] px-10 pt-7 pb-12">
-                  <h1 className="mb-6 text-title">{TITLES[view]}</h1>
+                  <h1 className="mb-6 text-title">{t(TITLES[view])}</h1>
                   <UpdateBar onOpen={() => setView("settings")} hidden={view === "settings"} />
                   <ErrorBoundary>
                     {!status ? (
@@ -167,7 +168,7 @@ function Sidebar({
                 )}
               />
               <Ico icon={n.icon} size={18} strokeWidth={1.6} className={selected ? "text-accent-text" : "text-fg"} />
-              {n.label}
+              {t(n.label)}
             </button>
           );
         })}
