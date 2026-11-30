@@ -126,7 +126,7 @@ impl Default for ClipboardConfig {
         Self {
             enabled: true,
             max_bytes: 256 * 1024,
-            debounce_ms: 150,
+            debounce_ms: 40,
             images: true,
             files: true,
             max_transfer_mb: 1024,

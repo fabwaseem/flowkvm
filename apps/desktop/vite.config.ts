@@ -19,5 +19,9 @@ export default defineConfig({
   build: {
     target: "es2022",
     sourcemap: false,
+    rollupOptions: {
+      // The main window, and the transfer progress panel shown outside it.
+      input: { main: "index.html", transfers: "transfers.html" },
+    },
   },
 });

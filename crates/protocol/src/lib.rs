@@ -114,7 +114,20 @@ pub enum MessageType {
     ClipChunk = 0x51,
     ClipDone = 0x52,
     ClipCancel = 0x53,
+    /// Transfer connection, peers 0.6+: the same as ClipOffer, but no data follows: the
+    /// receiver asks for each file when it is pasted (ClipFetch).
+    ClipAnnounce = 0x54,
+    /// Receiver → sender: send entry `index` of an announced transfer (or every file, as a
+    /// ClipOffer/ClipChunk/ClipDone transfer, when `index` is [`FETCH_ALL`]).
+    ClipFetch = 0x55,
+    /// Sender → receiver: data of one fetched entry.
+    ClipPart = 0x56,
+    /// Sender → receiver: the fetched entry is complete.
+    ClipPartEnd = 0x57,
 }
+
+/// ClipFetch index that asks for the whole transfer at once.
+pub const FETCH_ALL: u32 = u32::MAX;
 
 /// Exact or maximum payload size rule for a message type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,7 +137,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 26] = [
+    pub const ALL: [MessageType; 30] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -151,6 +164,10 @@ impl MessageType {
         MessageType::ClipChunk,
         MessageType::ClipDone,
         MessageType::ClipCancel,
+        MessageType::ClipAnnounce,
+        MessageType::ClipFetch,
+        MessageType::ClipPart,
+        MessageType::ClipPartEnd,
     ];
 
     pub fn from_u8(v: u8) -> Result<Self> {
@@ -189,7 +206,8 @@ impl MessageType {
             ReleaseAll => LengthRule::Exact(0),
             Disconnect => LengthRule::Exact(1),
             Error => LengthRule::Max(2 + 2 + MAX_NAME_BYTES as u32),
-            ClipOffer | ClipChunk => LengthRule::Max(MAX_PAYLOAD),
+            ClipOffer | ClipAnnounce | ClipChunk | ClipPart => LengthRule::Max(MAX_PAYLOAD),
+            ClipFetch | ClipPartEnd => LengthRule::Exact(12),
             ClipDone => LengthRule::Exact(8),
             ClipCancel => LengthRule::Exact(9),
         }

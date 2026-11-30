@@ -56,6 +56,14 @@ connection without allocating.
 | 0x51 | CLIP_CHUNK | both, transfer link only | `id u64, data bytes32 (≤ 256 KiB)` |
 | 0x52 | CLIP_DONE | both, transfer link only | `id u64` |
 | 0x53 | CLIP_CANCEL | both, transfer link only | `id u64, reason u8 (1 superseded, 2 refused, 3 failed)` |
+| 0x54 | CLIP_ANNOUNCE *(0.6+)* | both, transfer link only | same as CLIP_OFFER; no data follows. Files are available on request |
+| 0x55 | CLIP_FETCH *(0.6+)* | receiver → sender | `id u64, index u32`: send entry `index`, or everything as CLIP_OFFER/CHUNK/DONE when `index` = 0xFFFFFFFF |
+| 0x56 | CLIP_PART *(0.6+)* | sender → receiver | `id u64, index u32, data bytes32`: data of the fetched entry |
+| 0x57 | CLIP_PART_END *(0.6+)* | sender → receiver | `id u64, index u32`: the fetched entry is complete |
+| 0x54 | CLIP_ANNOUNCE *(0.6+)* | both, transfer link only | same as CLIP_OFFER; no data follows. Files are available on request |
+| 0x55 | CLIP_FETCH *(0.6+)* | receiver → sender | `id u64, index u32`: send entry `index`, or everything as CLIP_OFFER/CHUNK/DONE when `index` = 0xFFFFFFFF |
+| 0x56 | CLIP_PART *(0.6+)* | sender → receiver | `id u64, index u32, data bytes32`: data of the fetched entry |
+| 0x57 | CLIP_PART_END *(0.6+)* | sender → receiver | `id u64, index u32`: the fetched entry is complete |
 
 Encodings: `str16` = u16 length + UTF-8 (max 256 bytes for names); `bytes16` = u16 length + bytes;
 `bytes32` = u32 length + bytes.
