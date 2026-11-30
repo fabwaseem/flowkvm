@@ -47,6 +47,11 @@ pub trait HookHandler: 'static {
         let _ = (code, up);
         false
     }
+    /// Another PC has control right now (capture backends that must grab input, like X11,
+    /// grab while this is true).
+    fn is_remote(&self) -> bool {
+        false
+    }
     /// Another thread called [`HookWaker::wake`]; process pending commands.
     fn on_wake(&mut self);
     /// Periodic tick (~100 ms) for housekeeping such as snapshots and timeouts.

@@ -19,7 +19,7 @@ const KEY_CAPSLOCK: u16 = 58;
 const KEY_NUMLOCK: u16 = 69;
 
 enum Backend {
-    X11(X11),
+    X11(Box<X11>),
     Uinput {
         keyboard: Device,
         pointer: Device,
@@ -83,7 +83,7 @@ impl Injector {
     pub fn new() -> Self {
         let backend = match session() {
             Session::X11 => match X11::connect() {
-                Some(x) => Backend::X11(x),
+                Some(x) => Backend::X11(Box::new(x)),
                 None => uinput_or_none(),
             },
             _ => uinput_or_none(),
@@ -329,4 +329,10 @@ fn read_lock_state() -> Option<u8> {
 /// on (the safe default for a keypad).
 pub fn lock_state() -> u8 {
     read_lock_state().unwrap_or(lock::NUM)
+}
+
+/// FlowKVM may create virtual input devices (needed on Wayland and without X11).
+pub fn uinput_writable() -> bool {
+    // SAFETY: access() only reads the path.
+    unsafe { libc::access(c"/dev/uinput".as_ptr(), libc::W_OK) == 0 }
 }
