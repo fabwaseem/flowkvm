@@ -69,6 +69,21 @@ pub struct HookStats {
     pub max_callback_us: u64,
 }
 
+/// Files offered on the clipboard whose bytes are fetched only when they are pasted
+/// ("virtual files"). The platform asks for one entry's data when an app reads it.
+pub trait VirtualSource: Send + Sync {
+    /// A reader over the data of entry `index` (a file, not a folder). Blocking.
+    fn open(&self, index: usize) -> Box<dyn std::io::Read + Send>;
+}
+
+/// One entry of a virtual file list: relative path with '/' separators, size, folder flag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualEntry {
+    pub path: String,
+    pub size: u64,
+    pub dir: bool,
+}
+
 /// What the clipboard holds, in the forms FlowKVM can move between PCs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClipboardContent {

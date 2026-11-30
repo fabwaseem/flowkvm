@@ -144,7 +144,8 @@ impl SysEventsThread {
                 let mut last_displays = enumerate_monitors();
                 let mut last_display_check = Instant::now();
                 while !st.load(Relaxed) {
-                    std::thread::sleep(Duration::from_millis(300));
+                    // The change counter is a cheap read: check often so copies sync at once.
+                    std::thread::sleep(Duration::from_millis(100));
                     let c = clipboard_change_count();
                     if c != last_clip {
                         last_clip = c;

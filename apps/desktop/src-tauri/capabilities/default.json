@@ -1,7 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: core events only; all engine access goes through FlowKVM commands.",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "description": "Main window and the transfer progress panel: core events only; all engine access goes through FlowKVM commands.",
+  "windows": [
+    "main",
+    "transfers"
+  ],
+  "permissions": [
+    "core:default"
+  ]
 }

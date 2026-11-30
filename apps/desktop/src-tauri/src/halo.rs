@@ -41,7 +41,7 @@ pub fn create(app: &AppHandle) {
             let _ = w.set_ignore_cursor_events(true);
             #[cfg(windows)]
             if let Ok(h) = w.hwnd() {
-                win::make_overlay(h.0 as isize);
+                make_tool_window(h.0 as isize, true);
             }
             // Some systems ignore an off-screen position at creation.
             let _ = w.set_position(PhysicalPosition::new(PARK.0, PARK.1));
@@ -83,9 +83,16 @@ pub fn flash(app: &AppHandle, x: i32, y: i32) {
     });
 }
 
+/// Keep a helper window out of Alt+Tab and from ever taking focus; `click_through` also lets
+/// clicks pass to what is below.
+#[cfg(windows)]
+pub fn make_tool_window(hwnd: isize, click_through: bool) {
+    win::make_overlay(hwnd, click_through);
+}
+
 #[cfg(windows)]
 mod win {
-    //! Win32 styles that keep the halo out of Alt+Tab and from ever taking focus.
+    //! Win32 styles that keep helper windows out of Alt+Tab and from ever taking focus.
     #[link(name = "user32")]
     extern "system" {
         fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
@@ -99,14 +106,15 @@ mod win {
     const SW_HIDE: i32 = 0;
     const SW_SHOWNOACTIVATE: i32 = 4;
 
-    pub fn make_overlay(hwnd: isize) {
+    pub fn make_overlay(hwnd: isize, click_through: bool) {
+        let through = if click_through { WS_EX_TRANSPARENT } else { 0 };
         // SAFETY: plain calls on a window this process owns.
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(
                 hwnd,
                 GWL_EXSTYLE,
-                ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | through,
             );
             // The window switcher reads the style when a window is shown.
             ShowWindow(hwnd, SW_HIDE);

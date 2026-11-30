@@ -322,3 +322,95 @@ async fn oversized_transfer_is_refused_by_the_receiver() {
     .unwrap();
     assert!(h.client_fake.rich.lock().is_none());
 }
+
+/// Files copied on one PC are only announced; nothing is sent until they are pasted on the
+/// other, and then each file streams on request, byte for byte. A newer copy makes the old
+/// one unavailable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_are_fetched_only_when_pasted() {
+    use flowkvm_input_windows::ClipboardContent;
+    use std::io::Read;
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    h.host_fake
+        .virtual_ok
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let src = std::env::temp_dir().join(format!("flowkvm-lazy-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(src.join("folder/sub")).unwrap();
+    let big: Vec<u8> = (0..2_500_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(src.join("folder/sub/big.bin"), &big).unwrap();
+    std::fs::write(src.join("folder/a.txt"), b"alpha").unwrap();
+
+    let t = h.client.transfers.clone();
+    let c = ClipboardContent::Files(vec![src.join("folder")]);
+    tokio::task::spawn_blocking(move || t.share_local(c))
+        .await
+        .unwrap();
+    wait_until("files offered on the host clipboard", T, || {
+        h.host_fake.virtual_files.lock().is_some()
+    })
+    .await
+    .unwrap();
+    // Nothing moved yet: no transfer shown on either side, no file list written.
+    assert!(
+        h.client.transfers.views().is_empty(),
+        "no data sent on copy"
+    );
+    assert!(h.host_fake.rich.lock().is_none());
+
+    let (entries, source) = h.host_fake.virtual_files.lock().clone().unwrap();
+    let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    assert!(paths.contains(&"folder") && paths.contains(&"folder/sub/big.bin"));
+    // "Paste": read every file through its stream, like Explorer does.
+    let got = tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for (i, e) in entries.iter().enumerate().filter(|(_, e)| !e.dir) {
+            let mut r = source.open(i);
+            let mut data = Vec::new();
+            r.read_to_end(&mut data).unwrap();
+            out.push((e.path.clone(), data));
+        }
+        out
+    })
+    .await
+    .unwrap();
+    let file = |p: &str| got.iter().find(|(n, _)| n == p).unwrap().1.clone();
+    assert_eq!(file("folder/sub/big.bin"), big);
+    assert_eq!(file("folder/a.txt"), b"alpha");
+    wait_until("both sides show the paste done", T, || {
+        let done = |v: Vec<crate::transfer::TransferView>| {
+            v.first()
+                .is_some_and(|v| v.state == crate::transfer::TransferState::Done)
+        };
+        done(h.client.transfers.views()) && done(h.host.transfers.views())
+    })
+    .await
+    .unwrap();
+
+    // Copy something else: the earlier files can no longer be fetched.
+    let (old_entries, old_source) = h.host_fake.virtual_files.lock().clone().unwrap();
+    std::fs::write(src.join("other.txt"), b"new").unwrap();
+    let t = h.client.transfers.clone();
+    let c = ClipboardContent::Files(vec![src.join("other.txt")]);
+    tokio::task::spawn_blocking(move || t.share_local(c))
+        .await
+        .unwrap();
+    wait_until("new copy offered", T, || {
+        h.host_fake
+            .virtual_files
+            .lock()
+            .as_ref()
+            .is_some_and(|(e, _)| e.len() == 1)
+    })
+    .await
+    .unwrap();
+    let idx = old_entries.iter().position(|e| !e.dir).unwrap();
+    let res = tokio::task::spawn_blocking(move || {
+        let mut d = Vec::new();
+        old_source.open(idx).read_to_end(&mut d)
+    })
+    .await
+    .unwrap();
+    assert!(res.is_err(), "superseded files must not be served");
+    let _ = std::fs::remove_dir_all(src);
+}

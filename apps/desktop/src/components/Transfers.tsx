@@ -29,7 +29,7 @@ export function TransferPanel({ status }: { status: StatusSnapshot | null }) {
   );
 }
 
-function TransferCard({ t, onClose }: { t: TransferView; onClose: () => void }) {
+export function TransferCard({ t, onClose }: { t: TransferView; onClose: () => void }) {
   const pct = t.total ? Math.min(100, Math.round((t.done / t.total) * 100)) : 0;
   const sending = t.direction === "send";
   const what = t.kind === "image" ? "picture" : `“${t.label}”`;
@@ -40,8 +40,12 @@ function TransferCard({ t, onClose }: { t: TransferView; onClose: () => void }) 
         : `Receiving ${what} from ${t.peer}`
       : t.state === "done"
         ? sending
-          ? `Sent to ${t.peer}`
-          : "Ready to paste"
+          ? t.on_paste
+            ? `Pasted on ${t.peer}`
+            : `Sent to ${t.peer}`
+          : t.on_paste
+            ? `Pasted from ${t.peer}`
+            : "Ready to paste"
         : t.state === "cancelled"
           ? sending
             ? `${t.peer} didn't take it`
@@ -53,7 +57,9 @@ function TransferCard({ t, onClose }: { t: TransferView; onClose: () => void }) 
       : t.state === "done"
         ? sending
           ? `${t.kind === "image" ? "Picture" : t.label} · ${size(t.total)}`
-          : `${t.kind === "image" ? "Picture" : t.label} from ${t.peer} · Ctrl+V to paste`
+          : t.on_paste
+            ? `${t.label} · ${size(t.total)}`
+            : `${t.kind === "image" ? "Picture" : t.label} from ${t.peer} · Ctrl+V to paste`
         : (t.error ?? (sending ? "Its clipboard settings or size limit refused it." : "The other PC cancelled it."));
   return (
     <div className="anim-toast pointer-events-auto rounded-[var(--radius-card)] bg-flyout p-3.5 shadow-flyout">
@@ -74,7 +80,7 @@ function TransferCard({ t, onClose }: { t: TransferView; onClose: () => void }) 
               <div className="h-full rounded-full bg-accent transition-[width] duration-150" style={{ width: `${pct}%` }} />
             </div>
           )}
-          {t.state === "done" && !sending && t.kind === "files" && (
+          {t.state === "done" && !sending && t.kind === "files" && !t.on_paste && (
             <Button size="compact" variant="subtle" className="mt-1.5 -ml-2.5" onClick={() => api.openReceivedDir()}>
               Show files
             </Button>

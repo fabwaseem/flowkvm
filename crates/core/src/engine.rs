@@ -748,6 +748,11 @@ impl Engine {
         Ok(())
     }
 
+    /// Recent picture/file transfers (newest first). Cheap: for the progress popup.
+    pub fn transfer_views(&self) -> Vec<crate::transfer::TransferView> {
+        self.inner.transfers.views()
+    }
+
     pub fn status(&self) -> StatusSnapshot {
         let i = &self.inner;
         let cfg = i.cfg.read().clone();
@@ -1597,7 +1602,9 @@ async fn schedule_clipboard(inner: Arc<Inner>) {
             None => return,
         }
     };
-    tokio::time::sleep(Duration::from_millis(debounce)).await;
+    // Let an app finish putting all its formats on the clipboard, but keep it near-instant:
+    // older settings files may hold a longer value.
+    tokio::time::sleep(Duration::from_millis(debounce.min(50))).await;
     let platform = inner.platform.clone();
     let i2 = inner.clone();
     let _ = tokio::task::spawn_blocking(move || {
