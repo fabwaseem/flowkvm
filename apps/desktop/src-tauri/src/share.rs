@@ -561,12 +561,16 @@ mod tests {
     #[test]
     fn visitor_os_from_user_agent() {
         let win = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0";
-        let mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15";
+        let mac =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15";
         let linux = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0";
         let android = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile";
         assert!(visitor_os(win) == VisitorOs::Windows);
         assert!(visitor_os(mac) == VisitorOs::Mac);
         assert!(visitor_os(linux) == VisitorOs::Linux);
-        assert!(visitor_os(android) == VisitorOs::Windows, "phones get the default page");
+        assert!(
+            visitor_os(android) == VisitorOs::Windows,
+            "phones get the default page"
+        );
     }
 }

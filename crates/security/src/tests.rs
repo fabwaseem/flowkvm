@@ -113,16 +113,16 @@ fn hex_roundtrip_and_session_ids() {
 #[test]
 fn secret_store_roundtrip() {
     let dir = std::env::temp_dir().join(format!("flowkvm-secret-{}", std::process::id()));
-    secret_store::init(&dir).unwrap();
+    let store = secret_store::SecretStore::open(&dir).unwrap();
     let secret = b"super secret pairing key material";
-    let blob = secret_store::protect(secret).unwrap();
+    let blob = store.protect(secret).unwrap();
     // DPAPI on Windows, ChaCha20-Poly1305 with a 0600 key file elsewhere: never in clear.
     assert!(
         !blob.windows(secret.len()).any(|w| w == secret),
         "must not be stored in clear"
     );
-    assert_eq!(secret_store::unprotect(&blob).unwrap(), secret);
-    assert!(secret_store::unprotect(b"garbage").is_err());
+    assert_eq!(store.unprotect(&blob).unwrap(), secret);
+    assert!(store.unprotect(b"garbage").is_err());
 }
 
 #[test]
@@ -136,4 +136,20 @@ fn derived_codes_and_security_numbers_are_stable_and_symmetric() {
     assert_eq!(security_number(&a, &b), security_number(&b, &a));
     assert_ne!(security_number(&a, &b), security_number(&a, &[3u8; 32]));
     assert_eq!(security_number(&a, &b).len(), 7);
+}
+
+/// Two data folders have two keys, and opening one never disturbs the other (the old design
+/// kept one key per process, so parallel stores swapped keys).
+#[cfg(not(windows))]
+#[test]
+fn secret_stores_are_independent() {
+    let base = std::env::temp_dir().join(format!("flowkvm-secret-pair-{}", std::process::id()));
+    let a = secret_store::SecretStore::open(&base.join("a")).unwrap();
+    let blob = a.protect(b"for a only").unwrap();
+    let b = secret_store::SecretStore::open(&base.join("b")).unwrap();
+    assert_eq!(a.unprotect(&blob).unwrap(), b"for a only");
+    assert!(b.unprotect(&blob).is_err());
+    let a2 = secret_store::SecretStore::open(&base.join("a")).unwrap();
+    assert_eq!(a2.unprotect(&blob).unwrap(), b"for a only");
+    let _ = std::fs::remove_dir_all(&base);
 }
