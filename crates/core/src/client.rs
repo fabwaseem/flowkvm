@@ -438,11 +438,14 @@ pub async fn run_session<R, W>(
                 Control::Topology(m) => {
                     w.push(&Message::ScreenTopology(m));
                 }
-                Control::Clipboard(text) => {
-                    w.push(&Message::ClipboardUpdate(ClipboardUpdate {
-                        format: 1,
-                        data: text.into_bytes(),
-                    }));
+                Control::Clipboard(text, html) => {
+                    let c = match html {
+                        Some(h) if wlive.peer_can(flowkvm_protocol::caps::RICH_TEXT) => {
+                            ClipboardUpdate::rich(&text, &h)
+                        }
+                        _ => ClipboardUpdate::text(text),
+                    };
+                    w.push(&Message::ClipboardUpdate(c));
                     hub.diag.clipboard_sent.inc();
                 }
                 Control::Disconnect(reason) => {
@@ -515,8 +518,8 @@ pub async fn run_session<R, W>(
                     )?;
                     rctx.hub.diag.clipboard_received.inc();
                     if rctx.cfg.read().clipboard.enabled {
-                        if let Ok(text) = String::from_utf8(c.data) {
-                            rctx.clipboard.apply_remote(&*rctx.platform, text);
+                        if let Some((text, html)) = c.parts() {
+                            rctx.clipboard.apply_remote(&*rctx.platform, text, html);
                         }
                     }
                 }

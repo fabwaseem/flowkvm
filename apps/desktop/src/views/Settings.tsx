@@ -8,7 +8,10 @@ import {
   Mouse01Icon,
   RefreshIcon,
   Shield01Icon,
+  SquareLock02Icon,
   Wifi01Icon,
+  FileZipIcon,
+  PinIcon,
 } from "@hugeicons/core-free-icons";
 import { useEffect, useState } from "react";
 import {
@@ -26,7 +29,7 @@ import {
   Toggle,
 } from "@/components/ui/fluent";
 import { ago, fmtBytes, ReleaseNotes, useUpdates } from "@/components/Updates";
-import { api, type StatusSnapshot } from "@/lib/api";
+import { api, errorText, type EdgeConfig, type StatusSnapshot } from "@/lib/api";
 import { useConfig, type Push } from "@/lib/hooks";
 import { useOs } from "@/lib/os";
 
@@ -87,7 +90,58 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         <SettingsCard icon={Mouse01Icon} title="Highlight the pointer" description="A brief ring shows where the pointer is when it arrives on this PC from another one">
           <Toggle checked={cfg.input.highlight_pointer} onChange={(v) => update((c) => (c.input.highlight_pointer = v))} label="Highlight the pointer" />
         </SettingsCard>
+        <SettingsCard
+          icon={KeyboardIcon}
+          title="Switch PCs with the keyboard"
+          description={
+            cfg.input.switch_modifiers
+              ? `${cfg.input.switch_modifiers}+1, ${cfg.input.switch_modifiers}+2, … jump straight to a PC, numbered left to right as they are arranged`
+              : "Off"
+          }
+        >
+          <Select
+            className="w-[160px]"
+            value={cfg.input.switch_modifiers}
+            onChange={(v) => update((c) => (c.input.switch_modifiers = v))}
+            options={[
+              { value: "Ctrl+Alt", label: "Ctrl+Alt+1…9" },
+              { value: "Ctrl+Shift", label: "Ctrl+Shift+1…9" },
+              { value: "Ctrl+Win", label: `${os === "macos" ? "Ctrl+Cmd" : "Ctrl+Win"}+1…9` },
+              { value: "Alt+Shift", label: "Alt+Shift+1…9" },
+              { value: "", label: "Off" },
+            ]}
+          />
+        </SettingsCard>
+        <Expander
+          icon={PinIcon}
+          title="Stay on this PC"
+          description={
+            status.auto_stay
+              ? "On while the full-screen app is in front"
+              : `Screen edges stop switching PCs (keyboard shortcuts still do)${cfg.input.stay_hotkey ? `. Shortcut: ${cfg.input.stay_hotkey}` : ""}`
+          }
+          header={<Toggle checked={status.stay} onChange={(v) => api.setStay(v).then(refresh)} label="Stay on this PC" />}
+        >
+          <SubRow title="Shortcut" description="Turns it on and off from anywhere. Leave empty for none.">
+            <CommitText value={cfg.input.stay_hotkey} className="w-[200px] font-mono" placeholder="None" onCommit={(v) => update((c) => (c.input.stay_hotkey = v))} />
+          </SubRow>
+          {os === "windows" && (
+            <SubRow title="While a full-screen app is in front" description="Games, videos and presentations keep the pointer on this PC">
+              <Toggle
+                checked={cfg.input.stay_in_fullscreen}
+                onChange={(v) => update((c) => (c.input.stay_in_fullscreen = v))}
+                label="Stay during full-screen apps"
+              />
+            </SubRow>
+          )}
+        </Expander>
+        <SettingsCard icon={SquareLock02Icon} title="Lock together" description="Locking this PC locks the connected PCs too, and the other way round">
+          <Toggle checked={cfg.input.lock_together} onChange={(v) => update((c) => (c.input.lock_together = v))} label="Lock together" />
+        </SettingsCard>
         <Expander icon={Mouse01Icon} title="Screen edge switching" description="When the pointer crosses to another PC">
+          <SubRow title="To cross to another PC" description="Fewer accidental switches. Each PC can have its own rule under Devices.">
+            <EdgeRule value={cfg.input.edge} onChange={(e) => update((c) => (c.input.edge = e))} />
+          </SubRow>
           <SubRow title="Don't switch while a mouse button is held" description="Stops drags and window moves from crossing over by accident">
             <Toggle checked={cfg.input.lock_while_button_held} onChange={(v) => update((c) => (c.input.lock_while_button_held = v))} label="Lock while button held" />
           </SubRow>
@@ -140,14 +194,47 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
               onCommit={(v) => update((c) => (c.clipboard.max_transfer_mb = v))}
             />
           </SubRow>
+          <SubRow title="Keep text formatting" description="Bold, links and tables copied from a browser or Word keep their look. Needs FlowKVM 0.7 on both PCs.">
+            <Toggle
+              checked={cfg.clipboard.rich_text}
+              disabled={!cfg.clipboard.enabled}
+              onChange={(v) => update((c) => (c.clipboard.rich_text = v))}
+              label="Keep text formatting"
+            />
+          </SubRow>
           <SubRow title="Largest text">
             <NumberBox value={Math.round(cfg.clipboard.max_bytes / 1024)} min={1} max={1023} suffix="KB" onCommit={(v) => update((c) => (c.clipboard.max_bytes = v * 1024))} />
           </SubRow>
-          <SubRow title="Received files" description="Kept in a temporary folder until newer copies replace them. Paste moves a copy wherever you want it.">
-            <Button onClick={() => api.openReceivedDir()}>
-              <Ico icon={FolderOpenIcon} size={16} /> Open folder
-            </Button>
+          <SubRow
+            title="Received files"
+            description={
+              cfg.clipboard.save_to
+                ? `Saved in ${cfg.clipboard.save_to}`
+                : "Pasted where you paste them. Files sent with “Send to” go to Downloads."
+            }
+          >
+            <div className="flex gap-2">
+              <Button
+                onClick={() =>
+                  api
+                    .pickFolder()
+                    .then((f) => f && update((c) => (c.clipboard.save_to = f)))
+                    .catch((e) => push("error", `Couldn't choose a folder: ${errorText(e)}`))
+                }
+              >
+                Choose folder…
+              </Button>
+              {cfg.clipboard.save_to && <Button onClick={() => update((c) => (c.clipboard.save_to = ""))}>Reset</Button>}
+              <Button onClick={() => api.openReceivedDir()} aria-label="Open the received files folder">
+                <Ico icon={FolderOpenIcon} size={16} />
+              </Button>
+            </div>
           </SubRow>
+          {os === "windows" && (
+            <SubRow title="“Send to” in Explorer" description="Right-click files → Send to → FlowKVM (other PC) sends them straight to the connected PC">
+              <Toggle checked={cfg.app.send_to_menu} onChange={(v) => update((c) => (c.app.send_to_menu = v))} label="Send to menu" />
+            </SubRow>
+          )}
         </Expander>
       </Stack>
 
@@ -215,9 +302,67 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
               <Ico icon={FolderOpenIcon} size={16} /> Open folder
             </Button>
           </SubRow>
+          <SubRow title="Diagnostics for a bug report" description="Logs, settings (no keys) and connection statistics in one zip, saved in Downloads">
+            <DiagnosticsButton push={push} />
+          </SubRow>
           <SubRow title="Downloads and release notes" description="github.com/fabwaseem/flowkvm" />
         </Expander>
       </Stack>
+    </div>
+  );
+}
+
+/** A one-click zip of logs and settings for bug reports. */
+export function DiagnosticsButton({ push }: { push: Push }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        api
+          .diagnosticsBundle()
+          .then((p) => push("success", `Diagnostics saved: ${p}`))
+          .catch((e) => push("error", `Couldn't save diagnostics: ${errorText(e)}`))
+          .finally(() => setBusy(false));
+      }}
+    >
+      {busy ? <ProgressRing /> : <Ico icon={FileZipIcon} size={16} />} Save diagnostics
+    </Button>
+  );
+}
+
+/** What it takes to cross an edge: instantly, a push, a short rest, or a held key. */
+export function EdgeRule({ value, onChange }: { value: EdgeConfig; onChange: (e: EdgeConfig) => void }) {
+  const set = (p: Partial<EdgeConfig>) => onChange({ ...value, ...p });
+  return (
+    <div className="flex items-center gap-2">
+      <Select
+        className="w-[170px]"
+        value={value.mode}
+        onChange={(v) => set({ mode: v as EdgeConfig["mode"] })}
+        options={[
+          { value: "instant", label: "Just reach the edge" },
+          { value: "push", label: "Push past the edge" },
+          { value: "dwell", label: "Rest at the edge" },
+          { value: "modifier", label: "Hold a key" },
+        ]}
+      />
+      {value.mode === "push" && <NumberBox value={value.push_px} min={10} max={2000} suffix="px" onCommit={(v) => set({ push_px: v })} />}
+      {value.mode === "dwell" && <NumberBox value={value.dwell_ms} min={50} max={3000} suffix="ms" onCommit={(v) => set({ dwell_ms: v })} />}
+      {value.mode === "modifier" && (
+        <Select
+          className="w-[110px]"
+          value={value.modifier}
+          onChange={(v) => set({ modifier: v as EdgeConfig["modifier"] })}
+          options={[
+            { value: "ctrl", label: "Ctrl" },
+            { value: "alt", label: "Alt" },
+            { value: "shift", label: "Shift" },
+            { value: "win", label: "Win / Cmd" },
+          ]}
+        />
+      )}
     </div>
   );
 }

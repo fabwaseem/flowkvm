@@ -217,6 +217,11 @@ pub struct ClipboardConfig {
     pub files: bool,
     /// Largest picture or set of files sent or accepted, in megabytes.
     pub max_transfer_mb: u64,
+    /// Folder for received files; empty: kept aside for pasting (files sent with "Send to
+    /// PC" then go to Downloads).
+    pub save_to: String,
+    /// Keep formatting (HTML, rich text) when text is shared.
+    pub rich_text: bool,
 }
 
 impl Default for ClipboardConfig {
@@ -228,6 +233,8 @@ impl Default for ClipboardConfig {
             images: true,
             files: true,
             max_transfer_mb: 1024,
+            save_to: String::new(),
+            rich_text: true,
         }
     }
 }
@@ -240,6 +247,8 @@ pub struct AppConfig {
     pub log_level: String,
     /// Check GitHub Releases for signed updates in the background.
     pub auto_check_updates: bool,
+    /// "FlowKVM (other PC)" in Explorer's Send to menu.
+    pub send_to_menu: bool,
 }
 
 impl Default for AppConfig {
@@ -249,6 +258,7 @@ impl Default for AppConfig {
             minimize_to_tray: true,
             log_level: "info".into(),
             auto_check_updates: true,
+            send_to_menu: true,
         }
     }
 }

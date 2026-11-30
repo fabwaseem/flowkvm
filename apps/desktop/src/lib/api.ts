@@ -58,6 +58,15 @@ export interface SessionView {
   peer_detail: string;
   /** Can swap host and client with this PC in one click (0.5+). */
   can_swap: boolean;
+  /** Battery and Wi-Fi signal the peer reported (0.7+). */
+  device: DeviceStatus | null;
+}
+
+/** Battery (0-100, null without one) and Wi-Fi signal (0-100, null when not on Wi-Fi). */
+export interface DeviceStatus {
+  battery: number | null;
+  charging: boolean;
+  wifi: number | null;
 }
 
 export type PeerOs = "unknown" | "windows" | "macos" | "linux";
@@ -165,6 +174,15 @@ export interface StatusSnapshot {
   received_dir: string;
   /** Paired PCs whose connection was ended on purpose and that are not back yet. */
   disconnected_peers: string[];
+  /** "Stay on this PC": edges don't switch PCs. */
+  stay: boolean;
+  /** A full-screen app keeps the pointer on this PC right now. */
+  auto_stay: boolean;
+  /** PCs in hotkey order (1, 2, …): ids, "" for this PC. Only on the PC that shares. */
+  switch_order: string[];
+  /** Paired PCs that can be woken from sleep. */
+  wakeable: string[];
+  local_device: DeviceStatus;
 }
 
 /** A picture or set of files moving between PCs (crates/core/src/transfer.rs). */
@@ -255,6 +273,12 @@ export interface Config {
     mouse_mode: "absolute" | "relative";
     ctrl_cmd_swap: "auto" | "always" | "never";
     highlight_pointer: boolean;
+    switch_modifiers: string;
+    stay_hotkey: string;
+    stay_in_fullscreen: boolean;
+    edge: EdgeConfig;
+    per_pc: PcSettings[];
+    lock_together: boolean;
   };
   clipboard: {
     enabled: boolean;
@@ -263,18 +287,39 @@ export interface Config {
     images: boolean;
     files: boolean;
     max_transfer_mb: number;
+    save_to: string;
+    rich_text: boolean;
   };
   app: {
     start_with_windows: boolean;
     minimize_to_tray: boolean;
     log_level: string;
     auto_check_updates: boolean;
+    send_to_menu: boolean;
   };
   layout: {
     machines: { machine_id: string; x: number; y: number; monitors: MonitorInfo[] }[];
     disabled_edges: DisabledEdge[];
     cross_gaps: boolean;
   };
+}
+
+export type EdgeMode = "instant" | "push" | "dwell" | "modifier";
+
+export interface EdgeConfig {
+  mode: EdgeMode;
+  push_px: number;
+  dwell_ms: number;
+  modifier: "ctrl" | "alt" | "shift" | "win";
+}
+
+export interface PcSettings {
+  machine_id: string;
+  /** Its own edge rule; absent = the general one. */
+  edge?: EdgeConfig | null;
+  pointer_speed: number;
+  scroll_speed: number;
+  invert_scroll: boolean;
 }
 
 export interface DisabledEdge {
@@ -387,6 +432,11 @@ export const api = {
   checkUpdate: () => invoke<UpdateState>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
   appVersion: () => invoke<string>("app_version"),
+  setStay: (on: boolean) => invoke<void>("set_stay", { on }),
+  switchTo: (machineId: string) => invoke<void>("switch_to", { machineId }),
+  wakePc: (machineId: string) => invoke<void>("wake_pc", { machineId }),
+  diagnosticsBundle: () => invoke<string>("diagnostics_bundle"),
+  pickFolder: () => invoke<string | null>("pick_folder"),
 };
 
 export function errorText(e: unknown): string {

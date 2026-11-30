@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 /// Non-input messages for a session writer task.
 #[derive(Debug, Clone)]
 pub enum Control {
-    Clipboard(String),
+    /// Clipboard text, with its HTML formatting when there is some.
+    Clipboard(String, Option<String>),
     Topology(Vec<MonitorInfo>),
     /// Client: acknowledge a heartbeat carrying this timestamp.
     Ack(u64),
@@ -55,12 +56,20 @@ fn hash(s: &str) -> u64 {
 }
 
 impl ClipboardSync {
-    pub fn apply_remote(&self, platform: &dyn Platform, text: String) {
+    pub fn apply_remote(&self, platform: &dyn Platform, text: String, html: Option<String>) {
         let h = hash(&text);
         if self.last_hash.swap(h, Relaxed) == h {
             return;
         }
-        platform.clipboard_write(text);
+        match html {
+            Some(html) => {
+                platform.clipboard_write_content(flowkvm_input_windows::ClipboardContent::Html {
+                    text,
+                    html,
+                })
+            }
+            None => platform.clipboard_write(text),
+        }
     }
 
     /// Read the local clipboard after a change; returns text to send if it is new.
@@ -94,7 +103,7 @@ mod tests {
         *p.clipboard.lock() = Some("hello".into());
         assert_eq!(s.local_changed(&p, 100).as_deref(), Some("hello"));
         assert!(s.local_changed(&p, 100).is_none(), "same text not resent");
-        s.apply_remote(&p, "from peer".into());
+        s.apply_remote(&p, "from peer".into(), None);
         assert_eq!(p.clipboard.lock().as_deref(), Some("from peer"));
         // Windows then reports a clipboard change for the text we wrote: must not echo back.
         assert!(s.local_changed(&p, 100).is_none());

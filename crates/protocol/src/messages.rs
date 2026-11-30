@@ -266,6 +266,8 @@ pub mod caps {
     pub const DEVICE_STATUS: u32 = 64;
     /// Understands [`crate::Message::LockScreen`] (locking one PC locks the others).
     pub const LOCK_SCREEN: u32 = 128;
+    /// Understands clipboard text with HTML formatting (ClipboardUpdate format 2).
+    pub const RICH_TEXT: u32 = 256;
 }
 
 /// Most network adapters listed in a [`DeviceStatus`].
@@ -323,9 +325,41 @@ pub struct MonitorInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardUpdate {
-    /// 1 = UTF-8 text.
+    /// 1 = UTF-8 text. 2 = text with HTML formatting (peers announcing
+    /// [`caps::RICH_TEXT`]): `u32` text length, the text, then the HTML.
     pub format: u8,
     pub data: Vec<u8>,
+}
+
+impl ClipboardUpdate {
+    pub fn text(text: String) -> Self {
+        Self {
+            format: 1,
+            data: text.into_bytes(),
+        }
+    }
+
+    pub fn rich(text: &str, html: &str) -> Self {
+        let mut data = Vec::with_capacity(4 + text.len() + html.len());
+        data.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        data.extend_from_slice(text.as_bytes());
+        data.extend_from_slice(html.as_bytes());
+        Self { format: 2, data }
+    }
+
+    /// The text and, for format 2, the HTML.
+    pub fn parts(&self) -> Option<(String, Option<String>)> {
+        match self.format {
+            1 => Some((String::from_utf8(self.data.clone()).ok()?, None)),
+            2 => {
+                let n = u32::from_le_bytes(self.data.get(..4)?.try_into().ok()?) as usize;
+                let text = std::str::from_utf8(self.data.get(4..4usize.checked_add(n)?)?).ok()?;
+                let html = std::str::from_utf8(self.data.get(4 + n..)?).ok()?;
+                Some((text.to_string(), Some(html.to_string())))
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -863,17 +897,18 @@ impl Message {
             }
             MessageType::ClipboardUpdate => {
                 let format = r.u8()?;
-                if format != 1 {
+                if format != 1 && format != 2 {
                     return Err(ProtocolError::InvalidField("clipboard format"));
                 }
                 let data = r.bytes32(MAX_CLIPBOARD_BYTES)?;
-                if std::str::from_utf8(data).is_err() {
-                    return Err(ProtocolError::InvalidUtf8);
-                }
-                Message::ClipboardUpdate(ClipboardUpdate {
+                let c = ClipboardUpdate {
                     format,
                     data: data.to_vec(),
-                })
+                };
+                if c.parts().is_none() {
+                    return Err(ProtocolError::InvalidUtf8);
+                }
+                Message::ClipboardUpdate(c)
             }
             MessageType::ReleaseAll => Message::ReleaseAll,
             MessageType::SwapRoles => Message::SwapRoles,
