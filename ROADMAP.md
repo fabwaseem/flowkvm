@@ -42,10 +42,10 @@ per-OS designs, risks and costs. Parked until Windows features above are in.
 | Phase | Scope | Effort |
 |---|---|---|
 | 0. Protocol 2 ✅ (done) | Keys by physical position (USB HID codes), lock-key state sync, logical coordinates with scale, scroll normalisation, per-PC Ctrl↔Cmd mapping, capability exchange; built and tested on Windows first | M |
-| 1. macOS receives input | Event injection, displays, clipboard, sleep/lock, permission onboarding, Local Network handling, signed + notarized builds (needs the $99/yr Apple Developer Program) | L |
-| 2. macOS shares input | Event tap with watchdog, cursor freeze, Secure Input detection | L |
-| 3. Linux receives input | Backend probing; libei via the RemoteDesktop portal (GNOME, KDE), XTest (X11), uinput fallback; AppImage + .deb | L |
-| 4. Linux shares input | InputCapture portal + libei (GNOME 46+, KDE 6.1+), X11 grabs, layer-shell (Sway/Hyprland, experimental) | L |
+| 1. macOS receives input ✅ (built, in testing) | Event injection, displays, clipboard, sleep/lock, permission onboarding, Local Network handling, signed + notarized builds (needs the $99/yr Apple Developer Program) | L |
+| 2. macOS shares input ✅ (built, in testing) | Event tap with watchdog, cursor freeze, Secure Input detection | L |
+| 3. Linux receives input ✅ (X11 + uinput; libei later) | Backend probing; libei via the RemoteDesktop portal (GNOME, KDE), XTest (X11), uinput fallback; AppImage + .deb | L |
+| 4. Linux shares input ◐ (X11 done; Wayland portal next) | InputCapture portal + libei (GNOME 46+, KDE 6.1+), X11 grabs, layer-shell (Sway/Hyprland, experimental) | L |
 | 5. Cross-OS polish | "Add a PC" serves the right installer per OS, per-backend diagnostics, support matrix in the README | M |
 
 ## Later / ideas

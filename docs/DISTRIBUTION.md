@@ -73,6 +73,21 @@ human review for new packages. The first one can take a few days. Users install 
    `fabwaseem/flowkvm`. New releases are copied automatically from then on. Releases published
    before you enable it need the one-time import.
 
+## macOS signing and notarization
+
+Mac builds are ad-hoc signed until these repository secrets exist; then every release is signed
+with your Developer ID and notarized by Apple (no "unidentified developer" warning, and
+Accessibility / Input Monitoring permissions survive updates):
+
+| Secret | What it is |
+|---|---|
+| `APPLE_CERTIFICATE` | Your **Developer ID Application** certificate exported from Keychain Access as `.p12`, then base64-encoded (`base64 -i cert.p12 \| pbcopy`) |
+| `APPLE_CERTIFICATE_PASSWORD` | The password you set when exporting the `.p12` |
+| `APPLE_SIGNING_IDENTITY` | The certificate name, e.g. `Developer ID Application: Anjum Labs (TEAMID1234)` |
+| `APPLE_ID` | Your Apple Account email |
+| `APPLE_PASSWORD` | An app-specific password from account.apple.com → Sign-In and Security |
+| `APPLE_TEAM_ID` | Your 10-character Team ID (developer.apple.com → Membership) |
+
 ## Microsoft Store
 
 The Store accepts the existing EXE installer, but only if it is **Authenticode-signed** with a
