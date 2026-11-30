@@ -86,6 +86,10 @@ pub trait Platform: Send + Sync {
     fn idle_ms(&self) -> Option<u64> {
         None
     }
+    /// Name of the connected Wi-Fi network, if any.
+    fn wifi_name(&self) -> Option<String> {
+        None
+    }
     /// What this PC can do right now ([`flowkvm_protocol::caps`] bits) and, if something is
     /// missing, why (shown on the other PC). Permissions can change at runtime.
     fn capabilities(&self) -> (u32, String) {
@@ -314,6 +318,7 @@ mod native {
                 charging: p.is_some_and(|p| p.charging),
                 wifi: w::wifi_signal(),
                 macs: w::mac_addresses(),
+                idle_s: w::idle_ms().map(|ms| (ms / 1000).min(60_000) as u16),
             }
         }
         fn lock_screen(&self) -> bool {
@@ -327,6 +332,9 @@ mod native {
         }
         fn idle_ms(&self) -> Option<u64> {
             w::idle_ms()
+        }
+        fn wifi_name(&self) -> Option<String> {
+            w::wifi_name()
         }
         fn start_system_events(&self, cb: SysEventCallback) -> Result<(), String> {
             let t = w::SysEventsThread::spawn(Box::new(cb)).map_err(|e| e.to_string())?;

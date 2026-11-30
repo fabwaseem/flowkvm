@@ -61,7 +61,7 @@ pub(crate) fn run(app: &AppHandle, args: &[String]) -> bool {
     true
 }
 
-fn switch(s: &AppState, target: &str) -> Result<(), String> {
+pub(crate) fn switch(s: &AppState, target: &str) -> Result<(), String> {
     let st = s.engine.status();
     let t = target.trim();
     if t.eq_ignore_ascii_case("this") || t.eq_ignore_ascii_case("home") {
@@ -88,7 +88,7 @@ fn find_connected(s: &AppState, name: &str) -> Result<String, String> {
 }
 
 /// A paired PC by name (case-insensitive) or hex id.
-fn find_peer(s: &AppState, name: &str) -> Result<String, String> {
+pub(crate) fn find_peer(s: &AppState, name: &str) -> Result<String, String> {
     let st = s.engine.status();
     st.peers
         .iter()

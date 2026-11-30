@@ -48,6 +48,16 @@ pub fn parse_wireless(s: &str) -> Option<u8> {
         .max()
 }
 
+/// Name of the connected Wi-Fi network.
+pub fn wifi_name() -> Option<String> {
+    let out = std::process::Command::new("iwgetid")
+        .arg("-r")
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !s.is_empty()).then_some(s)
+}
+
 /// Signal quality (0-100) of the connected Wi-Fi network; `None` when not on Wi-Fi.
 pub fn wifi_signal() -> Option<u8> {
     parse_wireless(&fs::read_to_string("/proc/net/wireless").ok()?)

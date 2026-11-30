@@ -205,7 +205,7 @@ impl MessageType {
             LockState => LengthRule::Exact(1),
             PeerInfo => LengthRule::Max(1 + 4 + 2 + MAX_NAME_BYTES as u32),
             SwapRoles => LengthRule::Exact(0),
-            DeviceStatus => LengthRule::Max(4 + 6 * crate::MAX_MACS as u32),
+            DeviceStatus => LengthRule::Max(6 + 6 * crate::MAX_MACS as u32),
             LockScreen => LengthRule::Exact(0),
             Heartbeat => LengthRule::Exact(8),
             HeartbeatAck => LengthRule::Exact(8 + ClientStats::ENCODED_LEN as u32),

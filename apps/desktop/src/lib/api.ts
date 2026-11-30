@@ -67,6 +67,8 @@ export interface DeviceStatus {
   battery: number | null;
   charging: boolean;
   wifi: number | null;
+  /** Seconds since its keyboard or mouse was last used. */
+  idle_s: number | null;
 }
 
 export type PeerOs = "unknown" | "windows" | "macos" | "linux";
@@ -281,6 +283,7 @@ export interface Config {
     per_pc: PcSettings[];
     lock_together: boolean;
     follow_touch: boolean;
+    keep_awake_together: boolean;
   };
   clipboard: {
     enabled: boolean;
@@ -298,12 +301,16 @@ export interface Config {
     log_level: string;
     auto_check_updates: boolean;
     send_to_menu: boolean;
+    local_api: boolean;
+    local_api_port: number;
   };
   layout: {
     machines: { machine_id: string; x: number; y: number; monitors: MonitorInfo[] }[];
     disabled_edges: DisabledEdge[];
     cross_gaps: boolean;
   };
+  profiles: { auto: boolean; list: { name: string; network: string }[] };
+  hooks: { event: string; command: string }[];
 }
 
 export type EdgeMode = "instant" | "push" | "dwell" | "modifier";
@@ -439,6 +446,10 @@ export const api = {
   wakePc: (machineId: string) => invoke<void>("wake_pc", { machineId }),
   diagnosticsBundle: () => invoke<string>("diagnostics_bundle"),
   pickFolder: () => invoke<string | null>("pick_folder"),
+  saveProfile: (name: string) => invoke<void>("save_profile", { name }),
+  deleteProfile: (name: string) => invoke<void>("delete_profile", { name }),
+  applyProfile: (name: string) => invoke<void>("apply_profile", { name }),
+  currentNetwork: () => invoke<string>("current_network"),
 };
 
 export function errorText(e: unknown): string {
