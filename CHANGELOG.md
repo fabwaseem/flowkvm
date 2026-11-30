@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-11-30
+
+### Fixed
+- macOS: FlowKVM quit at launch. Its data folder was relative to the folder it was started in,
+  which is the read-only `/` for apps opened from Finder. Data now lives in
+  `~/Library/Application Support/FlowKVM` on macOS and `~/.config/flowkvm` on Linux.
+- If FlowKVM can't start, it now says why (and where its data folder is) instead of crashing.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

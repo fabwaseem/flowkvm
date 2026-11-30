@@ -286,6 +286,73 @@ fn apply_backdrop(app: &AppHandle) -> bool {
     }
 }
 
+/// The engine could not start: show why, then quit.
+fn startup_failed(app: &AppHandle, error: &str) {
+    let message = format!(
+        "{error}\n\nData folder: {}",
+        flowkvm_core::config::default_home().display()
+    );
+    eprintln!("FlowKVM could not start: {message}");
+    let app = app.clone();
+    // The system's own alert, shown from a helper process so the event loop keeps running;
+    // the message travels as an argument or environment variable, never inside a script.
+    std::thread::spawn(move || {
+        native_alert("FlowKVM could not start", &message);
+        app.exit(1);
+    });
+}
+
+fn native_alert(title: &str, message: &str) {
+    use std::process::Command;
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("osascript")
+        .args([
+            "-e",
+            "on run argv",
+            "-e",
+            "display alert (item 1 of argv) message (item 2 of argv) as critical",
+            "-e",
+            "end run",
+            title,
+            message,
+        ])
+        .status();
+    #[cfg(target_os = "linux")]
+    {
+        let zenity = Command::new("zenity")
+            .args([
+                "--error",
+                "--no-markup",
+                "--title",
+                title,
+                "--text",
+                message,
+            ])
+            .status();
+        if zenity.is_err() {
+            let _ = Command::new("kdialog")
+                .args(["--title", title, "--error", message])
+                .status();
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Add-Type -AssemblyName PresentationFramework; \
+                 [System.Windows.MessageBox]::Show($env:FLOWKVM_MSG, $env:FLOWKVM_TITLE, 'OK', 'Error') | Out-Null",
+            ])
+            .env("FLOWKVM_MSG", message)
+            .env("FLOWKVM_TITLE", title)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -334,10 +401,15 @@ pub fn run() {
             Some(vec!["--minimized"]),
         ))
         .setup(move |app| {
-            let engine = Arc::new(
-                Engine::start(EngineOptions::native(None))
-                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?,
-            );
+            let engine = match Engine::start(EngineOptions::native(None)) {
+                Ok(e) => Arc::new(e),
+                Err(e) => {
+                    // Tell the user and quit cleanly. Returning the error would make Tauri
+                    // abort with a crash report and no explanation.
+                    startup_failed(app.handle(), &e);
+                    return Ok(());
+                }
+            };
 
             let mica = apply_backdrop(app.handle());
 
@@ -494,7 +566,9 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let s = window.state::<AppState>();
+                let Some(s) = window.try_state::<AppState>() else {
+                    return; // the engine never started: let the window close
+                };
                 if s.engine.config().app.minimize_to_tray {
                     // Hide instead of quitting: the engine must keep running.
                     api.prevent_close();

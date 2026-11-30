@@ -239,20 +239,79 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// Application data directory: `%FLOWKVM_HOME%` or `%APPDATA%\FlowKVM`.
+/// Application data directory (config, identity, pairings, logs):
+///
+/// * `$FLOWKVM_HOME` if set (tests, side-by-side development copies);
+/// * Windows: `%APPDATA%\FlowKVM`;
+/// * macOS: `~/Library/Application Support/FlowKVM`;
+/// * Linux: `$XDG_CONFIG_HOME/flowkvm`, or `~/.config/flowkvm`.
+///
+/// Never relative to the working directory: apps started from Finder or a desktop launcher run
+/// in `/`, which is read-only.
 pub fn default_home() -> PathBuf {
-    if let Ok(h) = std::env::var("FLOWKVM_HOME") {
-        return PathBuf::from(h);
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    if let Some(h) = env("FLOWKVM_HOME") {
+        return h;
     }
-    if let Ok(a) = std::env::var("APPDATA") {
-        return PathBuf::from(a).join("FlowKVM");
+    home_for(&env)
+}
+
+fn home_for(env: &dyn Fn(&str) -> Option<PathBuf>) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(a) = env("APPDATA") {
+        return a.join("FlowKVM");
     }
-    PathBuf::from(".flowkvm")
+    #[cfg(target_os = "macos")]
+    if let Some(h) = env("HOME") {
+        return h
+            .join("Library")
+            .join("Application Support")
+            .join("FlowKVM");
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(x) = env("XDG_CONFIG_HOME").filter(|p| p.is_absolute()) {
+            return x.join("flowkvm");
+        }
+        if let Some(h) = env("HOME") {
+            return h.join(".config").join("flowkvm");
+        }
+    }
+    // No usable environment: a folder in the temp directory still beats a relative path.
+    let _ = env;
+    std::env::temp_dir().join("FlowKVM")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_is_absolute_and_per_os() {
+        let env = |k: &str| match k {
+            "APPDATA" => Some(PathBuf::from("C:/Users/u/AppData/Roaming")),
+            "HOME" => Some(PathBuf::from("/home/u")),
+            _ => None,
+        };
+        let h = home_for(&env);
+        #[cfg(windows)]
+        assert_eq!(
+            h,
+            PathBuf::from("C:/Users/u/AppData/Roaming").join("FlowKVM")
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            h,
+            PathBuf::from("/home/u/Library/Application Support/FlowKVM")
+        );
+        #[cfg(all(unix, not(target_os = "macos")))]
+        assert_eq!(h, PathBuf::from("/home/u/.config/flowkvm"));
+        assert!(home_for(&|_| None).is_absolute());
+    }
 
     #[test]
     fn default_roundtrips_and_validates() {
