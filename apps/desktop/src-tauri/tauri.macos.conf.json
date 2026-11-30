@@ -11,8 +11,5 @@
       "signingIdentity": "-",
       "hardenedRuntime": true
     }
-  },
-  "app": {
-    "macOSPrivateApi": true
   }
 }
