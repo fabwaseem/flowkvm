@@ -122,8 +122,38 @@ pub fn parse_host_address(s: &str, default_port: u16) -> Option<SocketAddr> {
     if let Ok(ip) = s.parse::<std::net::IpAddr>() {
         return Some(SocketAddr::new(ip, port));
     }
-    // Host name (resolved synchronously; only called from the connection manager).
-    (s, port).to_socket_addrs().ok()?.next()
+    // Host name, optionally with a port ("desk.tailnet.ts.net:47800"); resolved synchronously,
+    // only from the connection manager.
+    let (name, port) = match s.rsplit_once(':') {
+        Some((n, p)) if !n.contains(':') && p.parse::<u16>().is_ok() => {
+            (n, p.parse().unwrap_or(port))
+        }
+        _ => (s, port),
+    };
+    (name, port).to_socket_addrs().ok()?.next()
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::parse_host_address;
+
+    #[test]
+    fn addresses_with_and_without_ports() {
+        assert_eq!(parse_host_address("10.0.0.5", 47800).unwrap().port(), 47800);
+        assert_eq!(
+            parse_host_address("10.0.0.5:9000", 47800).unwrap().port(),
+            9000
+        );
+        assert_eq!(
+            parse_host_address("localhost:9001", 47800).unwrap().port(),
+            9001
+        );
+        assert_eq!(
+            parse_host_address("localhost", 47800).unwrap().port(),
+            47800
+        );
+        assert!(parse_host_address("", 47800).is_none());
+    }
 }
 
 /// Connection manager. Runs until aborted.

@@ -296,7 +296,8 @@ function ManualConnect({ status, refresh, push }: { status: StatusSnapshot; refr
     <Expander icon={Link04Icon} title="Connect manually" description="When PCs can't find each other automatically (VPNs, guest or segmented networks)">
       <div className="space-y-4 px-[52px] py-4">
         <InfoBar severity="info">
-          On the PC whose keyboard and mouse you want to use, show a code. On the other PC, enter that PC's address and the code.
+          On the PC whose keyboard and mouse you want to use, show a code. On the other PC, enter that PC's address and the code. Works across networks too: put both PCs on
+          a private network such as Tailscale or WireGuard (or forward TCP port 47800) and enter the other PC's name or address, e.g. desk.tailnet.ts.net.
         </InfoBar>
         <div className="grid grid-cols-2 gap-6">
           <div className="space-y-3">
@@ -322,7 +323,7 @@ function ManualConnect({ status, refresh, push }: { status: StatusSnapshot; refr
           </div>
           <div className="space-y-3">
             <div className="text-body-strong">Use another PC's keyboard and mouse</div>
-            <TextBox placeholder="Address of the other PC, e.g. 192.168.1.20" value={address} onChange={(e) => setAddress(e.target.value)} />
+            <TextBox placeholder="Address or name, e.g. 192.168.1.20 or desk.tailnet.ts.net" value={address} onChange={(e) => setAddress(e.target.value)} />
             <CodeInput value={code} onChange={setCode} />
             <Button variant="accent" onClick={join} disabled={busy || code.length !== 8}>
               {busy ? <ProgressRing size={16} /> : "Connect"}

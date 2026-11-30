@@ -2,6 +2,7 @@ import {
   ArrowDataTransferHorizontalIcon,
   CommandLineIcon,
   ComputerIcon,
+  SmartPhone01Icon,
   Copy01Icon,
   Download04Icon,
   FolderOpenIcon,
@@ -20,6 +21,7 @@ import {
   Button,
   Expander,
   Ico,
+  InfoBar,
   NumberBox,
   ProgressRing,
   SectionTitle,
@@ -48,6 +50,11 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
 
   return (
     <div>
+      {status.managed.length > 0 && (
+        <InfoBar severity="info" title="Some settings are managed by your organization" className="mb-4">
+          {status.managed.join(", ")}. Changes to them don't stick.
+        </InfoBar>
+      )}
       <UpdatesSection autoCheck={cfg.app.auto_check_updates} onAutoCheck={(v) => update((c) => (c.app.auto_check_updates = v))} />
 
       <SectionTitle>This PC</SectionTitle>
@@ -277,6 +284,7 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
             </p>
           </div>
         </Expander>
+        <PhoneRemote cfg={cfg} update={update} push={push} />
         <Expander
           icon={CommandLineIcon}
           title="Local API"
@@ -366,6 +374,50 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         </Expander>
       </Stack>
     </div>
+  );
+}
+
+/** Use a phone's browser as a touchpad and keyboard. */
+function PhoneRemote({ cfg, update, push }: { cfg: Config; update: (m: (c: Config) => void) => void; push: Push }) {
+  const [info, setInfo] = useState<[string[], string] | null>(null);
+  useEffect(() => {
+    if (cfg.app.phone_remote) api.phoneInfo(false).then(setInfo).catch(() => {});
+  }, [cfg.app.phone_remote]);
+  return (
+    <Expander
+      icon={SmartPhone01Icon}
+      title="Phone remote"
+      description="Use a phone as a touchpad and keyboard for whichever PC has the pointer. Open the address below in the phone's browser on the same network."
+      header={<Toggle checked={cfg.app.phone_remote} onChange={(v) => update((c) => (c.app.phone_remote = v))} label="Phone remote" />}
+    >
+      {cfg.app.phone_remote && info ? (
+        <>
+          <SubRow title="Open on the phone">
+            <span className="selectable font-mono text-caption">{info[0].join("  ·  ") || "No network"}</span>
+          </SubRow>
+          <SubRow title="PIN" description="The phone asks for it once">
+            <div className="flex items-center gap-3">
+              <span className="selectable font-mono text-body-strong tracking-widest">{info[1]}</span>
+              <Button
+                onClick={() =>
+                  api
+                    .phoneInfo(true)
+                    .then(setInfo)
+                    .catch((e) => push("error", errorText(e)))
+                }
+              >
+                New PIN
+              </Button>
+            </div>
+          </SubRow>
+        </>
+      ) : (
+        <SubRow title="Off" description="Turn it on to see the address and PIN" />
+      )}
+      <SubRow title="Port">
+        <NumberBox value={cfg.app.phone_port} min={1024} max={65535} onCommit={(v) => update((c) => (c.app.phone_port = v))} />
+      </SubRow>
+    </Expander>
   );
 }
 

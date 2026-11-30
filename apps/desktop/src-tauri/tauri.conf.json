@@ -31,7 +31,8 @@
   "bundle": {
     "active": true,
     "targets": [
-      "nsis"
+      "nsis",
+      "msi"
     ],
     "publisher": "Anjum Labs",
     "copyright": "Copyright (c) 2026 Anjum Labs",

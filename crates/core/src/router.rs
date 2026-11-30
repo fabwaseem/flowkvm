@@ -153,6 +153,9 @@ pub enum RouterCommand {
     SetRules(Box<PcRules>),
     /// Move the pointer straight to a machine (center of its main screen).
     JumpTo(MachineIdx),
+    /// Input from somewhere other than this PC's keyboard and mouse (the phone remote),
+    /// handled as if it came from them: it goes to the PC that has the pointer.
+    Synthetic(InputEvent),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -849,6 +852,38 @@ impl<IO: RouterIo> Router<IO> {
                 self.edge_wait = None;
             }
             RouterCommand::JumpTo(m) => self.jump_to(m),
+            RouterCommand::Synthetic(ev) => {
+                let now = self.io.now();
+                match ev {
+                    InputEvent::Move(m) => {
+                        let (x, y) = if self.owner == LOCAL_OWNER || m.mode == MoveMode::Absolute {
+                            (m.x, m.y)
+                        } else {
+                            (self.park.0 + m.x, self.park.1 + m.y)
+                        };
+                        self.on_move(x, y, now);
+                    }
+                    InputEvent::Button(b) => {
+                        self.on_mouse(RawMouse::Button {
+                            button: b.button,
+                            down: b.down,
+                            x: 0,
+                            y: 0,
+                        });
+                    }
+                    InputEvent::Wheel(w) => {
+                        self.on_mouse(RawMouse::Wheel {
+                            axis: w.axis,
+                            delta: w.delta,
+                            x: 0,
+                            y: 0,
+                        });
+                    }
+                    InputEvent::Key(k) => {
+                        self.on_key(k.code, k.up);
+                    }
+                }
+            }
             RouterCommand::EmergencyRelease => self.emergency(),
             RouterCommand::SetOptions(o) => {
                 self.opts = o;
