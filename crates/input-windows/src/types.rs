@@ -52,6 +52,14 @@ pub trait HookHandler: 'static {
     fn is_remote(&self) -> bool {
         false
     }
+    /// Relative pointer motion while another PC has control (backends that can't report
+    /// positions then, like Wayland's InputCapture). Return `true` when it was used.
+    fn on_mouse_delta(&mut self, dx: i32, dy: i32) -> bool {
+        let _ = (dx, dy);
+        false
+    }
+    /// The system ended the capture by itself: control comes back to this PC.
+    fn on_capture_lost(&mut self) {}
     /// Another thread called [`HookWaker::wake`]; process pending commands.
     fn on_wake(&mut self);
     /// Periodic tick (~100 ms) for housekeeping such as snapshots and timeouts.

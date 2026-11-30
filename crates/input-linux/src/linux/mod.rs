@@ -7,6 +7,7 @@ mod gamepad;
 mod inject;
 mod system;
 pub(crate) mod uinput;
+mod wayland;
 mod x11;
 
 pub use audio::*;
