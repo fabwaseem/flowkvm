@@ -34,7 +34,19 @@ pub fn read_clipboard(limits: ClipLimits) -> LinuxResult<Option<ClipboardContent
             }
         }
     }
-    Ok(read_clipboard_text(limits.max_text_bytes)?.map(ClipboardContent::Text))
+    let Some(text) = read_clipboard_text(limits.max_text_bytes)? else {
+        return Ok(None);
+    };
+    // Formatting copied from a browser or an office app comes along as HTML.
+    let html = b
+        .get()
+        .html()
+        .ok()
+        .filter(|h| !h.trim().is_empty() && h.len() <= limits.max_text_bytes * 3);
+    Ok(Some(match html {
+        Some(html) => ClipboardContent::Html { text, html },
+        None => ClipboardContent::Text(text),
+    }))
 }
 
 pub fn write_clipboard(content: ClipboardContent) -> LinuxResult<()> {

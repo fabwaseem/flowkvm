@@ -149,7 +149,7 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
           <SubRow title="Shortcut" description="Turns it on and off from anywhere. Leave empty for none.">
             <CommitText value={cfg.input.stay_hotkey} className="w-[200px] font-mono" placeholder="None" onCommit={(v) => update((c) => (c.input.stay_hotkey = v))} />
           </SubRow>
-          {os === "windows" && (
+          {os !== "macos" && (
             <SubRow title="While a full-screen app is in front" description="Games, videos and presentations keep the pointer on this PC">
               <Toggle
                 checked={cfg.input.stay_in_fullscreen}
