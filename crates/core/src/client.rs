@@ -125,6 +125,14 @@ pub fn parse_host_address(s: &str, default_port: u16) -> Option<SocketAddr> {
 }
 
 /// Connection manager. Runs until aborted.
+/// How long a host must keep answering "not paired" before this PC drops the pairing (a host
+/// that is switching roles or restarting refuses for a moment).
+const REFUSAL_GRACE: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(15)
+};
+
 pub async fn run_client(ctx: Arc<ClientCtx>) {
     let client_cfg = match flowkvm_security::client_config(&ctx.store.identity) {
         Ok(c) => c,
@@ -136,6 +144,9 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
     let transport = TcpTlsTransport::new(client_cfg, Duration::from_secs(3));
     let mut backoff = Backoff::default();
     let mut lost_at: Option<Instant> = None;
+    // First "not paired" answer from a host: a pairing is only dropped when the host keeps
+    // refusing for a while (not during a brief role swap or restart).
+    let mut refused_since: Option<([u8; 32], Instant)> = None;
     loop {
         if ctx.paused.load(std::sync::atomic::Ordering::Relaxed) {
             ctx.hub
@@ -193,6 +204,7 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
         };
         match attempt.await {
             Ok((hs, r, w, local)) => {
+                refused_since = None;
                 if pairing.is_some() {
                     *ctx.pending_pair.lock() = None;
                 }
@@ -238,6 +250,21 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
                 // the certificate we pinned, so it is genuine: forget it here too instead of
                 // retrying forever, and tell the user once.
                 ctx.hub.diag.handshake_failures.inc();
+                let first = match refused_since {
+                    Some((fp, t)) if fp == host_fp => t,
+                    _ => {
+                        refused_since = Some((host_fp, Instant::now()));
+                        Instant::now()
+                    }
+                };
+                if first.elapsed() < REFUSAL_GRACE {
+                    tokio::select! {
+                        _ = ctx.kick.notified() => {}
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                    }
+                    continue;
+                }
+                refused_since = None;
                 let gone = ctx.store.find_by_fingerprint(&host_fp);
                 if let Some(p) = &gone {
                     let _ = ctx.store.remove_peer(&p.machine_id);

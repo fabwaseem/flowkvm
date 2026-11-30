@@ -101,23 +101,36 @@ fn connect_swap_reconnect_and_disconnect() {
     assert_eq!(peer_role(&a, &idb), Some(Role::Host));
     assert_eq!(peer_role(&b, &ida), Some(Role::Client));
 
-    // Disconnecting on the client (A) shows as disconnected on the host (B), and A stays off.
-    a.disconnect();
-    wait("B to show A as disconnected", 10, || {
-        let s = b.status();
-        s.sessions.is_empty() && s.disconnected_peers.contains(&ida)
+    // And back, started this time from the PC being controlled (A): both ways work, and the
+    // pairing survives (a refused reconnect during the swap must not unpair).
+    a.reverse_connection().unwrap();
+    wait("swapped back from the controlled PC", 40, || {
+        let (sa, sb) = (a.status(), b.status());
+        sa.role == Role::Host
+            && sb.role == Role::Client
+            && sa.sessions.iter().any(|s| s.machine_id == idb)
+            && sb.sessions.iter().any(|s| s.machine_id == ida)
+    });
+    assert_eq!(peer_role(&a, &idb), Some(Role::Client));
+    assert_eq!(peer_role(&b, &ida), Some(Role::Host));
+
+    // Disconnecting on the client (B) shows as disconnected on the host (A), and B stays off.
+    b.disconnect();
+    wait("A to show B as disconnected", 10, || {
+        let s = a.status();
+        s.sessions.is_empty() && s.disconnected_peers.contains(&idb)
     });
     std::thread::sleep(Duration::from_secs(3));
     assert!(
-        b.status().sessions.is_empty(),
-        "A must not reconnect by itself"
+        a.status().sessions.is_empty(),
+        "B must not reconnect by itself"
     );
 
     // Reconnecting clears it.
-    a.reconnect();
+    b.reconnect();
     wait("reconnected", 20, || {
-        let s = b.status();
-        s.sessions.iter().any(|x| x.machine_id == ida) && !s.disconnected_peers.contains(&ida)
+        let s = a.status();
+        s.sessions.iter().any(|x| x.machine_id == idb) && !s.disconnected_peers.contains(&idb)
     });
     a.stop();
     b.stop();

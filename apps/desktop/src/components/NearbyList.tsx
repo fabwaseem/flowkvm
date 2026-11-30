@@ -1,4 +1,5 @@
-import { InformationCircleIcon, PlusSignIcon } from "@hugeicons/core-free-icons";
+import { InformationCircleIcon, PlusSignIcon, RefreshIcon, Search01Icon } from "@hugeicons/core-free-icons";
+import { useEffect, useState } from "react";
 import { useAddPc } from "@/components/AddPc";
 import { useConnect } from "@/components/ConnectFlow";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
@@ -12,6 +13,20 @@ export function NearbyList({ status, devices, emptyHint }: { status: StatusSnaps
   const { connect } = useConnect();
   const addPc = useAddPc();
   const os = useOs();
+  // Discovery keeps listening in the background (new PCs still appear); the spinner only
+  // shows while actively looking, for a short while after opening the page or "Look again".
+  const [searchUntil, setSearchUntil] = useState(() => Date.now() + SEARCH_MS);
+  const [now, setNow] = useState(Date.now());
+  const searching = now < searchUntil;
+  useEffect(() => {
+    if (!searching) return;
+    const t = setTimeout(() => setNow(Date.now()), Math.max(0, searchUntil - Date.now()) + 50);
+    return () => clearTimeout(t);
+  }, [searching, searchUntil]);
+  const lookAgain = () => {
+    setSearchUntil(Date.now() + SEARCH_MS);
+    setNow(Date.now());
+  };
   return (
     <Stack>
       {devices.map((d) => (
@@ -32,17 +47,30 @@ export function NearbyList({ status, devices, emptyHint }: { status: StatusSnaps
         </SettingsCard>
       ))}
       <div className="surface-card flex min-h-[60px] items-center gap-4 px-4 py-3">
-        <span className="flex w-5 justify-center">
-          <ProgressRing size={18} />
-        </span>
+        <span className="flex w-5 justify-center">{searching ? <ProgressRing size={18} /> : <Ico icon={Search01Icon} size={18} className="text-fg-2" />}</span>
         <div className="min-w-0 flex-1">
-          <div className="text-body">{devices.length ? "Looking for more PCs…" : "Looking for PCs on your network…"}</div>
+          <div className="text-body">
+            {searching
+              ? devices.length
+                ? "Looking for more PCs…"
+                : "Looking for PCs on your network…"
+              : devices.length
+                ? `Found ${devices.length} PC${devices.length === 1 ? "" : "s"} on your network`
+                : "No other PCs found on your network"}
+          </div>
           <div className="mt-0.5 text-caption text-fg-2">
-            {emptyHint
-              ? "Any PC on this network running FlowKVM appears here."
-              : "PCs running FlowKVM on this network appear here within a few seconds."}
+            {searching
+              ? emptyHint
+                ? "Any PC on this network running FlowKVM appears here."
+                : "PCs running FlowKVM on this network appear here within a few seconds."
+              : "PCs that start FlowKVM later still appear here by themselves."}
           </div>
         </div>
+        {!searching && (
+          <Button onClick={lookAgain}>
+            <Ico icon={RefreshIcon} size={16} /> Look again
+          </Button>
+        )}
       </div>
       <SettingsCard
         icon={PlusSignIcon}
@@ -73,6 +101,9 @@ export function NearbyList({ status, devices, emptyHint }: { status: StatusSnaps
     </Stack>
   );
 }
+
+/** How long the list shows that it is actively looking. */
+const SEARCH_MS = 15_000;
 
 function describe(d: NearbyView) {
   const kind = deviceLabel(d.device);
