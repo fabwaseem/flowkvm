@@ -348,7 +348,7 @@ export function EdgeRule({ value, onChange }: { value: EdgeConfig; onChange: (e:
   return (
     <div className="flex items-center gap-2">
       <Select
-        className="w-[170px]"
+        className="w-[200px]"
         value={value.mode}
         onChange={(v) => set({ mode: v as EdgeConfig["mode"] })}
         options={[

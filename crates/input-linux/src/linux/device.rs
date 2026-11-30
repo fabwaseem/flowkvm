@@ -98,7 +98,9 @@ pub fn idle_ms() -> Option<u64> {
 pub fn backend_name() -> String {
     match super::session() {
         super::Session::X11 => "Linux X11: XInput2 (capture), XTest (control)".into(),
-        super::Session::Wayland => "Linux Wayland: uinput (control); sharing this PC's keyboard needs X11 for now".into(),
+        super::Session::Wayland => {
+            "Linux Wayland: uinput (control); sharing this PC's keyboard needs X11 for now".into()
+        }
         super::Session::Other => "Linux (no desktop session found): uinput (control)".into(),
     }
 }
