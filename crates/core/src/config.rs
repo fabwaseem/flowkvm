@@ -100,6 +100,9 @@ pub struct InputConfig {
     pub per_pc: Vec<PcSettings>,
     /// Locking one PC locks the other connected PCs too.
     pub lock_together: bool,
+    /// On the controlled PC: touching its own keyboard or mouse makes it the one that
+    /// shares (the two PCs swap), so either PC's keyboard and mouse can drive both.
+    pub follow_touch: bool,
 }
 
 /// What it takes to cross an edge.
@@ -200,6 +203,7 @@ impl Default for InputConfig {
             edge: EdgeConfig::default(),
             per_pc: Vec::new(),
             lock_together: false,
+            follow_touch: false,
         }
     }
 }

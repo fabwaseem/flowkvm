@@ -81,6 +81,11 @@ pub trait Platform: Send + Sync {
     fn backend(&self) -> String {
         "test".into()
     }
+    /// Milliseconds since the last keyboard or mouse input on this PC (including input
+    /// FlowKVM injected); `None` where it can't be read.
+    fn idle_ms(&self) -> Option<u64> {
+        None
+    }
     /// What this PC can do right now ([`flowkvm_protocol::caps`] bits) and, if something is
     /// missing, why (shown on the other PC). Permissions can change at runtime.
     fn capabilities(&self) -> (u32, String) {
@@ -319,6 +324,9 @@ mod native {
         }
         fn backend(&self) -> String {
             w::backend_name()
+        }
+        fn idle_ms(&self) -> Option<u64> {
+            w::idle_ms()
         }
         fn start_system_events(&self, cb: SysEventCallback) -> Result<(), String> {
             let t = w::SysEventsThread::spawn(Box::new(cb)).map_err(|e| e.to_string())?;

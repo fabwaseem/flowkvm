@@ -553,62 +553,7 @@ impl Engine {
     /// mouse, it starts using the other PC's instead, and the other way round. Both PCs switch
     /// roles and reconnect by themselves; the pairing stays.
     pub fn reverse_connection(&self) -> Result<(), String> {
-        let sessions = self.inner.hub.sessions.read().clone();
-        let s = match sessions.as_slice() {
-            [] => return Err("Not connected to another PC.".into()),
-            [s] => s.clone(),
-            _ => return Err(
-                "Several PCs are connected. Disconnect the others first: only two PCs can swap."
-                    .into(),
-            ),
-        };
-        let can = s
-            .peer_info
-            .lock()
-            .as_ref()
-            .is_some_and(|p| p.caps & flowkvm_protocol::caps::SWAP_ROLES != 0);
-        if !can {
-            return Err(format!(
-                "Update FlowKVM on {} to swap with one click.",
-                s.name
-            ));
-        }
-        let peer = s.machine_id;
-        match &*self.inner.service.lock() {
-            Some(Service::Host { ctx, .. }) => {
-                ctx.router.send(RouterCommand::ForceLocal);
-                if let Some((_, tx)) = ctx.controls.lock().get(&peer) {
-                    tx.try_send(Control::SwapRoles)
-                        .map_err(|_| "The connection is busy. Try again.".to_string())?;
-                }
-            }
-            Some(Service::Client { ctx, .. }) => {
-                // The host must not be sharing with anyone else.
-                let others = self
-                    .inner
-                    .discovered
-                    .lock()
-                    .get(&peer)
-                    .is_some_and(|d| d.beacon.sessions > 1);
-                if others {
-                    return Err(format!(
-                        "{} also shares its keyboard and mouse with other PCs.",
-                        s.name
-                    ));
-                }
-                // Don't reconnect when the host drops this connection to switch roles.
-                ctx.paused.store(true, Relaxed);
-                ctx.send_control(Control::SwapRoles);
-            }
-            None => return Err("FlowKVM is not running.".into()),
-        }
-        let inner = self.inner.clone();
-        std::thread::spawn(move || {
-            // Let the request reach the other PC before this one restarts its connection.
-            std::thread::sleep(Duration::from_millis(400));
-            inner.swap_roles_with(peer);
-        });
-        Ok(())
+        self.inner.reverse_connection()
     }
 
     pub fn reconnect(&self) {
@@ -1575,6 +1520,103 @@ impl Inner {
         Ok(Service::Host { ctx, tasks })
     }
 
+    fn reverse_connection(self: &Arc<Self>) -> Result<(), String> {
+        let sessions = self.hub.sessions.read().clone();
+        let s = match sessions.as_slice() {
+            [] => return Err("Not connected to another PC.".into()),
+            [s] => s.clone(),
+            _ => return Err(
+                "Several PCs are connected. Disconnect the others first: only two PCs can swap."
+                    .into(),
+            ),
+        };
+        let can = s
+            .peer_info
+            .lock()
+            .as_ref()
+            .is_some_and(|p| p.caps & flowkvm_protocol::caps::SWAP_ROLES != 0);
+        if !can {
+            return Err(format!(
+                "Update FlowKVM on {} to swap with one click.",
+                s.name
+            ));
+        }
+        let peer = s.machine_id;
+        match &*self.service.lock() {
+            Some(Service::Host { ctx, .. }) => {
+                ctx.router.send(RouterCommand::ForceLocal);
+                if let Some((_, tx)) = ctx.controls.lock().get(&peer) {
+                    tx.try_send(Control::SwapRoles)
+                        .map_err(|_| "The connection is busy. Try again.".to_string())?;
+                }
+            }
+            Some(Service::Client { ctx, .. }) => {
+                // The host must not be sharing with anyone else.
+                let others = self
+                    .discovered
+                    .lock()
+                    .get(&peer)
+                    .is_some_and(|d| d.beacon.sessions > 1);
+                if others {
+                    return Err(format!(
+                        "{} also shares its keyboard and mouse with other PCs.",
+                        s.name
+                    ));
+                }
+                // Don't reconnect when the host drops this connection to switch roles.
+                ctx.paused.store(true, Relaxed);
+                ctx.send_control(Control::SwapRoles);
+            }
+            None => return Err("FlowKVM is not running.".into()),
+        }
+        let inner = self.clone();
+        std::thread::spawn(move || {
+            // Let the request reach the other PC before this one restarts its connection.
+            std::thread::sleep(Duration::from_millis(400));
+            inner.swap_roles_with(peer);
+        });
+        Ok(())
+    }
+
+    /// "Use whichever keyboard and mouse you touch": on the controlled PC, input that FlowKVM
+    /// didn't inject means someone is using this PC's own keyboard or mouse, so the two PCs
+    /// swap and this one shares from now on.
+    fn spawn_follow_touch(self: &Arc<Self>, ctx: Arc<ClientCtx>) -> JoinHandle<()> {
+        const POLL: Duration = Duration::from_millis(250);
+        let inner = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(POLL);
+            let mut last_injected = ctx.inject_stats.injected.get();
+            let mut last_swap: Option<Instant> = None;
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                let injected = ctx.inject_stats.injected.get();
+                let ours = injected != last_injected;
+                last_injected = injected;
+                if !i.cfg.read().input.follow_touch || ours {
+                    continue;
+                }
+                let touched = i
+                    .platform
+                    .idle_ms()
+                    .is_some_and(|ms| ms < POLL.as_millis() as u64);
+                let one_peer = {
+                    let s = i.hub.sessions.read();
+                    s.len() == 1 && s[0].peer_can(flowkvm_protocol::caps::SWAP_ROLES)
+                };
+                let calm = last_swap.is_none_or(|t| t.elapsed() > Duration::from_secs(5));
+                if touched && one_peer && calm {
+                    last_swap = Some(Instant::now());
+                    tracing::info!("this PC's own keyboard or mouse was used: swapping");
+                    if let Err(e) = i.reverse_connection() {
+                        tracing::debug!(error = %e, "swap on touch skipped");
+                    }
+                }
+            }
+        })
+    }
+
     fn start_client(self: &Arc<Self>, cfg: &Config) -> Result<Service, String> {
         let injector = InjectorThread::spawn(
             self.platform.input_sink(),
@@ -1604,6 +1646,7 @@ impl Inner {
         let c = ctx.clone();
         tasks.push(self.rt.spawn(run_client(c)));
         tasks.push(self.spawn_wifi_keeper());
+        tasks.push(self.spawn_follow_touch(ctx.clone()));
         Ok(Service::Client {
             ctx,
             tasks,
