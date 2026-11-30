@@ -6,6 +6,54 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-01
+
+### Added
+- **Switch PCs with the keyboard:** Ctrl+Alt+1, Ctrl+Alt+2, … jump straight to a PC, numbered
+  left to right as they are arranged (number pad digits work too). The keys can be changed or
+  turned off in Settings. The tray menu has the same list under **Switch to**, and each connected
+  PC has a **Switch here** button under Devices.
+- **Stay on this PC:** screen edges stop switching PCs (shortcuts still do), for games or precise
+  work. Turn it on from the sidebar, the tray menu or Ctrl+Alt+Shift+S. Optionally on by itself
+  while a full-screen game, video or presentation is in front (Windows).
+- **Fewer accidental switches:** choose what it takes to cross to another PC: reaching the edge
+  (as before), pushing past it, resting against it for a moment, or holding Ctrl, Alt, Shift or
+  Win. Each PC can have its own rule.
+- **Per-PC pointer and scroll settings:** pointer speed, scroll speed and reverse scrolling for
+  each PC this one controls (Devices → the PC).
+- **Tray shows who has the pointer:** a green dot on the tray icon while another PC has it (an
+  amber dot while staying on this PC), and the tooltip names the PC.
+- **Battery, Wi-Fi and latency of each PC:** a laptop's battery level and Wi-Fi signal show on
+  Home and under Devices, next to the network round trip.
+- **Lock together:** locking one PC (Win+L) locks the connected PCs too (optional, in Settings).
+  Moving the pointer onto a PC whose screen went to sleep wakes the screen.
+- **Wake a sleeping PC:** a **Wake** button for paired PCs that are asleep (Wake-on-LAN). FlowKVM
+  learns each PC's network adapter while they are connected.
+- **Use whichever keyboard and mouse you touch:** when this PC is controlled by another one,
+  using its own keyboard or mouse makes it the one that shares (the PCs swap in about a second).
+  Optional; Windows and macOS.
+- **Send files to the other PC from Explorer:** right-click files → Send to → FlowKVM (other PC).
+  They are saved in Downloads on the other PC (or the folder you choose) without touching its
+  clipboard. Also from the command line: `FlowKVM --send <files>`.
+- **Choose where received files go:** Settings → Clipboard → Received files.
+- **Formatted text:** bold, links and tables copied from a browser or Word keep their look on the
+  other PC (copy from Windows; Windows, macOS and Linux receive it).
+- **Diagnostics in one click:** Settings → About or Diagnostics → Save diagnostics makes a zip
+  with the logs, settings (no keys) and connection statistics for a bug report.
+- **Command line actions** for scripts, Stream Deck or AutoHotkey: `FlowKVM --switch 2`,
+  `--switch "Laptop"`, `--stay on|off|toggle`, `--wake "Laptop"`, `--send-to "Laptop" <files>`.
+- Diagnostics shows how this PC captures and injects input (hooks, event tap, X11 or uinput).
+
+### Changed
+- Keyboard and screen reader use: the page list works with the arrow keys, screens in the
+  arrangement move with the arrow keys (Shift for bigger steps), crossings toggle with Enter or
+  Space, and focus and borders stay visible in Windows high contrast themes.
+- The folder buttons open the file manager on macOS and Linux too.
+
+### Compatibility
+- The new features need 0.7 on both PCs; older versions keep working with everything they
+  already supported.
+
 ## [0.6.0] - 2026-11-30
 
 ### Added

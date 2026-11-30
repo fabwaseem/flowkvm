@@ -16,30 +16,24 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | 0.3.x | Website, Scoop, winget and Chocolatey publishing from CI |
 | 0.4 | **macOS and Linux** (beta); protocol 2 with keys by physical position, lock-key sync, Ctrl/Cmd swap |
 | 0.5 | Arrange each screen of another PC on its own; screens compared in real pixels (Mac Retina included); optional crossing to screens across a gap; pointer highlight on arrival; one-click **Swap** of who controls whom; Wi-Fi latency work (priority marking, radio keep-awake, stale-move collapsing) |
+| 0.6 | Files copy when pasted (Windows virtual files), transfer progress outside the app, faster text sync |
+| 0.7 | **Hotkeys to switch PCs** and a PC switcher (tray, Devices); **Stay on this PC** (hotkey, tray, sidebar, automatic in full-screen apps); edge rules (push, rest, hold a key; per PC); per-PC pointer and scroll speed; tray shows which PC has the pointer; battery, Wi-Fi and latency of each PC; **lock together**, wake the screen on arrival, **Wake-on-LAN**; use whichever keyboard and mouse you touch (automatic swap); Explorer **Send to** and a choosable folder for received files; formatted (HTML) clipboard text; one-click diagnostics zip; command line actions (`--switch`, `--stay`, `--wake`, `--send`); keyboard navigation and high-contrast pass |
 
-## Next (Windows)
+## Next
 
 | Feature | What it does | Effort |
 |---|---|---|
-| **Hotkeys to switch PCs** | Ctrl+Alt+1/2/… jumps straight to a PC; configurable in Settings | S |
-| **Stay on this PC** | Toggle (hotkey, tray, sidebar) that stops edge switching for games or precise work; optionally automatic while a full-screen game or video is in front | S |
-| **Fewer accidental switches** | Optional edge rules: push harder, wait a moment at the edge, or hold a modifier to cross; per-edge and per-PC | S |
-| **Tray shows which PC has control** | Tray icon changes with the PC that has the pointer (the arrival highlight shipped in 0.5) | S |
 | **Code signing** | Removes "Windows protected your PC" and unlocks an EXE listing in the Microsoft Store; needs a paid certificate in Anjum Labs' name (SignPath's free programme was ruled out because it would show SignPath Foundation as the publisher); signing step in the release workflow | S (+ certificate cost) |
 | **Microsoft Store** | EXE listing after code signing; Store updates from CI via the submission API | S |
-| **Lock and wake together** | Locking one PC (Win+L) locks the others; moving onto a sleeping PC wakes it; Wake-on-LAN for PCs that are fully asleep | M |
-| **Laptop status on the main PC** | Battery level, charging, Wi-Fi signal and latency of each connected PC on Home | S |
-| **Diagnostics bundle** | One click collects logs, settings (no keys) and a connection test into a zip for bug reports | S |
-| **Accessibility pass** | Full keyboard navigation, screen-reader labels, high-contrast theme check | S–M |
-| **Clipboard extras** | Rich text / HTML formatting, drag-and-drop files across the screen edge, "send file to PC" from Explorer's context menu, choose where received files go | M |
-| **Either PC shares its keyboard** | Use the laptop's own keyboard and mouse to control the desktop without reconnecting: whichever PC's input you touch becomes the source (peer-to-peer mode) | L |
-| **More than two PCs, polished** | Chains of three or more PCs in the layout editor, per-PC settings (scroll speed, modifier mapping), quick PC switcher | M |
-| **Per-PC scroll and pointer tuning** | Scroll speed, invert, pointer speed per target PC | S |
+| **Drag files across the screen edge** | Drag a file on one PC and drop it on the other (copy, Send to and paste already work) | M |
+| **True peer-to-peer input** | Both PCs capture at once and either can drive the other without a swap (0.7 swaps roles automatically when you touch the other PC's keyboard or mouse) | L |
+| **Formatted text from Mac and Linux** | They receive formatted text since 0.7; sending it needs HTML reading on those systems | S |
+| **Full-screen detection on Mac and Linux** | "Stay on this PC while a full-screen app is in front" is Windows only | S |
 
 ## Cross-platform (macOS and Linux)
 
 Research is done: see [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) for the feasibility verdict,
-per-OS designs, risks and costs. Parked until Windows features above are in.
+per-OS designs, risks and costs.
 
 | Phase | Scope | Effort |
 |---|---|---|
@@ -48,7 +42,7 @@ per-OS designs, risks and costs. Parked until Windows features above are in.
 | 2. macOS shares input ✅ (0.4.0, beta) | Event tap with watchdog, cursor freeze, Secure Input detection | L |
 | 3. Linux receives input ✅ (0.4.0: X11 + uinput; libei later) | Backend probing; libei via the RemoteDesktop portal (GNOME, KDE), XTest (X11), uinput fallback; AppImage + .deb | L |
 | 4. Linux shares input ◐ (0.4.0: X11; Wayland portal next) | InputCapture portal + libei (GNOME 46+, KDE 6.1+), X11 grabs, layer-shell (Sway/Hyprland, experimental) | L |
-| 5. Cross-OS polish | "Add a PC" serves the right installer per OS, per-backend diagnostics, support matrix in the README | M |
+| 5. Cross-OS polish ✅ (0.7) | "Add a PC" points each visitor to the right download for its OS, per-backend diagnostics, support matrix in the README | M |
 
 ## Later / ideas
 
@@ -59,8 +53,8 @@ per-OS designs, risks and costs. Parked until Windows features above are in.
 - **Game controller sharing**: forward an Xbox/HID gamepad to the active PC.
 - **Audio follows the pointer**: optional low-latency audio routing to the PC in control.
 - **Shared screensaver and power policy**: idle and sleep timers that consider activity on all PCs.
-- **Automation**: command line and a local API (Stream Deck, AutoHotkey, scripts) to switch PCs,
-  toggle sharing or send clipboard contents.
+- **Automation**: a local API on top of the 0.7 command line actions (`--switch`, `--stay`,
+  `--wake`, `--send`), for Stream Deck plugins and scripts that need answers back.
 - **Localisation**: translated UI and installer.
 - **Enterprise options**: policy-managed settings, MSI installer, pre-paired fleets.
 - **Plugins**: hooks for custom actions when control moves between PCs.
