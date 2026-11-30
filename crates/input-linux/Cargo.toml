@@ -1,0 +1,20 @@
+[package]
+name = "flowkvm-input-linux"
+description = "FlowKVM Linux input injection (XTest, uinput), displays (RandR), clipboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+flowkvm-protocol.workspace = true
+# Shared platform types (RawMouse, ClipboardContent, MachineInfo...).
+flowkvm-input-windows.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+x11rb = { version = "0.13", features = ["randr", "xtest", "xkb", "xinput", "xfixes"] }
+arboard = { version = "3", features = ["wayland-data-control"] }
+png = "0.18"

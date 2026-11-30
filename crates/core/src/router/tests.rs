@@ -8,6 +8,7 @@ use std::rc::Rc;
 struct MockIo {
     cursor: Rc<Cell<(i32, i32)>>,
     now: Rc<Cell<Instant>>,
+    locks: Rc<Cell<Option<u8>>>,
 }
 
 impl RouterIo for MockIo {
@@ -16,6 +17,9 @@ impl RouterIo for MockIo {
     }
     fn now(&self) -> Instant {
         self.now.get()
+    }
+    fn lock_state(&self) -> Option<u8> {
+        self.locks.get()
     }
 }
 
@@ -65,6 +69,7 @@ fn fixture(cap: usize) -> Fixture {
     let io = MockIo {
         cursor: Rc::new(Cell::new((0, 0))),
         now: Rc::new(Cell::new(Instant::now())),
+        locks: Rc::new(Cell::new(None)),
     };
     let (etx, erx) = mpsc::unbounded_channel();
     let mut r = Router::new(
@@ -105,7 +110,7 @@ impl Fixture {
         v
     }
     fn key(&mut self, vk: u16, scan: u16, up: bool) -> bool {
-        self.r.on_key(RawKey {
+        self.r.on_win_key(RawKey {
             vk,
             scan,
             extended: false,
@@ -191,12 +196,9 @@ fn keys_and_buttons_route_to_owner_and_releases_follow_press_owner() {
     assert!(f.key(0x41, 0x1E, true));
     assert_eq!(
         f.drain(),
-        vec![OutMsg::Input(InputEvent::Key(KeyEvent {
-            vk: 0x41,
-            scan: 0x1E,
-            up: true,
-            extended: false
-        }))]
+        vec![OutMsg::Input(InputEvent::Key(KeyEvent::release(
+            flowkvm_protocol::keys::hid::letter(b'A').unwrap()
+        )))]
     );
     // Local mouse button passes through when local
     assert!(!f.r.on_mouse(RawMouse::Button {
@@ -322,7 +324,7 @@ fn periodic_snapshot_while_remote() {
     f.r.on_tick();
     match f.drain().as_slice() {
         [OutMsg::Snapshot(s)] => {
-            assert!(s.contains_slot(flowkvm_protocol::KeySlot::Scan(0x1E)))
+            assert!(s.contains_slot(flowkvm_protocol::keys::hid::A.slot().unwrap()))
         }
         other => panic!("{other:?}"),
     }
@@ -345,5 +347,75 @@ fn relative_mode_sends_raw_deltas() {
             x: 3,
             y: -2
         }))]
+    );
+}
+
+#[test]
+fn entering_a_pc_sends_lock_state_when_known() {
+    let mut f = fixture(64);
+    f.io.locks.set(Some(flowkvm_protocol::keys::lock::CAPS));
+    f.go_remote();
+    let out = f.drain();
+    assert!(matches!(out[0], OutMsg::Input(InputEvent::Move(_))));
+    assert_eq!(
+        out[1],
+        OutMsg::LockState(flowkvm_protocol::keys::lock::CAPS)
+    );
+}
+
+#[test]
+fn held_keys_are_forwarded_as_repeats() {
+    use flowkvm_protocol::keys::hid;
+    let mut f = fixture(64);
+    f.go_remote();
+    f.drain();
+    assert!(f.key(0x41, 0x1E, false));
+    assert!(f.key(0x41, 0x1E, false));
+    assert!(f.key(0x41, 0x1E, true));
+    let a = hid::letter(b'A').unwrap();
+    assert_eq!(
+        f.drain(),
+        vec![
+            OutMsg::Input(InputEvent::Key(KeyEvent::down(a))),
+            OutMsg::Input(InputEvent::Key(KeyEvent {
+                code: a,
+                up: false,
+                repeat: true
+            })),
+            OutMsg::Input(InputEvent::Key(KeyEvent::release(a))),
+        ]
+    );
+}
+
+#[test]
+fn altgr_fake_ctrl_is_swallowed_but_never_forwarded() {
+    let mut f = fixture(64);
+    // Local: passes through untouched.
+    assert!(!f.r.on_win_key(RawKey {
+        vk: 0xA2,
+        scan: 0x21D,
+        extended: false,
+        up: false
+    }));
+    f.go_remote();
+    f.drain();
+    // Remote: suppressed locally, not sent (the receiver makes AltGr from Right Alt).
+    assert!(f.r.on_win_key(RawKey {
+        vk: 0xA2,
+        scan: 0x21D,
+        extended: false,
+        up: false
+    }));
+    assert!(f.r.on_win_key(RawKey {
+        vk: 0xA5,
+        scan: 0x38,
+        extended: true,
+        up: false
+    }));
+    assert_eq!(
+        f.drain(),
+        vec![OutMsg::Input(InputEvent::Key(KeyEvent::down(
+            flowkvm_protocol::keys::hid::RIGHT_ALT
+        )))]
     );
 }

@@ -177,11 +177,32 @@ fn decline_invite(s: State<'_, AppState>, machine_id: String) {
 struct UiInfo {
     /// The window has the Mica backdrop (Windows 11); otherwise the UI paints its own.
     mica: bool,
+    /// "windows", "macos" or "linux".
+    os: flowkvm_protocol::Os,
 }
 
 #[tauri::command]
 fn ui_info(s: State<'_, AppState>) -> UiInfo {
-    UiInfo { mica: s.mica }
+    UiInfo {
+        mica: s.mica,
+        os: flowkvm_protocol::Os::current(),
+    }
+}
+
+/// OS permissions FlowKVM needs on this PC (macOS privacy settings, Linux uinput).
+#[tauri::command]
+fn get_permissions() -> Vec<flowkvm_core::permissions::PermissionItem> {
+    flowkvm_core::permissions::status()
+}
+
+#[tauri::command]
+fn request_permissions() {
+    flowkvm_core::permissions::request();
+}
+
+#[tauri::command]
+fn open_permission_settings(id: String) -> bool {
+    flowkvm_core::permissions::open_settings(&id)
 }
 
 #[tauri::command]
@@ -314,7 +335,7 @@ pub fn run() {
         ))
         .setup(move |app| {
             let engine = Arc::new(
-                Engine::start(EngineOptions::windows(None))
+                Engine::start(EngineOptions::native(None))
                     .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?,
             );
 
@@ -513,6 +534,9 @@ pub fn run() {
             share_stop,
             get_share_state,
             app_version,
+            get_permissions,
+            request_permissions,
+            open_permission_settings,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build FlowKVM")

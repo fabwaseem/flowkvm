@@ -8,18 +8,20 @@
 //!   matching release is routed to the same machine.
 //! * [`Watchdog`] — deadline tracking with injected clocks for testability.
 
+use flowkvm_protocol::keys::{KeyCode, KEY_SLOTS};
 use flowkvm_protocol::{
-    InputEvent, KeyEvent, KeySlot, Message, MouseButton, MouseButtonEvent, StateSnapshot,
+    InputEvent, KeyEvent, Message, MouseButton, MouseButtonEvent, StateSnapshot,
 };
 use std::time::{Duration, Instant};
 
 /// Pressed keys and buttons that were injected on this machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteInputState {
-    scan: [u64; 8],
-    vk: [u64; 4],
+    keys: [u64; KEY_WORDS],
     buttons: u8,
 }
+
+const KEY_WORDS: usize = KEY_SLOTS.div_ceil(64);
 
 fn bit_get(words: &[u64], i: usize) -> bool {
     words[i / 64] & (1 << (i % 64)) != 0
@@ -37,28 +39,28 @@ impl RemoteInputState {
         Self::default()
     }
 
-    pub fn is_pressed(&self, slot: KeySlot) -> bool {
-        match slot {
-            KeySlot::Scan(s) => bit_get(&self.scan, s as usize & 0x1ff),
-            KeySlot::Vk(v) => bit_get(&self.vk, v as usize),
-        }
+    pub fn is_pressed(&self, code: KeyCode) -> bool {
+        code.slot().is_some_and(|s| bit_get(&self.keys, s as usize))
     }
 
     pub fn is_button_down(&self, b: MouseButton) -> bool {
         self.buttons & b.bit() != 0
     }
 
-    fn set(&mut self, slot: KeySlot, down: bool) {
-        match slot {
-            KeySlot::Scan(s) => bit_set(&mut self.scan, s as usize & 0x1ff, down),
-            KeySlot::Vk(v) => bit_set(&mut self.vk, v as usize, down),
+    fn set(&mut self, slot: u16, down: bool) {
+        if (slot as usize) < KEY_SLOTS {
+            bit_set(&mut self.keys, slot as usize, down);
         }
     }
 
     /// Record an event that is about to be injected.
     pub fn apply(&mut self, ev: &InputEvent) {
         match ev {
-            InputEvent::Key(k) => self.set(k.slot(), !k.up),
+            InputEvent::Key(k) => {
+                if let Some(slot) = k.slot() {
+                    self.set(slot, !k.up)
+                }
+            }
             InputEvent::Button(b) => {
                 if b.down {
                     self.buttons |= b.button.bit();
@@ -71,8 +73,7 @@ impl RemoteInputState {
     }
 
     pub fn held_key_count(&self) -> u16 {
-        (self.scan.iter().map(|w| w.count_ones()).sum::<u32>()
-            + self.vk.iter().map(|w| w.count_ones()).sum::<u32>()) as u16
+        self.keys.iter().map(|w| w.count_ones()).sum::<u32>() as u16
     }
 
     pub fn held_button_count(&self) -> u8 {
@@ -83,37 +84,22 @@ impl RemoteInputState {
         self.held_key_count() == 0 && self.buttons == 0
     }
 
-    fn held_slots(&self) -> Vec<KeySlot> {
-        let mut out = Vec::new();
-        for i in 0..512 {
-            if bit_get(&self.scan, i) {
-                out.push(KeySlot::Scan(i as u16));
-            }
-        }
-        for i in 0..256 {
-            if bit_get(&self.vk, i) {
-                out.push(KeySlot::Vk(i as u8));
-            }
-        }
-        out
+    fn held_slots(&self) -> Vec<u16> {
+        (0..KEY_SLOTS)
+            .filter(|&i| bit_get(&self.keys, i))
+            .map(|i| i as u16)
+            .collect()
     }
 
     /// Release event for a slot.
-    pub fn release_event(slot: KeySlot) -> InputEvent {
-        match slot {
-            KeySlot::Scan(s) => InputEvent::Key(KeyEvent {
-                vk: 0,
-                scan: s & 0xff,
-                up: true,
-                extended: s & 0x100 != 0,
-            }),
-            KeySlot::Vk(v) => InputEvent::Key(KeyEvent {
-                vk: v as u16,
-                scan: 0,
-                up: true,
-                extended: false,
-            }),
-        }
+    pub fn release_event(slot: u16) -> Option<InputEvent> {
+        KeyCode::from_slot(slot).map(|c| InputEvent::Key(KeyEvent::release(c)))
+    }
+
+    /// Modifiers are released after other keys, so the receiving app never sees a stray
+    /// shortcut (e.g. Ctrl still down while a letter key comes up).
+    fn release_order(slots: &mut [u16]) {
+        slots.sort_by_key(|&s| (KeyCode::from_slot(s).is_some_and(|c| c.is_modifier()), s));
     }
 
     /// Produce releases for everything held and clear the state.
@@ -129,9 +115,9 @@ impl RemoteInputState {
                 }));
             }
         }
-        for slot in self.held_slots() {
-            out.push(Self::release_event(slot));
-        }
+        let mut slots = self.held_slots();
+        Self::release_order(&mut slots);
+        out.extend(slots.into_iter().filter_map(Self::release_event));
         *self = Self::default();
         out
     }
@@ -149,9 +135,11 @@ impl RemoteInputState {
                 self.buttons &= !b.bit();
             }
         }
-        for slot in self.held_slots() {
+        let mut slots = self.held_slots();
+        Self::release_order(&mut slots);
+        for slot in slots {
             if !snap.contains_slot(slot) {
-                out.push(Self::release_event(slot));
+                out.extend(Self::release_event(slot));
                 self.set(slot, false);
             }
         }
@@ -289,6 +277,9 @@ impl ReceiverSession {
         match msg {
             Message::ReleaseAll => ReceiverAction::Inject(self.state.release_all()),
             Message::StateSnapshot(s) => ReceiverAction::Inject(self.state.reconcile(s)),
+            Message::StateSnapshotV1(s) => {
+                ReceiverAction::Inject(self.state.reconcile(&s.to_snapshot()))
+            }
             m => match m.as_input() {
                 Some(ev) => {
                     self.state.apply(&ev);
@@ -308,16 +299,14 @@ const NO_OWNER: u8 = 0xff;
 /// Host-side record of which machine received each press.
 #[derive(Debug, Clone)]
 pub struct OwnershipTracker {
-    scan: [u8; 512],
-    vk: [u8; 256],
+    keys: [u8; KEY_SLOTS],
     buttons: [u8; 5],
 }
 
 impl Default for OwnershipTracker {
     fn default() -> Self {
         Self {
-            scan: [NO_OWNER; 512],
-            vk: [NO_OWNER; 256],
+            keys: [NO_OWNER; KEY_SLOTS],
             buttons: [NO_OWNER; 5],
         }
     }
@@ -328,16 +317,13 @@ impl OwnershipTracker {
         Self::default()
     }
 
-    fn key_cell(&mut self, slot: KeySlot) -> &mut u8 {
-        match slot {
-            KeySlot::Scan(s) => &mut self.scan[s as usize & 0x1ff],
-            KeySlot::Vk(v) => &mut self.vk[v as usize],
-        }
-    }
-
     /// Route a key event: presses go to `current`; releases go to whoever got the press.
+    /// Keys without a slot can't be tracked and stay local.
     pub fn route_key(&mut self, k: &KeyEvent, current: OwnerId) -> OwnerId {
-        let cell = self.key_cell(k.slot());
+        let Some(slot) = k.slot() else {
+            return LOCAL_OWNER;
+        };
+        let cell = &mut self.keys[slot as usize];
         if k.up {
             let owner = if *cell == NO_OWNER { current } else { *cell };
             *cell = NO_OWNER;
@@ -370,20 +356,21 @@ impl OwnershipTracker {
     }
 
     pub fn owns_anything(&self, owner: OwnerId) -> bool {
-        self.scan.contains(&owner) || self.vk.contains(&owner) || self.buttons.contains(&owner)
+        self.keys.contains(&owner) || self.buttons.contains(&owner)
+    }
+
+    /// True if `code` is currently down on some machine (an auto-repeat if pressed again).
+    pub fn is_held(&self, code: KeyCode) -> bool {
+        code.slot()
+            .is_some_and(|s| self.keys[s as usize] != NO_OWNER)
     }
 
     /// Snapshot of presses owned by `owner`.
     pub fn snapshot_for(&self, owner: OwnerId) -> StateSnapshot {
         let mut s = StateSnapshot::default();
-        for (i, &o) in self.scan.iter().enumerate() {
+        for (i, &o) in self.keys.iter().enumerate() {
             if o == owner {
-                s.set_slot(KeySlot::Scan(i as u16));
-            }
-        }
-        for (i, &o) in self.vk.iter().enumerate() {
-            if o == owner {
-                s.set_slot(KeySlot::Vk(i as u8));
+                s.set_slot(i as u16);
             }
         }
         for (i, &o) in self.buttons.iter().enumerate() {
@@ -396,12 +383,7 @@ impl OwnershipTracker {
 
     /// Forget everything owned by `owner` (its machine released them itself, e.g. on disconnect).
     pub fn clear_owner(&mut self, owner: OwnerId) {
-        for c in self
-            .scan
-            .iter_mut()
-            .chain(self.vk.iter_mut())
-            .chain(self.buttons.iter_mut())
-        {
+        for c in self.keys.iter_mut().chain(self.buttons.iter_mut()) {
             if *c == owner {
                 *c = NO_OWNER;
             }

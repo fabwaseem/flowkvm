@@ -6,13 +6,13 @@
 //! ```
 //! Ctrl+C stops the engine cleanly (all remote input released).
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn main() {
-    eprintln!("flowkvmd currently supports Windows only");
+    eprintln!("flowkvmd supports Windows, macOS and Linux");
     std::process::exit(2);
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn main() {
     if let Err(e) = run() {
         eprintln!("error: {e}");
@@ -20,7 +20,7 @@ fn main() {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn run() -> Result<(), String> {
     use flowkvm_core::{Engine, EngineEvent, EngineOptions};
     use flowkvm_protocol::Role;
@@ -62,7 +62,7 @@ fn run() -> Result<(), String> {
     if std::env::var_os("FLOWKVM_LOG_STDERR").is_none() {
         std::env::set_var("FLOWKVM_LOG_STDERR", "1");
     }
-    let engine = Engine::start(EngineOptions::windows(home))?;
+    let engine = Engine::start(EngineOptions::native(home))?;
     let mut cfg = engine.config();
     if let Some(r) = role {
         cfg.role = r;
@@ -142,7 +142,7 @@ fn run() -> Result<(), String> {
 }
 
 /// `nearby` | `connect NAME share|receive` | `accept NAME` | `decline NAME` | `status`
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn command(engine: &flowkvm_core::Engine, line: &str) -> Result<(), String> {
     let mut parts = line.split_whitespace();
     let cmd = parts.next().unwrap_or_default();

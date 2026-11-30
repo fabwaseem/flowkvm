@@ -6,6 +6,39 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
+### Added
+- **macOS and Linux.** A Mac can control other PCs and be controlled; so can a Linux PC on X11.
+  Under Wayland a Linux PC can be controlled (through a virtual input device) but can't yet
+  control others. Mac builds are a universal app (`.dmg`); Linux gets a `.deb` (sets up
+  `/dev/uinput` access) and an AppImage. One release now contains all three systems.
+- Home shows a **Finish setting up this PC** checklist when the system still needs a permission
+  (macOS Accessibility and Input Monitoring, Linux uinput), with buttons to the right settings.
+- **Add a PC** gives Mac and Linux visitors the right download and setup steps.
+- Pairing keys are encrypted at rest on macOS and Linux too (ChaCha20-Poly1305, key file only the
+  user can read).
+- **Protocol 2, the groundwork for macOS and Linux.** Keys travel as physical-key codes (USB HID)
+  instead of Windows codes, so any OS can type them with its own keyboard layout. PCs on 0.4 and
+  PCs on 0.3 still connect: they agree on protocol 1 and keys are converted on the way.
+- Caps Lock, Num Lock and Scroll Lock follow you: the PC you move to switches its lock keys to
+  match this one.
+- Settings → Keyboard and mouse → **Ctrl and Cmd on a Mac**: swap Ctrl and Cmd when controlling a
+  Mac (on by default), so Ctrl+C here is Cmd+C there.
+- Each PC tells the other which OS it runs and what it can do, so the app can explain problems
+  such as a missing macOS permission.
+
+### Changed
+- When control returns, held modifier keys are released after the other keys, so no stray
+  shortcut fires on the other PC.
+- AltGr no longer forwards Windows' extra Left Ctrl; the receiving PC produces AltGr itself.
+
+### Fixed
+- A picture or file the other PC refused (over its size limit) no longer shows as sent when it
+  was small enough to go out before the refusal arrived.
+
+## [0.3.1] - 2026-11-29
+
 ### Added
 - Published beyond GitHub: a website (https://fabwaseem.github.io/flowkvm/), a Scoop bucket in
   this repository, winget (`AnjumLabs.FlowKVM`, first version in review) and a Chocolatey package.

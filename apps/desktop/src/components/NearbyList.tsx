@@ -5,11 +5,13 @@ import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { Button, Expander, Ico, ProgressRing, SettingsCard, Stack, SubRow, Tag } from "@/components/ui/fluent";
 import type { NearbyView, StatusSnapshot } from "@/lib/api";
 import { deviceLabel } from "@/lib/describe";
+import { useOs } from "@/lib/os";
 
 /** Unpaired FlowKVM PCs on the network, each with a Connect button. */
 export function NearbyList({ status, devices, emptyHint }: { status: StatusSnapshot; devices: NearbyView[]; emptyHint?: boolean }) {
   const { connect } = useConnect();
   const addPc = useAddPc();
+  const os = useOs();
   return (
     <Stack>
       {devices.map((d) => (
@@ -54,8 +56,18 @@ export function NearbyList({ status, devices, emptyHint }: { status: StatusSnaps
       <Expander icon={InformationCircleIcon} title="Don't see your PC?" description="Things to check">
         <SubRow title="Same network" description="Both PCs must be on the same local network (Wi-Fi or cable). Guest networks often block PCs from seeing each other." />
         <SubRow title="FlowKVM open on both" description="It can stay minimised in the system tray, but it has to be running." />
-        <SubRow title="Network type is Private" description="Windows blocks discovery on Public networks. Settings → Network & internet → your network → Private network." />
-        <SubRow title="Firewall" description="Allow FlowKVM when Windows Firewall asks. Ports: TCP 47800 and 47802, UDP 47801." />
+        {os === "windows" && (
+          <>
+            <SubRow title="Network type is Private" description="Windows blocks discovery on Public networks. Settings → Network & internet → your network → Private network." />
+            <SubRow title="Firewall" description="Allow FlowKVM when Windows Firewall asks. Ports: TCP 47800 and 47802, UDP 47801." />
+          </>
+        )}
+        {os === "macos" && (
+          <SubRow title="Local Network access" description="Turn on FlowKVM in System Settings → Privacy & Security → Local Network, and allow incoming connections if the firewall asks." />
+        )}
+        {os === "linux" && (
+          <SubRow title="Firewall" description="If a firewall is on (ufw, firewalld), allow TCP 47800 and 47802 and UDP 47801, e.g. sudo ufw allow 47800:47802/tcp && sudo ufw allow 47801/udp." />
+        )}
         <SubRow title={`This PC: ${status.interfaces.map((i) => i.ip).join(", ") || "no network"}`} description="Devices → Connect manually works when discovery is blocked." />
       </Expander>
     </Stack>

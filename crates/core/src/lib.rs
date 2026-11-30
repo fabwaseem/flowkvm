@@ -13,6 +13,7 @@ pub mod hotkey;
 pub mod injector;
 pub mod logging;
 pub mod nearby;
+pub mod permissions;
 pub mod platform;
 pub mod router;
 pub mod session;

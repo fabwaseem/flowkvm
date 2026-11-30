@@ -40,8 +40,8 @@ async fn pair_route_inject_disconnect_release_reconnect() {
             x: 1280 + 30,
             y: 720 + 10,
         });
-        assert!(r.on_key(key(0xA2, 0x1D, false)));
-        assert!(r.on_key(key(0x41, 0x1E, false)));
+        assert!(r.on_win_key(key(0xA2, 0x1D, false)));
+        assert!(r.on_win_key(key(0x41, 0x1E, false)));
         assert!(r.on_mouse(RawMouse::Button {
             button: MouseButton::Right,
             down: true,
@@ -115,16 +115,16 @@ async fn pair_route_inject_disconnect_release_reconnect() {
 async fn emergency_hotkey_releases_client_input() {
     let h = Harness::start(HarnessOptions::default()).await.unwrap();
     h.enter_remote().unwrap();
-    h.router.0.lock().on_key(key(0x41, 0x1E, false));
+    h.router.0.lock().on_win_key(key(0x41, 0x1E, false));
     wait_until("A held", T, || h.sink.pressed().held_key_count() == 1)
         .await
         .unwrap();
     {
         let mut r = h.router.0.lock();
-        r.on_key(key(0xA2, 0x1D, false));
-        r.on_key(key(0xA4, 0x38, false));
-        r.on_key(key(0xA0, 0x2A, false));
-        assert!(r.on_key(key(0x7B, 0x58, false)), "hotkey swallowed");
+        r.on_win_key(key(0xA2, 0x1D, false));
+        r.on_win_key(key(0xA4, 0x38, false));
+        r.on_win_key(key(0xA0, 0x2A, false));
+        assert!(r.on_win_key(key(0x7B, 0x58, false)), "hotkey swallowed");
         assert_eq!(r.owner(), 0);
     }
     wait_until("emergency release reached client", T, || {

@@ -8,7 +8,8 @@ use crate::hotkey::{Hotkey, Modifiers};
 use flowkvm_diagnostics::{Counter, LatencyWindow};
 use flowkvm_input_windows::{RawKey, RawMouse};
 use flowkvm_protocol::{
-    InputEvent, KeyEvent, Message, MouseButtonEvent, MouseMove, MouseWheel, MoveMode, StateSnapshot,
+    InputEvent, KeyCode, KeyEvent, Message, MouseButtonEvent, MouseMove, MouseWheel, MoveMode,
+    StateSnapshot,
 };
 use flowkvm_screen_layout::{Layout, MachineIdx, MoveOutcome, Transition, HOST};
 use flowkvm_state::{OwnershipTracker, LOCAL_OWNER};
@@ -25,6 +26,8 @@ pub enum OutMsg {
     Input(InputEvent),
     ReleaseAll,
     Snapshot(StateSnapshot),
+    /// Caps/Num/Scroll lock state the client should match (sent on entry).
+    LockState(u8),
 }
 
 impl OutMsg {
@@ -33,6 +36,7 @@ impl OutMsg {
             OutMsg::Input(e) => (*e).into(),
             OutMsg::ReleaseAll => Message::ReleaseAll,
             OutMsg::Snapshot(s) => Message::StateSnapshot(*s),
+            OutMsg::LockState(b) => Message::LockState(*b),
         }
     }
 }
@@ -53,6 +57,11 @@ pub trait RouterIo {
     fn set_cursor(&mut self, x: i32, y: i32);
     fn now(&self) -> Instant {
         Instant::now()
+    }
+    /// Current Caps/Num/Scroll lock state ([`flowkvm_protocol::keys::lock`] bits), if the
+    /// platform can read it reliably.
+    fn lock_state(&self) -> Option<u8> {
+        None
     }
 }
 
@@ -241,6 +250,10 @@ impl<IO: RouterIo> Router<IO> {
         if !ok {
             self.shared.dropped_moves.inc();
         }
+        // Typing continues with the same Caps/Num Lock as on this PC.
+        if let Some(bits) = self.io.lock_state() {
+            let _ = self.send(t.to_machine, OutMsg::LockState(bits), now);
+        }
         self.notify(from, t.to_machine, SwitchReason::Edge);
     }
 
@@ -322,7 +335,11 @@ impl<IO: RouterIo> Router<IO> {
                     let owner = self.owner;
                     if !self.send(
                         owner,
-                        OutMsg::Input(InputEvent::Wheel(MouseWheel { axis, delta })),
+                        OutMsg::Input(InputEvent::Wheel(MouseWheel {
+                            axis,
+                            delta,
+                            continuous: false,
+                        })),
                         now,
                     ) {
                         self.shared.dropped_moves.inc();
@@ -402,19 +419,34 @@ impl<IO: RouterIo> Router<IO> {
         true
     }
 
-    pub fn on_key(&mut self, ev: RawKey) -> bool {
+    /// A key from a Windows low-level hook.
+    pub fn on_win_key(&mut self, ev: RawKey) -> bool {
+        match flowkvm_protocol::keys::windows::to_hid(ev.vk, ev.scan, ev.extended) {
+            Some(code) => self.on_key(code, ev.up),
+            None => self.on_unmapped_key(),
+        }
+    }
+
+    /// A key the platform can't express as a HID code (e.g. the fake Left Ctrl Windows sends
+    /// before AltGr). It is never forwarded; it is swallowed while another PC has control.
+    pub fn on_unmapped_key(&mut self) -> bool {
+        self.check_owner_alive();
+        self.owner != LOCAL_OWNER
+    }
+
+    /// A physical key transition. Returns `true` to suppress it locally.
+    pub fn on_key(&mut self, code: KeyCode, up: bool) -> bool {
         let now = self.io.now();
         self.check_owner_alive();
-        self.mods.update(ev.vk, ev.extended, !ev.up);
-        if !ev.up && self.mods.matches(&self.opts.hotkey, ev.vk) {
+        self.mods.update(code, !up);
+        if !up && self.mods.matches(&self.opts.hotkey, code) {
             self.emergency();
             return true;
         }
         let k = KeyEvent {
-            vk: ev.vk,
-            scan: ev.scan,
-            up: ev.up,
-            extended: ev.extended,
+            code,
+            up,
+            repeat: !up && self.ownership.is_held(code),
         };
         let to = self.ownership.route_key(&k, self.owner);
         let r = if to == LOCAL_OWNER {

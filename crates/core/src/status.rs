@@ -59,6 +59,10 @@ pub struct SessionView {
     pub peer_version: String,
     pub rtt: Percentiles,
     pub client_stats: ClientStats,
+    /// Operating system the peer reported (protocol 2+); "unknown" for older peers.
+    pub peer_os: flowkvm_protocol::Os,
+    /// Why the peer can't do something (e.g. a missing macOS permission); empty if all is well.
+    pub peer_detail: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -88,10 +92,13 @@ pub struct LiveSession {
     pub peer_version: String,
     pub rtt: LatencyWindow,
     pub client_stats: parking_lot::Mutex<ClientStats>,
+    /// Sent by protocol 2 peers right after the handshake.
+    pub peer_info: parking_lot::Mutex<Option<flowkvm_protocol::PeerInfo>>,
 }
 
 impl LiveSession {
     pub fn view(&self) -> SessionView {
+        let info = self.peer_info.lock().clone();
         SessionView {
             machine_id: flowkvm_security::hex(&self.machine_id),
             name: self.name.clone(),
@@ -101,6 +108,8 @@ impl LiveSession {
             peer_version: self.peer_version.clone(),
             rtt: self.rtt.percentiles(),
             client_stats: *self.client_stats.lock(),
+            peer_os: info.as_ref().map(|i| i.os).unwrap_or_default(),
+            peer_detail: info.map(|i| i.detail).unwrap_or_default(),
         }
     }
 }
@@ -218,5 +227,18 @@ impl StatusHub {
 
     pub fn session_count(&self) -> usize {
         self.sessions.read().len()
+    }
+
+    /// Store a peer's PeerInfo on its live session.
+    pub fn set_peer_info(&self, session_id: u64, info: flowkvm_protocol::PeerInfo) {
+        if let Some(s) = self
+            .sessions
+            .read()
+            .iter()
+            .find(|s| s.session_id == session_id)
+        {
+            *s.peer_info.lock() = Some(info);
+        }
+        self.emit(EngineEvent::Status);
     }
 }

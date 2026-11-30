@@ -10,7 +10,10 @@ use crate::sync::{ClipboardSync, Control};
 use flowkvm_networking::framed::{FrameReader, FrameWriter};
 use flowkvm_networking::transport::{server_handshake, TlsListener};
 use flowkvm_networking::{NetError, NetResult};
-use flowkvm_protocol::{ClipboardUpdate, DisconnectReason, Message, MonitorInfo};
+use flowkvm_protocol::{
+    ClipboardUpdate, DisconnectReason, InputEvent, KeyCode, KeyEvent, Message, MonitorInfo, Os,
+    PeerInfo, StateSnapshot, PROTOCOL_HID,
+};
 use flowkvm_screen_layout::{
     EdgeRef, Layout, LayoutOptions, MachineIdx, MachineScreens, Monitor, HOST,
 };
@@ -20,6 +23,7 @@ use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -453,6 +457,7 @@ async fn run_session<R, W>(
         peer_version: hs.peer_version.clone(),
         rtt: flowkvm_diagnostics::LatencyWindow::new(256),
         client_stats: Mutex::new(Default::default()),
+        peer_info: Mutex::new(None),
     });
     ctx.hub.add_session(live.clone());
     ctx.router.send(RouterCommand::TargetUp {
@@ -473,7 +478,17 @@ async fn run_session<R, W>(
     };
     let epoch = ctx.epoch;
     let hub = ctx.hub.clone();
+    let protocol = hs.protocol;
+    // Decided again when the client's PeerInfo arrives (its OS isn't known before).
+    let swap_mode = ctx.cfg.read().input.ctrl_cmd_swap.clone();
+    let swap = Arc::new(AtomicBool::new(should_swap_ctrl_cmd(&swap_mode, None)));
+    let wswap = swap.clone();
+    let my_info = local_peer_info(&*ctx.platform, true);
     let writer = async move {
+        if protocol >= PROTOCOL_HID {
+            w.push(&Message::PeerInfo(my_info));
+            w.flush().await?;
+        }
         let mut hb = tokio::time::interval(Duration::from_millis(hb_ms));
         hb.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut stamps: Vec<Instant> = Vec::with_capacity(256);
@@ -484,10 +499,15 @@ async fn run_session<R, W>(
                     // Drain everything already queued and send it as one batch: no added
                     // delay for a single event, fewer syscalls under 1-8 kHz polling.
                     stamps.clear();
-                    w.push(&first.msg.to_message());
+                    let swap = wswap.load(Relaxed);
+                    if let Some(m) = wire_message(&first.msg, protocol, swap) {
+                        w.push(&m);
+                    }
                     stamps.push(first.captured);
                     while let Ok(o) = out_rx.try_recv() {
-                        w.push(&o.msg.to_message());
+                        if let Some(m) = wire_message(&o.msg, protocol, swap) {
+                            w.push(&m);
+                        }
                         stamps.push(o.captured);
                         if stamps.len() >= 512 { break; }
                     }
@@ -575,6 +595,10 @@ async fn run_session<R, W>(
                     }
                     return Ok(());
                 }
+                Message::PeerInfo(info) => {
+                    swap.store(should_swap_ctrl_cmd(&swap_mode, Some(info.os)), Relaxed);
+                    rctx.hub.set_peer_info(sid, info);
+                }
                 Message::Error(e) => return Err(NetError::Other(e.message)),
                 _ => {}
             }
@@ -622,6 +646,69 @@ async fn run_session<R, W>(
         ctx.hub
             .set_state(ConnState::Connected, format!("{n} client(s) connected"));
     }
+}
+
+/// This PC's PeerInfo.
+pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
+    let (caps, detail) = platform.capabilities();
+    PeerInfo {
+        os: Os::current(),
+        caps,
+        detail,
+    }
+}
+
+/// Whether keys sent to a peer running `peer_os` swap Ctrl with Cmd/Windows. In "auto" mode
+/// they do when exactly one side is a Mac, so shortcuts keep working with the same fingers
+/// (Ctrl+C here is Cmd+C there).
+pub fn should_swap_ctrl_cmd(mode: &str, peer_os: Option<Os>) -> bool {
+    match mode {
+        "always" => true,
+        "never" => false,
+        _ => match peer_os {
+            Some(peer) if peer != Os::Unknown => {
+                (peer == Os::Macos) != (Os::current() == Os::Macos)
+            }
+            _ => false,
+        },
+    }
+}
+
+fn swap_ctrl_cmd(c: KeyCode) -> KeyCode {
+    use flowkvm_protocol::keys::hid;
+    match c {
+        c if c == hid::LEFT_CTRL => hid::LEFT_META,
+        c if c == hid::LEFT_META => hid::LEFT_CTRL,
+        c if c == hid::RIGHT_CTRL => hid::RIGHT_META,
+        c if c == hid::RIGHT_META => hid::RIGHT_CTRL,
+        c => c,
+    }
+}
+
+/// The frame to send for a queued router message, in the form this session's peer
+/// understands. `None` means the peer can't receive it (it is skipped).
+pub fn wire_message(o: &crate::router::OutMsg, protocol: u8, swap: bool) -> Option<Message> {
+    use crate::router::OutMsg;
+    let m = match o {
+        OutMsg::Input(InputEvent::Key(k)) if swap => Message::Key(KeyEvent {
+            code: swap_ctrl_cmd(k.code),
+            ..*k
+        }),
+        OutMsg::Snapshot(s) if swap => {
+            let mut out = StateSnapshot {
+                buttons: s.buttons,
+                ..Default::default()
+            };
+            for slot in s.slots() {
+                if let Some(c) = KeyCode::from_slot(slot).map(swap_ctrl_cmd) {
+                    out.set_slot(c.slot().unwrap_or(slot));
+                }
+            }
+            Message::StateSnapshot(out)
+        }
+        o => o.to_message(),
+    };
+    m.for_protocol(protocol)
 }
 
 /// Host-side clipboard: local change → all clients.
@@ -675,5 +762,61 @@ mod tests {
         assert_eq!(l.machine(1).unwrap().offset, (-1920, 0));
         // left edge of H1 disabled → no transition there
         assert!(l.local_edge_transition(HOST, (1, 500), (0, 500)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+    use crate::router::OutMsg;
+    use flowkvm_protocol::keys::hid;
+
+    #[test]
+    fn old_peers_get_windows_codes_and_never_new_messages() {
+        let k = OutMsg::Input(InputEvent::Key(KeyEvent::down(hid::LEFT)));
+        match wire_message(&k, 1, false) {
+            Some(Message::KeyV1(l)) => assert_eq!((l.scan, l.extended), (0x4B, true)),
+            m => panic!("{m:?}"),
+        }
+        assert_eq!(wire_message(&OutMsg::LockState(1), 1, false), None);
+        assert_eq!(
+            wire_message(&OutMsg::LockState(1), 2, false),
+            Some(Message::LockState(1))
+        );
+        assert_eq!(
+            wire_message(&k, 2, false),
+            Some(Message::Key(KeyEvent::down(hid::LEFT)))
+        );
+    }
+
+    #[test]
+    fn ctrl_and_cmd_swap_consistently_for_keys_and_snapshots() {
+        let ctrl = OutMsg::Input(InputEvent::Key(KeyEvent::down(hid::LEFT_CTRL)));
+        assert_eq!(
+            wire_message(&ctrl, 2, true),
+            Some(Message::Key(KeyEvent::down(hid::LEFT_META)))
+        );
+        let mut s = StateSnapshot::default();
+        s.set_slot(hid::RIGHT_CTRL.slot().unwrap());
+        s.set_slot(hid::letter(b'C').unwrap().slot().unwrap());
+        match wire_message(&OutMsg::Snapshot(s), 2, true) {
+            Some(Message::StateSnapshot(out)) => {
+                assert!(out.contains_slot(hid::RIGHT_META.slot().unwrap()));
+                assert!(!out.contains_slot(hid::RIGHT_CTRL.slot().unwrap()));
+                assert!(out.contains_slot(hid::letter(b'C').unwrap().slot().unwrap()));
+            }
+            m => panic!("{m:?}"),
+        }
+    }
+
+    #[test]
+    fn auto_swap_only_between_mac_and_non_mac() {
+        let here = Os::current();
+        let other_mac = here != Os::Macos;
+        assert_eq!(should_swap_ctrl_cmd("auto", Some(Os::Macos)), other_mac);
+        assert!(!should_swap_ctrl_cmd("auto", Some(here)));
+        assert!(!should_swap_ctrl_cmd("auto", None), "unknown peer: no swap");
+        assert!(should_swap_ctrl_cmd("always", None));
+        assert!(!should_swap_ctrl_cmd("never", Some(Os::Macos)));
     }
 }

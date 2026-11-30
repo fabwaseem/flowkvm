@@ -1,22 +1,34 @@
-//! FlowKVM wire protocol, version 1.
+//! FlowKVM wire protocol.
+//!
+//! The frame format (24-byte header) is version 1 and unchanged since 0.1. On top of it, the
+//! session protocol is negotiated in HELLO (`min_version`..`max_version`): protocol 1 carries
+//! Windows key codes (0.1 to 0.3), protocol 2 carries USB HID key codes, lock-key state, scroll
+//! flags and peer capabilities (0.4+). Messages added in protocol 2 are only ever sent to peers
+//! that negotiated it.
 //!
 //! Pure encoding/decoding: no I/O, no allocation on the input hot path beyond the
 //! caller-supplied output buffer. See `docs/PROTOCOL.md` for the normative description.
 
 mod codec;
 mod input;
+pub mod keys;
 mod messages;
 
 pub use codec::{ByteReader, ByteWriter};
 pub use input::*;
+pub use keys::KeyCode;
 pub use messages::*;
 
 use thiserror::Error;
 
-/// Frame format version written in every header.
-pub const PROTOCOL_VERSION: u8 = 1;
-/// Lowest protocol version this build can speak.
+/// Frame format version written in every header (unchanged since 0.1).
+pub const FRAME_VERSION: u8 = 1;
+/// Highest session protocol version this build speaks (negotiated in HELLO).
+pub const PROTOCOL_VERSION: u8 = 2;
+/// Lowest session protocol version this build can speak.
 pub const MIN_PROTOCOL_VERSION: u8 = 1;
+/// First session protocol with HID key codes, lock state, scroll flags and peer info.
+pub const PROTOCOL_HID: u8 = 2;
 /// Size of the fixed frame header.
 pub const HEADER_LEN: usize = 24;
 /// Global hard limit for any payload.
@@ -73,10 +85,22 @@ pub enum MessageType {
     InputMouseMove = 0x10,
     InputMouseButton = 0x11,
     InputMouseWheel = 0x12,
+    /// Protocol 1: Windows virtual key + scan code.
     InputKey = 0x13,
+    /// Protocol 1: Windows scan/VK bitsets.
     InputStateSnapshot = 0x14,
+    /// Protocol 2: HID key code.
+    InputKeyHid = 0x15,
+    /// Protocol 2: HID key slot bitset.
+    InputStateSnapshotHid = 0x16,
+    /// Protocol 2: wheel with flags (continuous).
+    InputMouseWheelEx = 0x17,
+    /// Protocol 2: Caps/Num/Scroll lock state the receiver should match.
+    LockState = 0x18,
     Heartbeat = 0x20,
     HeartbeatAck = 0x21,
+    /// Protocol 2: operating system and capabilities, sent once after the handshake.
+    PeerInfo = 0x22,
     ScreenTopology = 0x30,
     ClipboardUpdate = 0x31,
     ReleaseAll = 0x40,
@@ -97,7 +121,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 20] = [
+    pub const ALL: [MessageType; 25] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -107,8 +131,13 @@ impl MessageType {
         MessageType::InputMouseWheel,
         MessageType::InputKey,
         MessageType::InputStateSnapshot,
+        MessageType::InputKeyHid,
+        MessageType::InputStateSnapshotHid,
+        MessageType::InputMouseWheelEx,
+        MessageType::LockState,
         MessageType::Heartbeat,
         MessageType::HeartbeatAck,
+        MessageType::PeerInfo,
         MessageType::ScreenTopology,
         MessageType::ClipboardUpdate,
         MessageType::ReleaseAll,
@@ -141,6 +170,11 @@ impl MessageType {
             InputMouseWheel => LengthRule::Exact(5),
             InputKey => LengthRule::Exact(5),
             InputStateSnapshot => LengthRule::Exact(64 + 32 + 1),
+            InputKeyHid => LengthRule::Exact(5),
+            InputStateSnapshotHid => LengthRule::Exact(keys::KEY_BITSET_BYTES as u32 + 1),
+            InputMouseWheelEx => LengthRule::Exact(6),
+            LockState => LengthRule::Exact(1),
+            PeerInfo => LengthRule::Max(1 + 4 + 2 + MAX_NAME_BYTES as u32),
             Heartbeat => LengthRule::Exact(8),
             HeartbeatAck => LengthRule::Exact(8 + ClientStats::ENCODED_LEN as u32),
             ScreenTopology => {
@@ -165,6 +199,10 @@ impl MessageType {
                 | MessageType::InputMouseWheel
                 | MessageType::InputKey
                 | MessageType::InputStateSnapshot
+                | MessageType::InputKeyHid
+                | MessageType::InputStateSnapshotHid
+                | MessageType::InputMouseWheelEx
+                | MessageType::LockState
                 | MessageType::ReleaseAll
         )
     }
@@ -207,7 +245,7 @@ impl Header {
     /// `payload_len` bytes afterwards.
     pub fn decode(b: &[u8; HEADER_LEN]) -> Result<Self> {
         let version = b[0];
-        if !(MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&version) {
+        if version != FRAME_VERSION {
             return Err(ProtocolError::UnsupportedVersion(version));
         }
         let msg_type = MessageType::from_u8(b[1])?;
@@ -269,7 +307,7 @@ pub fn encode_frame(session_id: u64, seq: u64, message: &Message, out: &mut Vec<
     message.encode_payload(&mut w);
     let payload_len = (out.len() - start - HEADER_LEN) as u32;
     let header = Header {
-        version: PROTOCOL_VERSION,
+        version: FRAME_VERSION,
         msg_type: message.msg_type(),
         flags: 0,
         payload_len,

@@ -1,3 +1,4 @@
+use crate::keys::KeyCode;
 use serde::{Deserialize, Serialize};
 
 /// Standard mouse buttons. Wire values are stable.
@@ -39,39 +40,70 @@ pub enum WheelAxis {
 #[serde(rename_all = "lowercase")]
 #[repr(u8)]
 pub enum MoveMode {
-    /// Absolute position in the receiver's virtual-desktop pixels.
+    /// Absolute position in the receiver's own desktop coordinates (Windows: pixels; macOS:
+    /// points; each side reports its monitors in the units it injects in).
     #[default]
     Absolute = 0,
-    /// Relative delta in pixels.
+    /// Relative delta in the receiver's units.
     Relative = 1,
 }
 
-/// A keyboard transition. `scan` is the hardware scan code (0 if the key has none),
-/// `extended` is the E0 prefix flag.
+/// A keyboard transition of one physical key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyEvent {
+    pub code: KeyCode,
+    pub up: bool,
+    /// An auto-repeat of a key that is already down (the sender's keyboard repeat). Receivers
+    /// that don't repeat injected keys themselves (macOS) mark the event as a repeat.
+    pub repeat: bool,
+}
+
+impl KeyEvent {
+    pub fn down(code: KeyCode) -> Self {
+        Self {
+            code,
+            up: false,
+            repeat: false,
+        }
+    }
+    pub fn release(code: KeyCode) -> Self {
+        Self {
+            code,
+            up: true,
+            repeat: false,
+        }
+    }
+    /// Bitset slot of the key; `None` for codes this protocol can't track.
+    pub fn slot(&self) -> Option<u16> {
+        self.code.slot()
+    }
+}
+
+/// A key event as protocol 1 carried it (Windows virtual key + scan code). Only used to talk
+/// to peers older than 0.4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LegacyKey {
     pub vk: u16,
     pub scan: u16,
     pub up: bool,
     pub extended: bool,
 }
 
-/// Identity of a physical key for state tracking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum KeySlot {
-    /// `scan | extended << 8`, range 0..512.
-    Scan(u16),
-    /// Virtual-key fallback for keys without a scan code.
-    Vk(u8),
-}
-
-impl KeyEvent {
-    pub fn slot(&self) -> KeySlot {
-        if self.scan != 0 && self.scan < 0x100 {
-            KeySlot::Scan(self.scan | ((self.extended as u16) << 8))
-        } else {
-            KeySlot::Vk((self.vk & 0xff) as u8)
-        }
+impl LegacyKey {
+    pub fn to_key(self) -> Option<KeyEvent> {
+        crate::keys::windows::to_hid(self.vk, self.scan, self.extended).map(|code| KeyEvent {
+            code,
+            up: self.up,
+            repeat: false,
+        })
+    }
+    pub fn from_key(k: &KeyEvent) -> Option<Self> {
+        crate::keys::windows::from_hid(k.code).map(|w| LegacyKey {
+            vk: w.vk,
+            scan: w.scan,
+            up: k.up,
+            extended: w.extended,
+        })
     }
 }
 
@@ -88,10 +120,15 @@ pub struct MouseButtonEvent {
     pub down: bool,
 }
 
+/// Wheel movement: 120 = one notch (Windows `WHEEL_DELTA`, Linux `v120`); smaller values are
+/// high-resolution steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MouseWheel {
     pub axis: WheelAxis,
     pub delta: i32,
+    /// From a touchpad or other continuous device rather than a notched wheel. macOS receivers
+    /// scroll by pixels for continuous input and by lines for wheels.
+    pub continuous: bool,
 }
 
 /// Any injectable input event.

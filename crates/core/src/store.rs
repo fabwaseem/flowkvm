@@ -4,7 +4,8 @@
 use crate::config::write_atomic;
 use flowkvm_protocol::Role;
 use flowkvm_security::{
-    fingerprint_display, hex, secret_store, unhex, DeviceIdentity, Fingerprint, PairKey,
+    fingerprint_display, hex, secret_store::SecretStore, unhex, DeviceIdentity, Fingerprint,
+    PairKey,
 };
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -91,6 +92,7 @@ pub struct Store {
     pub machine_id: [u8; 16],
     pub identity: DeviceIdentity,
     peers: RwLock<Vec<Peer>>,
+    secrets: SecretStore,
 }
 
 fn now_secs() -> u64 {
@@ -103,6 +105,7 @@ fn now_secs() -> u64 {
 impl Store {
     pub fn open(home: &Path) -> Result<Self, StoreError> {
         std::fs::create_dir_all(home)?;
+        let secrets = SecretStore::open(home)?;
         let id_path = home.join("identity.toml");
         let (machine_id, identity) = match std::fs::read_to_string(&id_path) {
             Ok(s) => {
@@ -114,7 +117,7 @@ impl Store {
                     decode_hex_vec(&f.cert).ok_or_else(|| StoreError::Corrupt("cert".into()))?;
                 let key_blob =
                     decode_hex_vec(&f.key).ok_or_else(|| StoreError::Corrupt("key".into()))?;
-                let key = secret_store::unprotect(&key_blob)?;
+                let key = secrets.unprotect(&key_blob)?;
                 (mid, DeviceIdentity::from_parts(cert, key))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -123,19 +126,20 @@ impl Store {
                 let f = IdentityFile {
                     machine_id: hex(&mid),
                     cert: hex(&identity.cert_der),
-                    key: hex(&secret_store::protect(&identity.key_der)?),
+                    key: hex(&secrets.protect(&identity.key_der)?),
                 };
                 write_atomic(&id_path, toml::to_string(&f).unwrap().as_bytes())?;
                 (mid, identity)
             }
             Err(e) => return Err(e.into()),
         };
-        let peers = load_peers(&home.join("peers.toml"))?;
+        let peers = load_peers(&home.join("peers.toml"), &secrets)?;
         Ok(Self {
             dir: home.to_path_buf(),
             machine_id,
             identity,
             peers: RwLock::new(peers),
+            secrets,
         })
     }
 
@@ -229,7 +233,7 @@ impl Store {
                 name: p.name,
                 role: p.role,
                 fingerprint: hex(&p.fingerprint),
-                key: hex(&secret_store::protect(&p.key)?),
+                key: hex(&self.secrets.protect(&p.key)?),
                 paired_at: p.paired_at,
             });
         }
@@ -250,7 +254,7 @@ fn decode_hex_vec(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn load_peers(path: &Path) -> Result<Vec<Peer>, StoreError> {
+fn load_peers(path: &Path, secrets: &SecretStore) -> Result<Vec<Peer>, StoreError> {
     let s = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -267,7 +271,7 @@ fn load_peers(path: &Path) -> Result<Vec<Peer>, StoreError> {
             tracing::warn!("skipping malformed peer record");
             continue;
         };
-        let Ok(key) = secret_store::unprotect(&blob) else {
+        let Ok(key) = secrets.unprotect(&blob) else {
             tracing::warn!(name = %r.name, "cannot decrypt pairing key (different user/machine?); peer skipped");
             continue;
         };
