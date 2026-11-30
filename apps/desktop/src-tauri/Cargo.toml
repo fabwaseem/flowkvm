@@ -20,7 +20,7 @@ flowkvm-core.workspace = true
 flowkvm-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
@@ -32,8 +32,3 @@ base64 = "0.22"
 rustls.workspace = true
 tracing.workspace = true
 tokio.workspace = true
-
-# The pointer highlight is a transparent window, which macOS only allows with this flag
-# (tauri.macos.conf.json sets app.macOSPrivateApi to match).
-[target.'cfg(target_os = "macos")'.dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
