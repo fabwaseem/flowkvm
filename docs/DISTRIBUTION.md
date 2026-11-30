@@ -16,7 +16,7 @@ one at a time.
 | Website: https://fabwaseem.github.io/flowkvm/ | Live | Yes (`pages.yml` on changes to `site/`; always shows the newest release) | Nothing |
 | Scoop (bucket in this repo) | Live | Yes (CI updates `bucket/flowkvm.json`) | Nothing |
 | winget | First version submitted: [microsoft/winget-pkgs#492506](https://github.com/microsoft/winget-pkgs/pull/492506) | Yes, with `WINGET_TOKEN` | Accept the CLA on that PR; add the token |
-| Chocolatey | 0.3.1 pushed, in moderation | Yes (`CHOCO_API_KEY` is set) | Done |
+| Chocolatey | 0.3.1 in moderation; 0.4.0 waits for it | Yes (`CHOCO_API_KEY` is set) | Once 0.3.1 is approved, run **Actions → Publish** for the newest version |
 | SourceForge: https://sourceforge.net/projects/flowkvm/ | Live | Yes (SourceForge's own GitHub sync) | Done |
 | UniGetUI, WingetUI-style front-ends | Automatic | Yes | Nothing (they read winget, Scoop and Chocolatey) |
 | Microsoft Store | Blocked on code signing | Partly | Code signing first, then a Partner Center account |
@@ -62,7 +62,9 @@ leaves updates to `scoop update flowkvm`, instead of installing a second copy.
    version, for example `0.3.0`. Later versions follow automatically.
 
 Every version goes through Chocolatey's moderation: automatic validation and verification, plus a
-human review for new packages. The first one can take a few days. Users install with
+human review for new packages. The first one can take a few days. While a version is waiting for that review,
+Chocolatey refuses newer ones (`403 Forbidden` in the Publish run); push the newest version again
+with **Actions → Publish → Run workflow** once the waiting one is approved. Users install with
 `choco install flowkvm`. The package template lives in `packaging/chocolatey/`.
 
 ## SourceForge
