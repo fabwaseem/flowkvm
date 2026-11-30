@@ -681,6 +681,16 @@ impl<IO: RouterIo> Router<IO> {
         true
     }
 
+    /// Relative motion while another PC has control (capture backends without positions).
+    pub fn on_mouse_delta(&mut self, dx: i32, dy: i32) -> bool {
+        if self.owner == LOCAL_OWNER {
+            return false;
+        }
+        let now = self.io.now();
+        self.check_owner_alive();
+        self.on_move(self.park.0 + dx, self.park.1 + dy, now)
+    }
+
     /// A key from a Windows low-level hook.
     pub fn on_win_key(&mut self, ev: RawKey) -> bool {
         match flowkvm_protocol::keys::windows::to_hid(ev.vk, ev.scan, ev.extended) {

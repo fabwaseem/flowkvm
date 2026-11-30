@@ -197,6 +197,13 @@ mod native {
         fn is_remote(&self) -> bool {
             self.router.owner() != flowkvm_state::LOCAL_OWNER
         }
+        fn on_mouse_delta(&mut self, dx: i32, dy: i32) -> bool {
+            self.router.on_mouse_delta(dx, dy)
+        }
+        fn on_capture_lost(&mut self) {
+            self.router
+                .force_local(crate::router::SwitchReason::Requested);
+        }
         fn on_wake(&mut self) {
             self.drain();
         }
