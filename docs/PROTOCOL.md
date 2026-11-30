@@ -48,8 +48,10 @@ connection without allocating.
 | 0x22 | PEER_INFO *(2)* | both, once after AUTHENTICATE | `os u8 (0 unknown, 1 Windows, 2 macOS, 3 Linux), caps u32, detail str16` |
 | 0x23 | SWAP_ROLES *(2)* | both | empty. The receiver takes the other role (host ↔ client) and the two reconnect; sent only to peers whose PEER_INFO has caps bit `32` |
 | 0x30 | SCREEN_TOPOLOGY | C→H (H→C informational) | `count u8, count × Monitor` |
-| 0x24 | DEVICE_STATUS *(2)* | both | `battery u8 (0-100, 255 = none), charging u8, wifi u8 (0-100, 255 = unknown), count u8 (≤ 8), count × mac [6]`. Sent after PEER_INFO and when it changes (at most every 15 s); only to peers with caps bit `64` |
+| 0x24 | DEVICE_STATUS *(2)* | both | `battery u8 (0-100, 255 = none), charging u8, wifi u8 (0-100, 255 = unknown), idle_s u16 (seconds since input, 65535 = unknown), count u8 (≤ 8), count × mac [6]`. Sent after PEER_INFO and when it changes (at most every 15 s); only to peers with caps bit `64` |
 | 0x25 | LOCK_SCREEN *(2)* | both | empty. The sender's screen was locked; the receiver locks too when "Lock together" is on. Only to peers with caps bit `128` |
+| 0x26 | GAMEPAD *(2)* | H→C | `index u8 (0-3), buttons u16 (XInput bits), left_trigger u8, right_trigger u8, lx i16, ly i16, rx i16, ry i16, reserved u16`. Only to peers with caps bit `512` |
+| 0x27 | ARRANGEMENT *(2)* | H→C | `count u8, count × Monitor` (the host's screens), `count u8, count × (x i32, y i32, w i32, h i32)` (each of the client's screens in the host's arrangement). Two-way control: only to peers with caps bit `1024` |
 | 0x31 | CLIPBOARD_UPDATE | both | `format u8, data bytes32`. Format `1`: UTF-8 text. Format `2` (only to peers with caps bit `256`): `text_len u32, text, html` (UTF-8, HTML fragment) |
 | 0x40 | RELEASE_ALL | H→C | empty |
 | 0x41 | DISCONNECT | both | `reason u8` |
@@ -96,7 +98,9 @@ When exactly one side is a Mac, the host swaps Ctrl and Cmd/Windows on keys and 
 
 `caps` in PEER_INFO: `1` can capture (control others), `2` can inject (be controlled), `4` text
 clipboard, `8` pictures and files, `16` lock-key sync, `32` understands SWAP_ROLES, `64` sends and understands DEVICE_STATUS, `128` understands
-LOCK_SCREEN, `256` understands formatted clipboard text (CLIPBOARD_UPDATE format 2). `detail` explains a missing capability for
+LOCK_SCREEN, `256` understands formatted clipboard text (CLIPBOARD_UPDATE format 2), `512` can play game
+controller input, `1024` two-way control (the client also sends its own input to the host, as
+input messages on the same session). `detail` explains a missing capability for
 display on the other PC (for example a macOS permission that is off).
 
 ## Handshake
@@ -175,3 +179,9 @@ the sizes to add up to `total`, write into a private folder, and set their clipb
   older peers never see it. Protocol 1 HELLO, key and snapshot encodings are byte-identical to 0.3.
 * Golden byte vectors for every message live in `crates/protocol/tests/compat.rs`; changing an
   encoding requires a new message type or a new session protocol version.
+
+## Transfer connection additions (0.7)
+
+| Type | Name | Payload |
+|---|---|---|
+| 0x58 | AUDIO | `rate u32, channels u8, pcm bytes32` (interleaved 16-bit little-endian samples, at most 16 KiB). Sent only to peers reporting version 0.7 or later; played only while that peer has the pointer |

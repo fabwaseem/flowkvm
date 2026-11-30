@@ -44,6 +44,35 @@ All notable changes are documented here. The format follows
   `--switch "Laptop"`, `--stay on|off|toggle`, `--wake "Laptop"`, `--send-to "Laptop" <files>`.
 - Diagnostics shows how this PC captures and injects input (hooks, event tap, X11 or uinput).
 
+- **Both keyboards and mice work both ways:** the PC being controlled can move its own pointer
+  across to the PC that shares, and its keyboard and mouse then work there, without swapping
+  (turn it on on both PCs).
+- **Drag files across the screen edge:** drag files against an edge that leads to another PC and
+  a drop zone appears there; drop them to send them to that PC.
+- **Linux under Wayland can control other PCs** (beta): through the InputCapture portal and libei
+  (GNOME 46+, KDE Plasma 6.1+). The desktop asks once to allow it.
+- **Phone remote:** a phone's browser becomes a touchpad and keyboard for whichever PC has the
+  pointer, and switches PCs. Off by default; protected by a PIN (Settings → Phone remote).
+- **Across networks:** connect manually by name as well as by address (for example a Tailscale
+  name, or `name:port` with port forwarding).
+- **Game controllers follow the pointer:** Xbox-compatible controllers on a Windows PC work on the
+  PC that has the pointer (Windows with the free ViGEmBus driver, or Linux).
+- **Sound follows the pointer** (Windows): while one PC controls another, what the other plays
+  comes out of this PC's speakers, over the encrypted file connection.
+- **Arrangements per network:** save the arrangement for "home" and "office"; FlowKVM uses the
+  right one by itself on each network.
+- **Keep awake together:** while you use one PC, the connected ones don't sleep or turn their
+  screens off.
+- **Run commands on events** (plugins): when the pointer moves to another PC, a PC connects or
+  disconnects, or this PC locks or unlocks.
+- **Local API** for Stream Deck and scripts: `http://127.0.0.1:47809` with a token (off by
+  default): status, switch, stay, wake.
+- **Managed settings:** administrators can force settings with `policy.toml` (and block connecting
+  new PCs); an **MSI installer** is published next to the setup program.
+- **German and Spanish** (Settings → Language).
+- Formatted text is also sent from Mac and Linux; "Stay on this PC in full-screen apps" works on
+  Linux X11 too.
+
 ### Changed
 - Keyboard and screen reader use: the page list works with the arrow keys, screens in the
   arrangement move with the arrow keys (Shift for bigger steps), crossings toggle with Enter or
