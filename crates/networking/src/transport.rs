@@ -37,6 +37,20 @@ pub type ServerTls = tokio_rustls::server::TlsStream<TcpStream>;
 fn tune(sock: &TcpStream) -> std::io::Result<()> {
     // Latency over throughput: never wait to coalesce small input frames.
     sock.set_nodelay(true)?;
+    // Mark the traffic as interactive (DSCP EF / "voice"). Wi-Fi (WMM) sends such frames from
+    // its highest-priority queue, ahead of downloads and video on the same network. Best effort:
+    // ignored where the OS or network does not use it.
+    let s = socket2::SockRef::from(sock);
+    match sock.local_addr() {
+        Ok(std::net::SocketAddr::V4(_)) => {
+            let _ = s.set_tos_v4(0xB8);
+        }
+        Ok(std::net::SocketAddr::V6(_)) => {
+            #[cfg(not(windows))]
+            let _ = s.set_tclass_v6(0xB8);
+        }
+        Err(_) => {}
+    }
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-import { Delete02Icon, Link04Icon, MoreHorizontalIcon, RefreshIcon, Unlink04Icon } from "@hugeicons/core-free-icons";
+import { ArrowDataTransferHorizontalIcon, Delete02Icon, Link04Icon, MoreHorizontalIcon, RefreshIcon, Unlink04Icon } from "@hugeicons/core-free-icons";
 import { useState } from "react";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { NearbyList } from "@/components/NearbyList";
@@ -21,7 +21,7 @@ import {
   TextBox,
 } from "@/components/ui/fluent";
 import { api, errorText, type PairingView, type StatusSnapshot } from "@/lib/api";
-import { availableDevices, deviceLabel, myDevices, relationText, type MyDevice } from "@/lib/describe";
+import { availableDevices, deviceLabel, deviceState, myDevices, relationText, swapLabel, type MyDevice } from "@/lib/describe";
 import type { Push } from "@/lib/hooks";
 import { fmtDuration, fmtUs } from "@/lib/utils";
 
@@ -94,6 +94,7 @@ function DeviceCard({ d, status, refresh, push, onForget }: { d: MyDevice; statu
       push("error", errorText(e));
     }
   };
+  const st = deviceState(d);
   return (
     <Expander
       title={
@@ -101,15 +102,21 @@ function DeviceCard({ d, status, refresh, push, onForget }: { d: MyDevice; statu
           <DeviceGlyph kind={d.device} size={28} active={d.connected} offline={!d.online} />
           <span className="flex flex-col">
             <span>{d.name}</span>
-            <span className="text-caption text-fg-2">{relationText(d)}</span>
+            <span className="text-caption text-fg-2">
+              {d.disconnected
+                ? d.relation === "controlled"
+                  ? `Disconnected · reconnect from ${d.name}`
+                  : "Disconnected · use Reconnect now to connect again"
+                : relationText(d)}
+            </span>
           </span>
         </span>
       }
       header={
         <>
           <span className="flex items-center gap-2 text-caption text-fg-2">
-            <Dot tone={d.connected ? "success" : d.online ? "warning" : "neutral"} pulse={!d.connected && d.online} />
-            {d.connected ? (d.rtt_us !== null ? `Connected · ${fmtUs(d.rtt_us)}` : "Connected") : d.online ? "Connecting…" : "Offline"}
+            <Dot tone={st.tone} pulse={st.pulse} />
+            {d.connected && d.rtt_us !== null ? `Connected · ${fmtUs(d.rtt_us)}` : st.text}
           </span>
           <Menu
             trigger={
@@ -118,6 +125,17 @@ function DeviceCard({ d, status, refresh, push, onForget }: { d: MyDevice; statu
               </Button>
             }
           >
+            {d.connected && d.can_swap && (
+              <MenuItem
+                icon={ArrowDataTransferHorizontalIcon}
+                onSelect={run(async () => {
+                  await api.reverseConnection();
+                  push("info", "Swapping… both PCs reconnect in a moment.");
+                })}
+              >
+                {swapLabel(d)}
+              </MenuItem>
+            )}
             {isClient && d.connected && <MenuItem icon={Unlink04Icon} onSelect={run(api.disconnect)}>Disconnect</MenuItem>}
             {isClient && !d.connected && <MenuItem icon={RefreshIcon} onSelect={run(api.reconnect)}>Reconnect now</MenuItem>}
             {!isClient && d.connected && <MenuItem icon={Unlink04Icon} onSelect={run(api.disconnect)}>Disconnect all</MenuItem>}

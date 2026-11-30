@@ -46,6 +46,7 @@ connection without allocating.
 | 0x20 | HEARTBEAT | H→C | `t_us u64` (sender monotonic clock) |
 | 0x21 | HEARTBEAT_ACK | C→H | `t_us u64 (echo), stats ClientStats` |
 | 0x22 | PEER_INFO *(2)* | both, once after AUTHENTICATE | `os u8 (0 unknown, 1 Windows, 2 macOS, 3 Linux), caps u32, detail str16` |
+| 0x23 | SWAP_ROLES *(2)* | both | empty. The receiver takes the other role (host ↔ client) and the two reconnect; sent only to peers whose PEER_INFO has caps bit `32` |
 | 0x30 | SCREEN_TOPOLOGY | C→H (H→C informational) | `count u8, count × Monitor` |
 | 0x31 | CLIPBOARD_UPDATE | both | `format u8 (1 = UTF-8 text), data bytes32` |
 | 0x40 | RELEASE_ALL | H→C | empty |
@@ -84,7 +85,7 @@ When exactly one side is a Mac, the host swaps Ctrl and Cmd/Windows on keys and 
 (setting `input.ctrl_cmd_swap`: `auto`, `always`, `never`).
 
 `caps` in PEER_INFO: `1` can capture (control others), `2` can inject (be controlled), `4` text
-clipboard, `8` pictures and files, `16` lock-key sync. `detail` explains a missing capability for
+clipboard, `8` pictures and files, `16` lock-key sync, `32` understands SWAP_ROLES. `detail` explains a missing capability for
 display on the other PC (for example a macOS permission that is off).
 
 ## Handshake

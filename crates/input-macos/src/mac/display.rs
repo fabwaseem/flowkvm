@@ -89,6 +89,29 @@ pub(crate) fn clamp_to_displays(p: CGPoint, rects: &[CGRect]) -> CGPoint {
 
 static PARK_X: AtomicI32 = AtomicI32::new(0);
 static PARK_Y: AtomicI32 = AtomicI32::new(0);
+/// The cursor is detached from the mouse (another PC has control).
+static DETACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Where the cursor is parked while another PC has control.
+pub(crate) fn park() -> (i32, i32) {
+    (PARK_X.load(Relaxed), PARK_Y.load(Relaxed))
+}
+
+/// Detach the cursor from the mouse while another PC has control: the cursor stays parked and
+/// events still carry the mouse's movement (kCGMouseEventDeltaX/Y). No per-event warping, so
+/// nothing races with events already in flight.
+pub(crate) fn set_detached(on: bool) {
+    if DETACHED.swap(on, Relaxed) != on {
+        // SAFETY: plain call.
+        unsafe {
+            CGAssociateMouseAndMouseCursorPosition(!on);
+        }
+    }
+}
+
+pub(crate) fn is_detached() -> bool {
+    DETACHED.load(Relaxed)
+}
 
 /// Move the cursor without generating a mouse event (used to park it while another PC has
 /// control, and to place it when control returns).
@@ -104,10 +127,13 @@ pub(crate) fn warp_back() {
         x: PARK_X.load(Relaxed) as f64,
         y: PARK_Y.load(Relaxed) as f64,
     };
-    // SAFETY: plain calls. Re-associating avoids the ~0.25 s freeze that follows a warp.
+    // SAFETY: plain calls. Re-associating avoids the ~0.25 s freeze that follows a warp; while
+    // detached it stays detached.
     unsafe {
         CGWarpMouseCursorPosition(p);
-        CGAssociateMouseAndMouseCursorPosition(true);
+        if !DETACHED.load(Relaxed) {
+            CGAssociateMouseAndMouseCursorPosition(true);
+        }
     }
 }
 
