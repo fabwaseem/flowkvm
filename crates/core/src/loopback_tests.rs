@@ -414,3 +414,68 @@ async fn files_are_fetched_only_when_pasted() {
     assert!(res.is_err(), "superseded files must not be served");
     let _ = std::fs::remove_dir_all(src);
 }
+
+/// Each PC tells the other its battery and Wi-Fi signal; formatted text survives the trip.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn device_status_and_rich_text_reach_the_other_pc() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    *h.client.hub.local_device.write() = flowkvm_protocol::DeviceStatus {
+        battery: Some(42),
+        charging: true,
+        wifi: Some(70),
+        macs: vec![[1, 2, 3, 4, 5, 6]],
+    };
+    h.client.send_control(Control::DeviceStatus(
+        h.client.hub.local_device.read().clone(),
+    ));
+    wait_until("host sees the laptop's battery", T, || {
+        h.host
+            .hub
+            .sessions
+            .read()
+            .first()
+            .and_then(|s| s.device.lock().clone())
+            .is_some_and(|d| d.battery == Some(42) && d.wifi == Some(70))
+    })
+    .await
+    .unwrap();
+    let id = flowkvm_security::hex(&h.client_store.machine_id);
+    assert!(h.host.wake.can_wake(&id), "the laptop can be woken later");
+
+    crate::host::on_local_clipboard(&h.host, "Bold".into(), Some("<b>Bold</b>".into()));
+    wait_until("formatted text on the laptop", T, || {
+        h.client.platform.clipboard_read(1000).as_deref() == Some("Bold")
+    })
+    .await
+    .unwrap();
+}
+
+/// "Send to PC": files land in the receiver's chosen folder (renamed when the name is taken)
+/// and its clipboard stays as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sent_files_land_in_the_chosen_folder() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    let base = std::env::temp_dir().join(format!("flowkvm-send-{}", uuid::Uuid::new_v4()));
+    let dest = base.join("Inbox");
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join("report.txt"), b"old").unwrap();
+    h.host.cfg.write().clipboard.save_to = dest.display().to_string();
+    let src = base.join("report.txt");
+    std::fs::write(&src, b"new report").unwrap();
+
+    let t = h.client.transfers.clone();
+    let n = tokio::task::spawn_blocking(move || t.send_files(vec![src], None))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(n, 1);
+    let got = dest.join("report (2).txt");
+    wait_until("file saved in the chosen folder", T, || got.is_file())
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&got).unwrap(), b"new report");
+    assert_eq!(std::fs::read(dest.join("report.txt")).unwrap(), b"old");
+    assert!(h.host_fake.rich.lock().is_none(), "clipboard untouched");
+    let _ = std::fs::remove_dir_all(base);
+}
