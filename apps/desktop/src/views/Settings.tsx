@@ -70,6 +70,17 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
             ]}
           />
         </SettingsCard>
+        <SettingsCard icon={KeyboardIcon} title="Ctrl and Cmd on a Mac" description="Swap them so shortcuts use the same fingers: Ctrl+C here is Cmd+C on the Mac">
+          <Select
+            value={cfg.input.ctrl_cmd_swap}
+            onChange={(v) => update((c) => (c.input.ctrl_cmd_swap = v as "auto" | "always" | "never"))}
+            options={[
+              { value: "auto", label: "Swap with Macs (recommended)" },
+              { value: "always", label: "Always swap" },
+              { value: "never", label: "Never swap" },
+            ]}
+          />
+        </SettingsCard>
         <Expander icon={Mouse01Icon} title="Screen edge switching" description="When the pointer crosses to another PC">
           <SubRow title="Don't switch while a mouse button is held" description="Stops drags and window moves from crossing over by accident">
             <Toggle checked={cfg.input.lock_while_button_held} onChange={(v) => update((c) => (c.input.lock_while_button_held = v))} label="Lock while button held" />

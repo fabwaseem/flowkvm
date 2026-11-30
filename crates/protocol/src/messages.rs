@@ -1,5 +1,6 @@
 use crate::codec::{ByteReader, ByteWriter};
 use crate::input::*;
+use crate::keys::{self, KEY_BITSET_BYTES};
 use crate::{
     MessageType, ProtocolError, Result, MAX_CHUNK_BYTES, MAX_CLIPBOARD_BYTES, MAX_CLIP_ENTRIES,
     MAX_CLIP_PATH_BYTES, MAX_MONITORS, MAX_NAME_BYTES,
@@ -103,15 +104,67 @@ pub struct Authenticate {
     pub mac: [u8; 32],
 }
 
-/// Pressed-state snapshot: 512 scan slots, 256 VK slots, 5 buttons.
+/// Pressed-state snapshot: one bit per key slot ([`crate::keys::KeyCode::slot`]) and the
+/// mouse buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StateSnapshot {
+    pub keys: [u8; KEY_BITSET_BYTES],
+    pub buttons: u8,
+}
+
+impl Default for StateSnapshot {
+    fn default() -> Self {
+        Self {
+            keys: [0; KEY_BITSET_BYTES],
+            buttons: 0,
+        }
+    }
+}
+
+impl StateSnapshot {
+    pub fn contains_slot(&self, slot: u16) -> bool {
+        let s = slot as usize;
+        s < keys::KEY_SLOTS && self.keys[s / 8] & (1 << (s % 8)) != 0
+    }
+    pub fn set_slot(&mut self, slot: u16) {
+        let s = slot as usize;
+        if s < keys::KEY_SLOTS {
+            self.keys[s / 8] |= 1 << (s % 8);
+        }
+    }
+    pub fn contains_button(&self, b: MouseButton) -> bool {
+        self.buttons & b.bit() != 0
+    }
+    /// Slots set in this snapshot.
+    pub fn slots(&self) -> impl Iterator<Item = u16> + '_ {
+        (0..keys::KEY_SLOTS as u16).filter(|&s| self.contains_slot(s))
+    }
+
+    /// The same state as protocol 1 encodes it (Windows scan/VK slots).
+    pub fn to_legacy(&self) -> LegacySnapshot {
+        let mut out = LegacySnapshot {
+            buttons: self.buttons,
+            ..Default::default()
+        };
+        for slot in self.slots() {
+            let win = keys::KeyCode::from_slot(slot).and_then(keys::windows::from_hid);
+            if let Some(w) = win {
+                out.set(keys::windows::legacy_slot(w));
+            }
+        }
+        out
+    }
+}
+
+/// Protocol 1 snapshot: 512 scan slots (`scan | extended << 8`), 256 VK slots, 5 buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegacySnapshot {
     pub scan_bits: [u8; 64],
     pub vk_bits: [u8; 32],
     pub buttons: u8,
 }
 
-impl Default for StateSnapshot {
+impl Default for LegacySnapshot {
     fn default() -> Self {
         Self {
             scan_bits: [0; 64],
@@ -121,28 +174,102 @@ impl Default for StateSnapshot {
     }
 }
 
-impl StateSnapshot {
-    pub fn contains_slot(&self, slot: KeySlot) -> bool {
-        match slot {
-            KeySlot::Scan(s) => {
-                let s = s as usize & 0x1ff;
-                self.scan_bits[s / 8] & (1 << (s % 8)) != 0
-            }
-            KeySlot::Vk(v) => self.vk_bits[v as usize / 8] & (1 << (v % 8)) != 0,
+impl LegacySnapshot {
+    /// `slot` as returned by [`keys::windows::legacy_slot`].
+    pub fn set(&mut self, slot: u16) {
+        if slot >= 512 {
+            let v = (slot - 512) as usize & 0xff;
+            self.vk_bits[v / 8] |= 1 << (v % 8);
+        } else {
+            let s = slot as usize & 0x1ff;
+            self.scan_bits[s / 8] |= 1 << (s % 8);
         }
     }
-    pub fn set_slot(&mut self, slot: KeySlot) {
-        match slot {
-            KeySlot::Scan(s) => {
-                let s = s as usize & 0x1ff;
-                self.scan_bits[s / 8] |= 1 << (s % 8)
+
+    /// Convert to a protocol 2 snapshot (keys that have no HID code are dropped).
+    pub fn to_snapshot(&self) -> StateSnapshot {
+        let mut out = StateSnapshot {
+            buttons: self.buttons,
+            ..Default::default()
+        };
+        for i in 0..512u16 {
+            if self.scan_bits[i as usize / 8] & (1 << (i % 8)) != 0 {
+                let w = keys::windows::from_legacy_slot(i);
+                if let Some(slot) =
+                    keys::windows::to_hid(w.vk, w.scan, w.extended).and_then(|c| c.slot())
+                {
+                    out.set_slot(slot);
+                }
             }
-            KeySlot::Vk(v) => self.vk_bits[v as usize / 8] |= 1 << (v % 8),
+        }
+        for v in 0..256u16 {
+            if self.vk_bits[v as usize / 8] & (1 << (v % 8)) != 0 {
+                if let Some(slot) = keys::windows::to_hid(v, 0, false).and_then(|c| c.slot()) {
+                    out.set_slot(slot);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Operating system of a peer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+#[repr(u8)]
+pub enum Os {
+    #[default]
+    Unknown = 0,
+    Windows = 1,
+    Macos = 2,
+    Linux = 3,
+}
+
+impl Os {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Os::Windows,
+            2 => Os::Macos,
+            3 => Os::Linux,
+            _ => Os::Unknown,
         }
     }
-    pub fn contains_button(&self, b: MouseButton) -> bool {
-        self.buttons & b.bit() != 0
+    /// The OS this build runs on.
+    pub fn current() -> Self {
+        if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::Macos
+        } else if cfg!(target_os = "linux") {
+            Os::Linux
+        } else {
+            Os::Unknown
+        }
     }
+}
+
+/// Capability bits in [`PeerInfo`].
+pub mod caps {
+    /// Can capture this PC's keyboard and mouse to control others.
+    pub const CAPTURE: u32 = 1;
+    /// Can be controlled (inject input).
+    pub const INJECT: u32 = 2;
+    /// Shares text through the clipboard.
+    pub const CLIPBOARD_TEXT: u32 = 4;
+    /// Shares pictures and files.
+    pub const CLIPBOARD_RICH: u32 = 8;
+    /// Can match Caps/Num/Scroll lock state on request.
+    pub const LOCK_SYNC: u32 = 16;
+}
+
+/// Sent once by each side after a protocol 2 handshake.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerInfo {
+    pub os: Os,
+    pub caps: u32,
+    /// Why a capability is missing, for display on the other PC (e.g. "Accessibility
+    /// permission is off"). Empty when everything works.
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -229,20 +356,46 @@ pub enum Message {
     Authenticate(Authenticate),
     MouseMove(MouseMove),
     MouseButton(MouseButtonEvent),
+    /// Protocol 2 wheel (with flags).
     MouseWheel(MouseWheel),
+    /// Protocol 1 wheel (`continuous` is not sent).
+    MouseWheelV1(MouseWheel),
+    /// Protocol 2 key (HID code).
     Key(KeyEvent),
+    /// Protocol 1 key (Windows codes).
+    KeyV1(LegacyKey),
+    /// Protocol 2 snapshot.
     StateSnapshot(StateSnapshot),
-    Heartbeat { t_us: u64 },
-    HeartbeatAck { t_us: u64, stats: ClientStats },
+    /// Protocol 1 snapshot.
+    StateSnapshotV1(LegacySnapshot),
+    /// Protocol 2: lock keys the receiver should match ([`crate::keys::lock`] bits).
+    LockState(u8),
+    Heartbeat {
+        t_us: u64,
+    },
+    HeartbeatAck {
+        t_us: u64,
+        stats: ClientStats,
+    },
+    /// Protocol 2: who the peer is and what it can do.
+    PeerInfo(PeerInfo),
     ScreenTopology(Vec<MonitorInfo>),
     ClipboardUpdate(ClipboardUpdate),
     ReleaseAll,
     Disconnect(DisconnectReason),
     Error(ErrorMsg),
     ClipOffer(ClipOffer),
-    ClipChunk { id: u64, data: Vec<u8> },
-    ClipDone { id: u64 },
-    ClipCancel { id: u64, reason: u8 },
+    ClipChunk {
+        id: u64,
+        data: Vec<u8>,
+    },
+    ClipDone {
+        id: u64,
+    },
+    ClipCancel {
+        id: u64,
+        reason: u8,
+    },
 }
 
 impl From<InputEvent> for Message {
@@ -266,11 +419,16 @@ impl Message {
             Message::Authenticate(_) => T::Authenticate,
             Message::MouseMove(_) => T::InputMouseMove,
             Message::MouseButton(_) => T::InputMouseButton,
-            Message::MouseWheel(_) => T::InputMouseWheel,
-            Message::Key(_) => T::InputKey,
-            Message::StateSnapshot(_) => T::InputStateSnapshot,
+            Message::MouseWheel(_) => T::InputMouseWheelEx,
+            Message::MouseWheelV1(_) => T::InputMouseWheel,
+            Message::Key(_) => T::InputKeyHid,
+            Message::KeyV1(_) => T::InputKey,
+            Message::StateSnapshot(_) => T::InputStateSnapshotHid,
+            Message::StateSnapshotV1(_) => T::InputStateSnapshot,
+            Message::LockState(_) => T::LockState,
             Message::Heartbeat { .. } => T::Heartbeat,
             Message::HeartbeatAck { .. } => T::HeartbeatAck,
+            Message::PeerInfo(_) => T::PeerInfo,
             Message::ScreenTopology(_) => T::ScreenTopology,
             Message::ClipboardUpdate(_) => T::ClipboardUpdate,
             Message::ReleaseAll => T::ReleaseAll,
@@ -283,15 +441,41 @@ impl Message {
         }
     }
 
-    /// The input event carried by this message, if any.
+    /// The input event carried by this message, if any. Protocol 1 keys are converted to
+    /// HID codes (keys without one are dropped).
     pub fn as_input(&self) -> Option<InputEvent> {
         match self {
             Message::MouseMove(m) => Some(InputEvent::Move(*m)),
             Message::MouseButton(b) => Some(InputEvent::Button(*b)),
             Message::MouseWheel(w) => Some(InputEvent::Wheel(*w)),
+            Message::MouseWheelV1(w) => Some(InputEvent::Wheel(MouseWheel {
+                continuous: false,
+                ..*w
+            })),
             Message::Key(k) => Some(InputEvent::Key(*k)),
+            Message::KeyV1(k) => k.to_key().map(InputEvent::Key),
             _ => None,
         }
+    }
+
+    /// This message as a peer speaking `protocol` understands it. Returns `None` for
+    /// messages that protocol can't carry (they are skipped, never sent).
+    pub fn for_protocol(self, protocol: u8) -> Option<Message> {
+        if protocol >= crate::PROTOCOL_HID {
+            return Some(match self {
+                Message::KeyV1(k) => Message::Key(k.to_key()?),
+                Message::StateSnapshotV1(s) => Message::StateSnapshot(s.to_snapshot()),
+                Message::MouseWheelV1(w) => Message::MouseWheel(w),
+                m => m,
+            });
+        }
+        Some(match self {
+            Message::Key(k) => Message::KeyV1(LegacyKey::from_key(&k)?),
+            Message::StateSnapshot(s) => Message::StateSnapshotV1(s.to_legacy()),
+            Message::MouseWheel(w) => Message::MouseWheelV1(w),
+            Message::LockState(_) | Message::PeerInfo(_) => return None,
+            m => m,
+        })
     }
 
     pub fn encode_payload(&self, w: &mut ByteWriter<'_>) {
@@ -333,16 +517,36 @@ impl Message {
             Message::MouseWheel(m) => {
                 w.u8(m.axis as u8);
                 w.i32(m.delta);
+                w.u8(m.continuous as u8);
+            }
+            Message::MouseWheelV1(m) => {
+                w.u8(m.axis as u8);
+                w.i32(m.delta);
             }
             Message::Key(k) => {
+                w.u16(k.code.page);
+                w.u16(k.code.usage);
+                w.u8((k.up as u8) | ((k.repeat as u8) << 1));
+            }
+            Message::KeyV1(k) => {
                 w.u16(k.vk);
                 w.u16(k.scan);
                 w.u8((k.up as u8) | ((k.extended as u8) << 1));
             }
             Message::StateSnapshot(s) => {
+                w.bytes(&s.keys);
+                w.u8(s.buttons);
+            }
+            Message::StateSnapshotV1(s) => {
                 w.bytes(&s.scan_bits);
                 w.bytes(&s.vk_bits);
                 w.u8(s.buttons);
+            }
+            Message::LockState(b) => w.u8(*b),
+            Message::PeerInfo(p) => {
+                w.u8(p.os as u8);
+                w.u32(p.caps);
+                w.str16(&p.detail, MAX_NAME_BYTES);
             }
             Message::Heartbeat { t_us } => w.u64(*t_us),
             Message::HeartbeatAck { t_us, stats } => {
@@ -458,17 +662,66 @@ impl Message {
                 };
                 Message::MouseButton(MouseButtonEvent { button, down })
             }
-            MessageType::InputMouseWheel => {
+            MessageType::InputMouseWheel | MessageType::InputMouseWheelEx => {
                 let axis = match r.u8()? {
                     0 => WheelAxis::Vertical,
                     1 => WheelAxis::Horizontal,
                     _ => return Err(ProtocolError::InvalidField("wheel axis")),
                 };
-                Message::MouseWheel(MouseWheel {
-                    axis,
-                    delta: r.i32()?,
+                let delta = r.i32()?;
+                if ty == MessageType::InputMouseWheel {
+                    Message::MouseWheelV1(MouseWheel {
+                        axis,
+                        delta,
+                        continuous: false,
+                    })
+                } else {
+                    let flags = r.u8()?;
+                    if flags & !1 != 0 {
+                        return Err(ProtocolError::InvalidField("wheel flags"));
+                    }
+                    Message::MouseWheel(MouseWheel {
+                        axis,
+                        delta,
+                        continuous: flags & 1 != 0,
+                    })
+                }
+            }
+            MessageType::InputKeyHid => {
+                let code = keys::KeyCode::new(r.u16()?, r.u16()?);
+                let flags = r.u8()?;
+                if flags & !0b11 != 0 {
+                    return Err(ProtocolError::InvalidField("key flags"));
+                }
+                if code.slot().is_none() {
+                    return Err(ProtocolError::InvalidField("key code"));
+                }
+                Message::Key(KeyEvent {
+                    code,
+                    up: flags & 1 != 0,
+                    repeat: flags & 2 != 0,
                 })
             }
+            MessageType::InputStateSnapshotHid => {
+                let keys = r.array()?;
+                let buttons = r.u8()?;
+                if buttons & !0x1f != 0 {
+                    return Err(ProtocolError::InvalidField("button mask"));
+                }
+                Message::StateSnapshot(StateSnapshot { keys, buttons })
+            }
+            MessageType::LockState => {
+                let b = r.u8()?;
+                if b & !0b111 != 0 {
+                    return Err(ProtocolError::InvalidField("lock state"));
+                }
+                Message::LockState(b)
+            }
+            MessageType::PeerInfo => Message::PeerInfo(PeerInfo {
+                os: Os::from_u8(r.u8()?),
+                caps: r.u32()?,
+                detail: r.str16(MAX_NAME_BYTES)?,
+            }),
             MessageType::InputKey => {
                 let vk = r.u16()?;
                 let scan = r.u16()?;
@@ -479,7 +732,7 @@ impl Message {
                 if vk > 0xff || scan > 0xff {
                     return Err(ProtocolError::InvalidField("key code"));
                 }
-                Message::Key(KeyEvent {
+                Message::KeyV1(LegacyKey {
                     vk,
                     scan,
                     up: flags & 1 != 0,
@@ -493,7 +746,7 @@ impl Message {
                 if buttons & !0x1f != 0 {
                     return Err(ProtocolError::InvalidField("button mask"));
                 }
-                Message::StateSnapshot(StateSnapshot {
+                Message::StateSnapshotV1(LegacySnapshot {
                     scan_bits,
                     vk_bits,
                     buttons,

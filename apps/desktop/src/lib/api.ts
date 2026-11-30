@@ -52,7 +52,13 @@ export interface SessionView {
   peer_version: string;
   rtt: Percentiles;
   client_stats: ClientStats;
+  /** Reported by peers on 0.4+; "unknown" for older ones. */
+  peer_os: PeerOs;
+  /** Why the peer can't do something (e.g. a missing macOS permission). */
+  peer_detail: string;
 }
+
+export type PeerOs = "unknown" | "windows" | "macos" | "linux";
 
 export type DeviceKind = "desktop" | "laptop";
 export type InviteKind = "offer" | "request" | "decline";
@@ -231,6 +237,7 @@ export interface Config {
     switch_cooldown_ms: number;
     lock_while_button_held: boolean;
     mouse_mode: "absolute" | "relative";
+    ctrl_cmd_swap: "auto" | "always" | "never";
   };
   clipboard: {
     enabled: boolean;

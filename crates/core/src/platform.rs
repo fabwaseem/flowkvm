@@ -54,6 +54,15 @@ pub trait Platform: Send + Sync {
     fn wifi_low_latency(&self) -> Option<LowLatencyGuard> {
         None
     }
+    /// What this PC can do right now ([`flowkvm_protocol::caps`] bits) and, if something is
+    /// missing, why (shown on the other PC). Permissions can change at runtime.
+    fn capabilities(&self) -> (u32, String) {
+        use flowkvm_protocol::caps::*;
+        (
+            CAPTURE | INJECT | CLIPBOARD_TEXT | CLIPBOARD_RICH | LOCK_SYNC,
+            String::new(),
+        )
+    }
 }
 
 /// Keeps a platform low-latency setting active until dropped.
@@ -71,6 +80,12 @@ impl crate::router::RouterIo for PlatformRouterIo {
         flowkvm_input_windows::set_cursor_pos(x, y);
         #[cfg(not(windows))]
         let _ = (x, y);
+    }
+    fn lock_state(&self) -> Option<u8> {
+        #[cfg(windows)]
+        return Some(flowkvm_input_windows::lock_state());
+        #[cfg(not(windows))]
+        None
     }
 }
 
@@ -102,7 +117,7 @@ mod win {
             self.router.on_mouse(ev)
         }
         fn on_key(&mut self, ev: w::RawKey) -> bool {
-            self.router.on_key(ev)
+            self.router.on_win_key(ev)
         }
         fn on_wake(&mut self) {
             self.drain();
@@ -134,6 +149,9 @@ mod win {
         }
         fn refresh_desktop(&mut self) {
             self.0.refresh_desktop();
+        }
+        fn sync_locks(&mut self, want: u8) {
+            self.0.sync_locks(want);
         }
     }
 

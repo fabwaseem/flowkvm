@@ -1,12 +1,21 @@
-# FlowKVM Wire Protocol (version 1)
+# FlowKVM Wire Protocol
 
 All frames travel inside a TLS 1.3 stream over TCP. Integers are **little-endian**.
+
+Two version numbers are involved:
+
+* the **frame format** (the 24-byte header), version 1, unchanged since 0.1;
+* the **session protocol**, negotiated in HELLO: **1** (0.1 to 0.3) carries Windows key codes;
+  **2** (0.4+) carries USB HID key codes, lock-key state, scroll flags and peer information, so
+  Windows, macOS and Linux can control each other. A 0.4 PC talking to a 0.3 PC uses protocol 1
+  and converts keys at the edge; messages marked *(2)* below are never sent on a protocol 1
+  session.
 
 ## Frame header (24 bytes)
 
 | offset | size | field | notes |
 |---|---|---|---|
-| 0 | u8 | `version` | `1`. Unknown versions are rejected with `ERROR(UnsupportedVersion)`. |
+| 0 | u8 | `version` | Frame format, always `1`. Other values are rejected. |
 | 1 | u8 | `type` | see table below |
 | 2 | u16 | `flags` | reserved, must be 0 in v1 |
 | 4 | u32 | `payload_len` | ≤ per-type limit and ≤ global `MAX_PAYLOAD` (1 MiB) |
@@ -27,11 +36,16 @@ connection without allocating.
 | 0x04 | AUTHENTICATE | both | `session_id u64 (0 from client; new id from host), mac [32]` |
 | 0x10 | INPUT_MOUSE_MOVE | H→C | `mode u8 (0 abs, 1 rel), x i32, y i32` (9 bytes) |
 | 0x11 | INPUT_MOUSE_BUTTON | H→C | `button u8 (1 L,2 R,3 M,4 X1,5 X2), down u8` |
-| 0x12 | INPUT_MOUSE_WHEEL | H→C | `axis u8 (0 vertical, 1 horizontal), delta i32` |
-| 0x13 | INPUT_KEY | H→C | `vk u16, scan u16, flags u8 (bit0 up, bit1 extended)` |
-| 0x14 | INPUT_STATE_SNAPSHOT | H→C | `scan_bits [64], vk_bits [32], buttons u8` |
+| 0x12 | INPUT_MOUSE_WHEEL *(1)* | H→C | `axis u8 (0 vertical, 1 horizontal), delta i32` |
+| 0x13 | INPUT_KEY *(1)* | H→C | `vk u16, scan u16, flags u8 (bit0 up, bit1 extended)` (Windows codes) |
+| 0x14 | INPUT_STATE_SNAPSHOT *(1)* | H→C | `scan_bits [64], vk_bits [32], buttons u8` |
+| 0x15 | INPUT_KEY_HID *(2)* | H→C | `page u16, usage u16, flags u8 (bit0 up, bit1 repeat)` |
+| 0x16 | INPUT_STATE_SNAPSHOT_HID *(2)* | H→C | `keys [72] (bit per key slot), buttons u8` |
+| 0x17 | INPUT_MOUSE_WHEEL_EX *(2)* | H→C | `axis u8, delta i32, flags u8 (bit0 continuous)` |
+| 0x18 | LOCK_STATE *(2)* | H→C | `bits u8 (1 Caps, 2 Num, 4 Scroll)`: the client toggles its lock keys to match |
 | 0x20 | HEARTBEAT | H→C | `t_us u64` (sender monotonic clock) |
 | 0x21 | HEARTBEAT_ACK | C→H | `t_us u64 (echo), stats ClientStats` |
+| 0x22 | PEER_INFO *(2)* | both, once after AUTHENTICATE | `os u8 (0 unknown, 1 Windows, 2 macOS, 3 Linux), caps u32, detail str16` |
 | 0x30 | SCREEN_TOPOLOGY | C→H (H→C informational) | `count u8, count × Monitor` |
 | 0x31 | CLIPBOARD_UPDATE | both | `format u8 (1 = UTF-8 text), data bytes32` |
 | 0x40 | RELEASE_ALL | H→C | empty |
@@ -49,6 +63,29 @@ Encodings: `str16` = u16 length + UTF-8 (max 256 bytes for names); `bytes16` = u
 
 `ClientStats` = `injected u64, rejected_dup u64, rejected_session u64, inject_p50_us u32,
 inject_p95_us u32, inject_p99_us u32, held_keys u16, held_buttons u8`.
+
+### Keys (protocol 2)
+
+A key is the **physical key**, as a USB HID usage: page `0x07` (keyboard), `0x0C` (consumer: media
+and browser keys), `0x01` (system sleep/wake) or the vendor page `0xFF00`, which carries a Windows
+virtual-key code for the rare key with no HID equivalent (only Windows receivers type those). The
+receiver's own keyboard layout turns the key into a character, exactly like a keyboard plugged into
+it. Conversion tables live in `crates/protocol/src/keys.rs`.
+
+Every supported key has a **slot** (0..576) for bitsets: keyboard-page usages 4..255 use their
+usage, a fixed list of consumer/desktop keys uses 256..319, vendor-page VKs use 320 + VK. Keys
+without a slot are rejected by the decoder.
+
+`repeat` marks an auto-repeat of a key that is already down, so receivers that don't repeat
+injected keys themselves (macOS) can mark the event as a repeat. Windows' fake Left Ctrl before
+AltGr is never sent: every receiver produces AltGr from Right Alt.
+
+When exactly one side is a Mac, the host swaps Ctrl and Cmd/Windows on keys and snapshots it sends
+(setting `input.ctrl_cmd_swap`: `auto`, `always`, `never`).
+
+`caps` in PEER_INFO: `1` can capture (control others), `2` can inject (be controlled), `4` text
+clipboard, `8` pictures and files, `16` lock-key sync. `detail` explains a missing capability for
+display on the other PC (for example a macOS permission that is off).
 
 ## Handshake
 
@@ -120,9 +157,9 @@ the sizes to add up to `total`, write into a private folder, and set their clipb
 
 ## Compatibility rules
 
-* `version` in the header is the frame format; `HELLO` advertises the supported range; both sides use
-  `min(max_h, max_c)` and fail if below `max(min_h, min_c)`.
-* New message types must be ignorable: receivers in v1 reply `ERROR(UnknownType)` only during the
-  handshake and silently count unknown types afterwards.
+* `version` in the header is the frame format; `HELLO` advertises the supported session protocol
+  range; both sides use `min(max_h, max_c)` and fail if below `max(min_h, min_c)`.
+* A message added in a later session protocol is only sent on sessions that negotiated it, so
+  older peers never see it. Protocol 1 HELLO, key and snapshot encodings are byte-identical to 0.3.
 * Golden byte vectors for every message live in `crates/protocol/tests/compat.rs`; changing an
-  encoding requires bumping the version.
+  encoding requires a new message type or a new session protocol version.

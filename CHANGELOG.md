@@ -7,6 +7,24 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Protocol 2, the groundwork for macOS and Linux.** Keys travel as physical-key codes (USB HID)
+  instead of Windows codes, so any OS can type them with its own keyboard layout. PCs on 0.4 and
+  PCs on 0.3 still connect: they agree on protocol 1 and keys are converted on the way.
+- Caps Lock, Num Lock and Scroll Lock follow you: the PC you move to switches its lock keys to
+  match this one.
+- Settings → Keyboard and mouse → **Ctrl and Cmd on a Mac**: swap Ctrl and Cmd when controlling a
+  Mac (on by default), so Ctrl+C here is Cmd+C there.
+- Each PC tells the other which OS it runs and what it can do, so the app can explain problems
+  such as a missing macOS permission.
+
+### Changed
+- When control returns, held modifier keys are released after the other keys, so no stray
+  shortcut fires on the other PC.
+- AltGr no longer forwards Windows' extra Left Ctrl; the receiving PC produces AltGr itself.
+
+## [0.3.1] - 2026-11-29
+
+### Added
 - Published beyond GitHub: a website (https://fabwaseem.github.io/flowkvm/), a Scoop bucket in
   this repository, winget (`AnjumLabs.FlowKVM`, first version in review) and a Chocolatey package.
   CI publishes every release to all of them; see docs/DISTRIBUTION.md.

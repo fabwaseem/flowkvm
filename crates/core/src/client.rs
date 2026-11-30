@@ -347,6 +347,7 @@ pub async fn run_session<R, W>(
         peer_version: hs.peer_version.clone(),
         rtt: flowkvm_diagnostics::LatencyWindow::new(16),
         client_stats: Mutex::new(Default::default()),
+        peer_info: Mutex::new(None),
     });
     ctx.hub.add_session(live);
     // Pictures and files travel on a second connection, opened only to hosts that know it.
@@ -363,7 +364,12 @@ pub async fn run_session<R, W>(
     *ctx.hub.local_monitors.write() = monitors.clone();
     let stats = ctx.inject_stats.clone();
     let hub = ctx.hub.clone();
+    let my_info = crate::host::local_peer_info(&*ctx.platform, false);
+    let protocol = hs.protocol;
     let writer = async move {
+        if protocol >= flowkvm_protocol::PROTOCOL_HID {
+            w.push(&Message::PeerInfo(my_info));
+        }
         w.push(&Message::ScreenTopology(monitors));
         w.flush().await?;
         while let Some(c) = ctl_rx.recv().await {
@@ -458,12 +464,26 @@ pub async fn run_session<R, W>(
                     return Ok(());
                 }
                 Message::Error(e) => return Err(NetError::Other(e.message)),
+                Message::PeerInfo(info) => {
+                    rctx.hub.set_peer_info(sid, info);
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
                 msg @ (Message::MouseMove(_)
                 | Message::MouseButton(_)
                 | Message::MouseWheel(_)
+                | Message::MouseWheelV1(_)
                 | Message::Key(_)
+                | Message::KeyV1(_)
                 | Message::ReleaseAll
-                | Message::StateSnapshot(_)) => {
+                | Message::StateSnapshot(_)
+                | Message::StateSnapshotV1(_)
+                | Message::LockState(_)) => {
                     forward(
                         &rctx,
                         InjectCmd::Frame {

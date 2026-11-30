@@ -1,14 +1,15 @@
 //! Input injection with `SendInput`.
 
 use crate::{virtual_desktop, FLOWKVM_EXTRA_INFO};
+use flowkvm_protocol::keys::{lock, windows::from_hid};
 use flowkvm_protocol::{InputEvent, MouseButton, MoveMode, WheelAxis};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE,
-    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
-    MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-    MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
-    MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
+    GetKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
+    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
+    MOUSEEVENTF_XUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
 };
 
 /// Converts protocol events into `INPUT` records and sends them.
@@ -76,8 +77,10 @@ impl Injector {
         }
     }
 
-    pub fn to_input(&self, ev: &InputEvent) -> INPUT {
-        match ev {
+    /// The `INPUT` for an event, or `None` for a key Windows can't type (a code from another
+    /// OS with no Windows equivalent).
+    pub fn to_input(&self, ev: &InputEvent) -> Option<INPUT> {
+        Some(match ev {
             InputEvent::Move(m) => match m.mode {
                 MoveMode::Absolute => {
                     let (nx, ny) = self.normalize(m.x, m.y);
@@ -113,22 +116,45 @@ impl Injector {
                 Self::mouse(0, 0, w.delta, flags)
             }
             InputEvent::Key(k) => {
+                let w = from_hid(k.code)?;
                 let mut flags = KEYBD_EVENT_FLAGS(0);
                 if k.up {
                     flags |= KEYEVENTF_KEYUP;
                 }
-                if k.extended {
+                if w.extended {
                     flags |= KEYEVENTF_EXTENDEDKEY;
                 }
-                if k.scan != 0 {
+                if w.scan != 0 {
                     // Scan-code injection: the receiver's keyboard layout decides the character,
                     // exactly like a physical keyboard plugged into it.
-                    Self::key(0, k.scan, flags | KEYEVENTF_SCANCODE)
+                    Self::key(0, w.scan, flags | KEYEVENTF_SCANCODE)
                 } else {
-                    Self::key(k.vk, 0, flags)
+                    Self::key(w.vk, 0, flags)
                 }
             }
+        })
+    }
+
+    /// Press and release lock keys until Caps/Num/Scroll lock match `want`
+    /// ([`lock`] bits). Returns the bits that were toggled.
+    pub fn sync_locks(&mut self, want: u8) -> u8 {
+        let toggle = lock_state() ^ want;
+        let mut inputs = Vec::new();
+        for (bit, vk) in [
+            (lock::CAPS, 0x14u16),
+            (lock::NUM, 0x90),
+            (lock::SCROLL, 0x91),
+        ] {
+            if toggle & bit != 0 {
+                inputs.push(Self::key(vk, 0, KEYBD_EVENT_FLAGS(0)));
+                inputs.push(Self::key(vk, 0, KEYEVENTF_KEYUP));
+            }
         }
+        if !inputs.is_empty() {
+            // SAFETY: inputs is a valid slice of INPUT structures.
+            unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        }
+        toggle
     }
 
     /// Inject a batch atomically (SendInput guarantees no interleaving with other input).
@@ -139,23 +165,50 @@ impl Injector {
             return 0;
         }
         let mut stack: [INPUT; 16] = unsafe { std::mem::zeroed() };
-        let heap: Vec<INPUT>;
-        let inputs: &[INPUT] = if events.len() <= stack.len() {
-            for (slot, e) in stack.iter_mut().zip(events) {
-                *slot = self.to_input(e);
+        let mut heap: Vec<INPUT> = Vec::new();
+        let mut count = 0;
+        for e in events {
+            if let Some(input) = self.to_input(e) {
+                if count < stack.len() && heap.is_empty() {
+                    stack[count] = input;
+                } else {
+                    if heap.is_empty() {
+                        heap.extend_from_slice(&stack[..count]);
+                    }
+                    heap.push(input);
+                }
+                count += 1;
             }
-            &stack[..events.len()]
+        }
+        let skipped = events.len() - count;
+        if count == 0 {
+            return skipped;
+        }
+        let inputs: &[INPUT] = if heap.is_empty() {
+            &stack[..count]
         } else {
-            heap = events.iter().map(|e| self.to_input(e)).collect();
             &heap
         };
         // SAFETY: inputs is a valid slice of INPUT structures.
         let n = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) } as usize;
-        if n < events.len() {
+        if n < count {
             self.failures += 1;
         }
-        n
+        // Keys Windows can't type count as handled: nothing was blocked.
+        n + skipped
     }
+}
+
+/// Current Caps/Num/Scroll lock state ([`lock`] bits).
+pub fn lock_state() -> u8 {
+    let mut bits = 0;
+    for (bit, vk) in [(lock::CAPS, 0x14), (lock::NUM, 0x90), (lock::SCROLL, 0x91)] {
+        // SAFETY: plain Win32 call. The low bit is the toggle state.
+        if unsafe { GetKeyState(vk) } & 1 != 0 {
+            bits |= bit;
+        }
+    }
+    bits
 }
 
 #[cfg(test)]
