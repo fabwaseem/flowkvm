@@ -270,6 +270,9 @@ pub mod caps {
     pub const RICH_TEXT: u32 = 256;
     /// Can play game controller input ([`crate::Message::Gamepad`]).
     pub const GAMEPAD: u32 = 512;
+    /// Both PCs' keyboards and mice drive both: the client also captures and sends input to
+    /// the host ([`crate::Message::Arrangement`]).
+    pub const TWO_WAY: u32 = 1024;
 }
 
 /// A game controller in XInput terms (what Xbox controllers report on every OS).
@@ -473,6 +476,12 @@ pub enum Message {
     /// Lock this PC's screen (see [`crate::MessageType::LockScreen`]).
     LockScreen,
     Gamepad(GamepadState),
+    /// The host's screens, and where each of the client's screens is in the host's arrangement
+    /// (x, y, width, height in the host's units, in the client's screen order).
+    Arrangement {
+        host: Vec<MonitorInfo>,
+        yours: Vec<(i32, i32, i32, i32)>,
+    },
     Disconnect(DisconnectReason),
     Error(ErrorMsg),
     ClipOffer(ClipOffer),
@@ -548,6 +557,7 @@ impl Message {
             Message::DeviceStatus(_) => T::DeviceStatus,
             Message::LockScreen => T::LockScreen,
             Message::Gamepad(_) => T::Gamepad,
+            Message::Arrangement { .. } => T::Arrangement,
             Message::Disconnect(_) => T::Disconnect,
             Message::Error(_) => T::Error,
             Message::ClipOffer(_) => T::ClipOffer,
@@ -600,6 +610,7 @@ impl Message {
             | Message::DeviceStatus(_)
             | Message::LockScreen
             | Message::Gamepad(_)
+            | Message::Arrangement { .. }
             | Message::Audio { .. } => return None,
             m => m,
         })
@@ -715,6 +726,27 @@ impl Message {
                 w.u8(*channels);
                 let n = pcm.len().min(crate::MAX_AUDIO_BYTES) & !1;
                 w.bytes32(&pcm[..n]);
+            }
+            Message::Arrangement { host, yours } => {
+                let n = host.len().min(MAX_MONITORS);
+                w.u8(n as u8);
+                for m in &host[..n] {
+                    w.str16(&m.id, MAX_NAME_BYTES);
+                    w.i32(m.x);
+                    w.i32(m.y);
+                    w.u32(m.width);
+                    w.u32(m.height);
+                    w.u16(m.dpi);
+                    w.u8(m.primary as u8);
+                }
+                let k = yours.len().min(MAX_MONITORS);
+                w.u8(k as u8);
+                for r in &yours[..k] {
+                    w.i32(r.0);
+                    w.i32(r.1);
+                    w.i32(r.2);
+                    w.i32(r.3);
+                }
             }
             Message::Gamepad(g) => {
                 w.u8(g.index);
@@ -986,6 +1018,37 @@ impl Message {
                     channels,
                     pcm,
                 }
+            }
+            MessageType::Arrangement => {
+                let n = r.u8()? as usize;
+                if n > MAX_MONITORS {
+                    return Err(ProtocolError::InvalidField("too many monitors"));
+                }
+                let mut host = Vec::with_capacity(n);
+                for _ in 0..n {
+                    host.push(MonitorInfo {
+                        id: r.str16(MAX_NAME_BYTES)?,
+                        x: r.i32()?,
+                        y: r.i32()?,
+                        width: r.u32()?,
+                        height: r.u32()?,
+                        dpi: r.u16()?,
+                        primary: r.u8()? != 0,
+                    });
+                }
+                let k = r.u8()? as usize;
+                if k > MAX_MONITORS {
+                    return Err(ProtocolError::InvalidField("too many monitors"));
+                }
+                let mut yours = Vec::with_capacity(k);
+                for _ in 0..k {
+                    let rect = (r.i32()?, r.i32()?, r.i32()?, r.i32()?);
+                    if rect.2 <= 0 || rect.3 <= 0 {
+                        return Err(ProtocolError::InvalidField("screen size"));
+                    }
+                    yours.push(rect);
+                }
+                Message::Arrangement { host, yours }
             }
             MessageType::Gamepad => {
                 let index = r.u8()?;

@@ -146,7 +146,14 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
             </SubRow>
           )}
         </Expander>
-        {os !== "linux" && (
+        <SettingsCard
+          icon={ArrowDataTransferHorizontalIcon}
+          title="Both keyboards and mice work both ways"
+          description="The PC being controlled can move its own pointer across to the PC that shares, and its keyboard and mouse then work there too. No swapping. Turn it on on both PCs."
+        >
+          <Toggle checked={cfg.input.two_way} onChange={(v) => update((c) => (c.input.two_way = v))} label="Both keyboards and mice work both ways" />
+        </SettingsCard>
+        {os !== "linux" && !cfg.input.two_way && (
           <SettingsCard
             icon={ArrowDataTransferHorizontalIcon}
             title="Use whichever keyboard and mouse you touch"

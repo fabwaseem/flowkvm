@@ -112,6 +112,9 @@ pub enum MessageType {
     LockScreen = 0x25,
     /// A game controller's state (peers announcing [`crate::caps::GAMEPAD`]).
     Gamepad = 0x26,
+    /// Host → client (peers announcing [`crate::caps::TWO_WAY`]): the host's screens and
+    /// where the client's screens are arranged, so the client can send its own input over.
+    Arrangement = 0x27,
     ScreenTopology = 0x30,
     ClipboardUpdate = 0x31,
     ReleaseAll = 0x40,
@@ -150,7 +153,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 34] = [
+    pub const ALL: [MessageType; 35] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -171,6 +174,7 @@ impl MessageType {
         MessageType::DeviceStatus,
         MessageType::LockScreen,
         MessageType::Gamepad,
+        MessageType::Arrangement,
         MessageType::ScreenTopology,
         MessageType::ClipboardUpdate,
         MessageType::ReleaseAll,
@@ -217,6 +221,9 @@ impl MessageType {
             DeviceStatus => LengthRule::Max(6 + 6 * crate::MAX_MACS as u32),
             LockScreen => LengthRule::Exact(0),
             Gamepad => LengthRule::Exact(15),
+            Arrangement => {
+                LengthRule::Max(2 + MAX_MONITORS as u32 * (2 + MAX_NAME_BYTES as u32 + 19 + 16))
+            }
             Heartbeat => LengthRule::Exact(8),
             HeartbeatAck => LengthRule::Exact(8 + ClientStats::ENCODED_LEN as u32),
             ScreenTopology => {
