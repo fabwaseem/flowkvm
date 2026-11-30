@@ -180,6 +180,12 @@
   html.mica {
     background: transparent;
   }
+  /* Transfer progress panel (transfers.html): only the cards are visible. */
+  html:has(body.popup),
+  body.popup {
+    background: transparent;
+    overflow: hidden;
+  }
   body {
     margin: 0;
     color: var(--fg);

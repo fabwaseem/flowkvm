@@ -17,6 +17,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tokio::sync::broadcast::error::RecvError;
 
 mod halo;
+mod popup;
 mod share;
 mod updates;
 
@@ -224,6 +225,12 @@ fn reconnect(s: State<'_, AppState>) {
 #[tauri::command]
 fn emergency_release(s: State<'_, AppState>) {
     s.engine.emergency_release();
+}
+
+/// Recent picture/file transfers, for the progress panel.
+#[tauri::command]
+fn get_transfers(s: State<'_, AppState>) -> Vec<flowkvm_core::transfer::TransferView> {
+    s.engine.transfer_views()
 }
 
 /// Swap host and client with the connected PC.
@@ -535,6 +542,11 @@ pub fn run() {
                     if matches!(ev, EngineEvent::SwapRequested { .. }) {
                         continue; // handled by the engine
                     }
+                    if matches!(ev, EngineEvent::Status) {
+                        if let Some(st) = handle.try_state::<AppState>() {
+                            popup::update(&handle, &st.engine.transfer_views());
+                        }
+                    }
                     if matches!(ev, EngineEvent::Invite { .. }) {
                         // Another PC wants to connect: bring the prompt to the front.
                         show_main(&handle);
@@ -657,6 +669,7 @@ pub fn run() {
             app_version,
             get_permissions,
             reverse_connection,
+            get_transfers,
             request_permissions,
             open_permission_settings,
         ])

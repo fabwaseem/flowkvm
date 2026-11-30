@@ -400,6 +400,21 @@ pub enum Message {
         id: u64,
         reason: u8,
     },
+    /// Files available on request (see [`crate::MessageType::ClipAnnounce`]).
+    ClipAnnounce(ClipOffer),
+    ClipFetch {
+        id: u64,
+        index: u32,
+    },
+    ClipPart {
+        id: u64,
+        index: u32,
+        data: Vec<u8>,
+    },
+    ClipPartEnd {
+        id: u64,
+        index: u32,
+    },
 }
 
 impl From<InputEvent> for Message {
@@ -443,6 +458,10 @@ impl Message {
             Message::ClipChunk { .. } => T::ClipChunk,
             Message::ClipDone { .. } => T::ClipDone,
             Message::ClipCancel { .. } => T::ClipCancel,
+            Message::ClipAnnounce(_) => T::ClipAnnounce,
+            Message::ClipFetch { .. } => T::ClipFetch,
+            Message::ClipPart { .. } => T::ClipPart,
+            Message::ClipPartEnd { .. } => T::ClipPartEnd,
         }
     }
 
@@ -589,7 +608,7 @@ impl Message {
                 w.u16(e.code);
                 w.str16(&e.message, MAX_NAME_BYTES);
             }
-            Message::ClipOffer(o) => {
+            Message::ClipOffer(o) | Message::ClipAnnounce(o) => {
                 w.u64(o.id);
                 w.u8(o.kind as u8);
                 w.u64(o.total);
@@ -609,6 +628,15 @@ impl Message {
             Message::ClipCancel { id, reason } => {
                 w.u64(*id);
                 w.u8(*reason);
+            }
+            Message::ClipFetch { id, index } | Message::ClipPartEnd { id, index } => {
+                w.u64(*id);
+                w.u32(*index);
+            }
+            Message::ClipPart { id, index, data } => {
+                w.u64(*id);
+                w.u32(*index);
+                w.bytes32(data);
             }
         }
     }
@@ -815,7 +843,7 @@ impl Message {
                 code: r.u16()?,
                 message: r.str16(MAX_NAME_BYTES)?,
             }),
-            MessageType::ClipOffer => {
+            MessageType::ClipOffer | MessageType::ClipAnnounce => {
                 let id = r.u64()?;
                 let kind = match r.u8()? {
                     1 => ClipKind::Image,
@@ -841,14 +869,32 @@ impl Message {
                     let path = r.str16(MAX_CLIP_PATH_BYTES)?;
                     entries.push(ClipEntry { path, size, dir });
                 }
-                Message::ClipOffer(ClipOffer {
+                let offer = ClipOffer {
                     id,
                     kind,
                     total,
                     text,
                     entries,
-                })
+                };
+                if ty == MessageType::ClipAnnounce {
+                    Message::ClipAnnounce(offer)
+                } else {
+                    Message::ClipOffer(offer)
+                }
             }
+            MessageType::ClipFetch => Message::ClipFetch {
+                id: r.u64()?,
+                index: r.u32()?,
+            },
+            MessageType::ClipPartEnd => Message::ClipPartEnd {
+                id: r.u64()?,
+                index: r.u32()?,
+            },
+            MessageType::ClipPart => Message::ClipPart {
+                id: r.u64()?,
+                index: r.u32()?,
+                data: r.bytes32(MAX_CHUNK_BYTES)?.to_vec(),
+            },
             MessageType::ClipChunk => Message::ClipChunk {
                 id: r.u64()?,
                 data: r.bytes32(MAX_CHUNK_BYTES)?.to_vec(),

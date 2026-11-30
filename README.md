@@ -41,7 +41,8 @@ video, so it feels like the other PC is plugged in.
 - **Near-zero latency.** The input path adds well under a millisecond. A Rust engine runs the
   keyboard and mouse hooks on their own thread, with no polling and no disk access in the path.
 - **Shared clipboard.** Copy text, screenshots, pictures, files or whole folders on one PC and paste
-  them on the other. Files travel on a separate encrypted connection, so the mouse never lags.
+  them on the other. Text syncs instantly; files copy only when you paste them, straight into the
+  folder you paste in, with a progress panel on both PCs. The mouse never lags meanwhile.
 - **Connects with one click.** PCs on the same network find each other. No IP addresses, no host or
   client to choose, no codes to type: click Connect on one PC and Allow on the other.
 - **Add a PC in seconds.** FlowKVM serves its own installer over your network, so the next PC
