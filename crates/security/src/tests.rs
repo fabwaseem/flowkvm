@@ -112,14 +112,14 @@ fn hex_roundtrip_and_session_ids() {
 
 #[test]
 fn secret_store_roundtrip() {
+    let dir = std::env::temp_dir().join(format!("flowkvm-secret-{}", std::process::id()));
+    secret_store::init(&dir).unwrap();
     let secret = b"super secret pairing key material";
     let blob = secret_store::protect(secret).unwrap();
-    // DPAPI only exists on Windows; elsewhere the store is a plain passthrough.
-    #[cfg(windows)]
-    assert_ne!(
-        &blob[8..],
-        secret.as_slice(),
-        "must not be stored in clear on windows"
+    // DPAPI on Windows, ChaCha20-Poly1305 with a 0600 key file elsewhere: never in clear.
+    assert!(
+        !blob.windows(secret.len()).any(|w| w == secret),
+        "must not be stored in clear"
     );
     assert_eq!(secret_store::unprotect(&blob).unwrap(), secret);
     assert!(secret_store::unprotect(b"garbage").is_err());

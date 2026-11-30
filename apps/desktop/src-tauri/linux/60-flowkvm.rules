@@ -1,0 +1,3 @@
+# FlowKVM: let the logged-in desktop user create virtual input devices, so other PCs can
+# control this one under Wayland (and without X11).
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
