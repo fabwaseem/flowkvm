@@ -133,6 +133,14 @@ function computeLinks(rects: WRect[], gaps: boolean): Link[] {
 
 const sameEdge = (d: DisabledEdge, e: EdgeEnd) => d.machine_id === e.machine && d.monitor_id === e.monitor && d.side === e.side;
 
+/** Keep only crossings that were turned off as a pair (both edges of a current link). A single
+ *  leftover edge from an older arrangement would silently turn off whatever touches it now. */
+function pruneDisabled(disabled: DisabledEdge[], links: Link[]): DisabledEdge[] {
+  return disabled.filter((d) =>
+    links.some((l) => (sameEdge(d, l.a) && disabled.some((o) => sameEdge(o, l.b))) || (sameEdge(d, l.b) && disabled.some((o) => sameEdge(o, l.a)))),
+  );
+}
+
 function overlaps(rects: WRect[]): boolean {
   for (const a of rects)
     for (const b of rects) {
@@ -158,9 +166,12 @@ export function Arrangement({ status, push }: { status: StatusSnapshot; push: Pu
     try {
       const l = await api.layout();
       setMachines(l.machines);
-      setDisabled(l.disabled_edges);
+      const links = computeLinks(worldRects(l.machines), l.cross_gaps);
+      const kept = pruneDisabled(l.disabled_edges, links);
+      setDisabled(kept);
       setCrossGaps(l.cross_gaps);
-      setDirty(false);
+      // Stale turned-off edges were dropped: offer to save the cleaned-up layout.
+      setDirty(kept.length !== l.disabled_edges.length);
     } catch (e) {
       push("error", errorText(e));
     }
@@ -294,7 +305,7 @@ export function Arrangement({ status, push }: { status: StatusSnapshot; push: Pu
             y: m.y,
             screens: m.monitors.map((mon, i) => ({ monitor_id: mon.id, x: m.world[i]?.x ?? m.x + mon.x, y: m.world[i]?.y ?? m.y + mon.y })),
           })),
-        disabled,
+        pruneDisabled(disabled, links),
         crossGaps,
       );
       setDirty(false);
