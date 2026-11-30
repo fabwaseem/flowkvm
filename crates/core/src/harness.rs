@@ -70,6 +70,8 @@ pub struct HarnessOptions {
     pub watchdog_ms: u64,
     pub host_monitor: (u32, u32),
     pub client_monitor: (u32, u32),
+    /// Two-way control on both PCs.
+    pub two_way: bool,
 }
 
 impl Default for HarnessOptions {
@@ -80,6 +82,7 @@ impl Default for HarnessOptions {
             watchdog_ms: 400,
             host_monitor: (2560, 1440),
             client_monitor: (1920, 1200),
+            two_way: false,
         }
     }
 }
@@ -143,6 +146,7 @@ impl Harness {
         let mut host_cfg = Config::default();
         host_cfg.network.heartbeat_ms = o.heartbeat_ms;
         host_cfg.network.session_timeout_ms = o.session_timeout_ms;
+        host_cfg.input.two_way = o.two_way;
         let shared = Arc::new(RouterShared::default());
         let io = HarnessIo::default();
         let router = Arc::new(HarnessRouter(Mutex::new(Router::new(
@@ -170,6 +174,7 @@ impl Harness {
         );
         let host = Arc::new(HostCtx {
             wake: Arc::new(crate::wake::WakeBook::open(&host_home)),
+            reverse: Mutex::new(None),
             transfers: host_transfers,
             store: host_store.clone(),
             cfg: host_cfg,
@@ -235,6 +240,7 @@ impl Harness {
         client_cfg.network.discovery = false;
         client_cfg.network.heartbeat_ms = o.heartbeat_ms;
         client_cfg.network.session_timeout_ms = o.session_timeout_ms;
+        client_cfg.input.two_way = o.two_way;
         let sink = TimedSink::default();
         let injector =
             InjectorThread::spawn(Box::new(sink.clone()), Duration::from_millis(o.watchdog_ms))
@@ -251,6 +257,7 @@ impl Harness {
         );
         let client = Arc::new(ClientCtx {
             wake: Arc::new(crate::wake::WakeBook::open(&client_home)),
+            capture: Mutex::new(None),
             transfers: client_transfers,
             store: client_store.clone(),
             cfg: client_cfg,

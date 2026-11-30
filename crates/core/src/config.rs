@@ -144,6 +144,9 @@ pub struct InputConfig {
     /// Sound follows the pointer: while this PC controls another one, what that PC plays comes
     /// out of this PC's speakers (turn it on on both).
     pub audio_follows_pointer: bool,
+    /// Both PCs' keyboards and mice drive both: the controlled PC also captures its own input
+    /// and sends it over when its pointer crosses to the PC that shares (turn it on on both).
+    pub two_way: bool,
 }
 
 /// What it takes to cross an edge.
@@ -248,6 +251,7 @@ impl Default for InputConfig {
             keep_awake_together: false,
             share_gamepads: false,
             audio_follows_pointer: false,
+            two_way: false,
         }
     }
 }

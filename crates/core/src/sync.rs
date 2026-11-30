@@ -22,6 +22,11 @@ pub enum Control {
     LockScreen,
     /// A game controller's state, for the PC that has the pointer.
     Gamepad(flowkvm_protocol::GamepadState),
+    /// Two-way control: the host's screens and where the client's are (host → client).
+    Arrangement {
+        host: Vec<MonitorInfo>,
+        yours: Vec<(i32, i32, i32, i32)>,
+    },
 }
 
 /// Another PC was locked: lock this one too, when "Lock together" is on. The lock that

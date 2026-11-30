@@ -117,6 +117,8 @@ pub struct LiveSession {
     /// Sent by protocol 2 peers right after the handshake.
     pub peer_info: parking_lot::Mutex<Option<flowkvm_protocol::PeerInfo>>,
     pub device: parking_lot::Mutex<Option<flowkvm_protocol::DeviceStatus>>,
+    /// Two-way control: input from this peer is being played on this PC.
+    pub reverse_begun: std::sync::atomic::AtomicBool,
 }
 
 impl LiveSession {

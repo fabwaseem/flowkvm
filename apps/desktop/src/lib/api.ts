@@ -288,6 +288,7 @@ export interface Config {
     keep_awake_together: boolean;
     share_gamepads: boolean;
     audio_follows_pointer: boolean;
+    two_way: boolean;
   };
   clipboard: {
     enabled: boolean;

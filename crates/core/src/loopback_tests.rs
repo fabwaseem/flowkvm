@@ -480,3 +480,27 @@ async fn sent_files_land_in_the_chosen_folder() {
     assert!(h.host_fake.rich.lock().is_none(), "clipboard untouched");
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Two-way control: the host tells the client where its screens are, and the client starts
+/// capturing its own keyboard and mouse for the host.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_way_arrangement_starts_capture_on_the_client() {
+    let h = Harness::start(HarnessOptions {
+        two_way: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    wait_until("client captures for the host", T, || {
+        h.client.capture.lock().is_some()
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_two_way_capture_unless_turned_on() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(h.client.capture.lock().is_none());
+}

@@ -228,7 +228,7 @@ pub struct PlacementUpdate {
     pub screens: Vec<ScreenPlacement>,
 }
 
-fn router_options(cfg: &Config) -> RouterOptions {
+pub(crate) fn router_options(cfg: &Config) -> RouterOptions {
     RouterOptions {
         sharing_enabled: cfg.input.sharing_enabled,
         switch_cooldown: Duration::from_millis(cfg.input.switch_cooldown_ms),
@@ -1526,6 +1526,7 @@ impl Inner {
             name: self.name(),
             transfers: self.transfers.clone(),
             wake: self.wake.clone(),
+            reverse: Mutex::new(None),
         });
         ctx.set_host_monitors(self.platform.monitors());
         let bind_ip: Ipv4Addr = cfg
@@ -1674,7 +1675,8 @@ impl Inner {
         new.save(&self.config_path).map_err(|e| e.to_string())?;
         *self.cfg.write() = new.clone();
         let _ = crate::logging::set_level(&new.app.log_level);
-        let restart = old.role != new.role
+        let restart = old.input.two_way != new.input.two_way
+            || old.role != new.role
             || old.network != new.network
             || old.machine_name != new.machine_name;
         if restart {
@@ -1900,7 +1902,12 @@ impl Inner {
                 let injected = ctx.inject_stats.injected.get();
                 let ours = injected != last_injected;
                 last_injected = injected;
-                if !i.cfg.read().input.follow_touch || ours {
+                let (follow, two_way) = {
+                    let c = i.cfg.read();
+                    (c.input.follow_touch, c.input.two_way)
+                };
+                // Two-way control already lets this PC's keyboard and mouse reach the host.
+                if !follow || two_way || ours {
                     continue;
                 }
                 let touched = i
@@ -1946,6 +1953,7 @@ impl Inner {
             paused: std::sync::atomic::AtomicBool::new(false),
             transfers: self.transfers.clone(),
             wake: self.wake.clone(),
+            capture: Mutex::new(None),
         });
         *self.hub.local_monitors.write() = self.platform.monitors();
         let mut tasks = Vec::new();
