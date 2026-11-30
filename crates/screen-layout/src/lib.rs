@@ -430,9 +430,22 @@ impl Layout {
         prev: (i32, i32),
         pt: (i32, i32),
     ) -> Option<Transition> {
-        let mon = self.monitor_at(m, pt.0, pt.1)?;
+        // Windows reports the position *before* clipping it to the screens: pushing past an
+        // edge gives a point outside every monitor (y = 2161 under a screen ending at 2159).
+        // Use the monitor the cursor was on and put the point on its edge.
+        let (mon, (x, y)) = match self.monitor_at(m, pt.0, pt.1) {
+            Some(i) => (i, pt),
+            None => {
+                let i = self
+                    .monitor_at(m, prev.0, prev.1)
+                    .or_else(|| self.nearest_monitor(m, pt.0, pt.1))?;
+                (
+                    i,
+                    self.machines[m as usize].monitors[i].rect.clamp(pt.0, pt.1),
+                )
+            }
+        };
         let r = self.machines[m as usize].monitors[mon].rect;
-        let (x, y) = pt;
         for side in Side::ALL {
             let (on_edge, toward, beyond) = match side {
                 Side::Left => (x == r.x, x <= prev.0, (x - 1, y)),

@@ -420,3 +420,36 @@ fn altgr_fake_ctrl_is_swallowed_but_never_forwarded() {
         )))]
     );
 }
+
+#[test]
+fn a_twitch_back_right_after_crossing_does_not_bounce() {
+    let mut f = fixture(64);
+    f.go_remote();
+    let park = f.io.cursor.get();
+    // The hand stops: a couple of pixels back toward home, during and after the cooldown.
+    for _ in 0..4 {
+        f.advance(20);
+        assert!(f.mv(park.0 - 2, park.1));
+    }
+    assert_eq!(
+        f.r.owner(),
+        1,
+        "small backward twitch stays on the other PC"
+    );
+    // A deliberate move back still returns at once.
+    f.advance(20);
+    assert!(f.mv(park.0 - 15, park.1));
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+}
+
+#[test]
+fn overshooting_the_edge_still_crosses() {
+    let mut f = fixture(64);
+    f.mv(2550, 600);
+    // Windows reports the unclipped position: 6 px past the last pixel (2559).
+    assert!(
+        f.mv(2565, 600),
+        "crossing works however fast the pointer moves"
+    );
+    assert_eq!(f.r.owner(), 1);
+}
