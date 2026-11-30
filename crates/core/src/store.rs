@@ -103,6 +103,7 @@ fn now_secs() -> u64 {
 impl Store {
     pub fn open(home: &Path) -> Result<Self, StoreError> {
         std::fs::create_dir_all(home)?;
+        secret_store::init(home)?;
         let id_path = home.join("identity.toml");
         let (machine_id, identity) = match std::fs::read_to_string(&id_path) {
             Ok(s) => {
