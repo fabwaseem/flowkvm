@@ -1,0 +1,16 @@
+mod capture;
+mod clipboard;
+mod display;
+pub(crate) mod ffi;
+mod inject;
+mod system;
+
+pub use capture::*;
+pub use clipboard::*;
+pub use display::*;
+pub use inject::*;
+pub use system::*;
+
+/// Value placed in `kCGEventSourceUserData` of every event FlowKVM posts ("FKVM"), so the
+/// capture tap never forwards our own injected input.
+pub const FLOWKVM_USER_DATA: i64 = 0x464B_564D;

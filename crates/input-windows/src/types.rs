@@ -41,6 +41,12 @@ pub trait HookHandler: 'static {
     fn on_mouse(&mut self, ev: RawMouse) -> bool;
     /// Return `true` to suppress the event locally.
     fn on_key(&mut self, ev: RawKey) -> bool;
+    /// A key already converted to a HID code (macOS and Linux capture). `None` for a key with
+    /// no HID code. Return `true` to suppress the event locally.
+    fn on_hid_key(&mut self, code: Option<flowkvm_protocol::KeyCode>, up: bool) -> bool {
+        let _ = (code, up);
+        false
+    }
     /// Another thread called [`HookWaker::wake`]; process pending commands.
     fn on_wake(&mut self);
     /// Periodic tick (~100 ms) for housekeeping such as snapshots and timeouts.

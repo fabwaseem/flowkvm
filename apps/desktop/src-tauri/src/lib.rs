@@ -314,7 +314,7 @@ pub fn run() {
         ))
         .setup(move |app| {
             let engine = Arc::new(
-                Engine::start(EngineOptions::windows(None))
+                Engine::start(EngineOptions::native(None))
                     .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?,
             );
 

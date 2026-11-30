@@ -8,6 +8,8 @@ members = [
     "crates/security",
     "crates/networking",
     "crates/input-windows",
+    "crates/input-macos",
+    "crates/input-linux",
     "crates/core",
     "apps/headless",
     "apps/desktop/src-tauri",
@@ -31,6 +33,8 @@ flowkvm-diagnostics = { path = "crates/diagnostics" }
 flowkvm-security = { path = "crates/security" }
 flowkvm-networking = { path = "crates/networking" }
 flowkvm-input-windows = { path = "crates/input-windows" }
+flowkvm-input-macos = { path = "crates/input-macos" }
+flowkvm-input-linux = { path = "crates/input-linux" }
 flowkvm-core = { path = "crates/core" }
 
 thiserror = "2"
