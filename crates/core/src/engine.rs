@@ -213,7 +213,8 @@ fn router_options(cfg: &Config) -> RouterOptions {
 
 impl Engine {
     pub fn start(opts: EngineOptions) -> Result<Self, String> {
-        std::fs::create_dir_all(&opts.home).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&opts.home)
+            .map_err(|e| format!("can't create {}: {e}", opts.home.display()))?;
         let config_path = opts.home.join("config.toml");
         let mut cfg = Config::load(&config_path).map_err(|e| format!("config: {e}"))?;
         if cfg.validate().is_err() {
