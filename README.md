@@ -31,6 +31,11 @@
   <img src="assets/screenshots/5-clipboard.png" width="820" alt="FlowKVM connected to a laptop and sending a folder through the shared clipboard">
 </p>
 
+> **Source repository (private).** Users get FlowKVM from the public
+> [fabwaseem/flowkvm](https://github.com/fabwaseem/flowkvm): releases, update manifest, website
+> and Scoop bucket. CI runs there too (free for public repositories) and checks out this code;
+> see [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
+
 FlowKVM is a free, open-source software KVM for Windows, macOS and Linux. It turns the keyboard and mouse of one PC
 into the keyboard and mouse for all your PCs: a desktop and a laptop, a work PC and a home PC, or a
 whole row of machines on one desk. Only keyboard and mouse events travel over your network, never
