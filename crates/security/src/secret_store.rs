@@ -7,8 +7,8 @@
 //!   other users can't read the key. (The OS keychain is the next step once builds are signed:
 //!   unsigned builds would be asked for keychain access after every update.)
 //!
-//! [`init`] must be called with the data folder before [`protect`]/[`unprotect`] on macOS and
-//! Linux (the store does this when it opens).
+//! Each [`SecretStore`] holds the key for its own data folder, so two stores (or two tests) in
+//! one process never share or swap keys.
 
 use crate::SecurityError;
 use std::path::Path;
@@ -17,62 +17,79 @@ const PLAIN_MAGIC: &[u8] = b"FKVMPLN1";
 const DPAPI_MAGIC: &[u8] = b"FKVMDPA1";
 const LOCAL_MAGIC: &[u8] = b"FKVMLKF1";
 
-/// Load (or create) the local key for `dir`. A no-op on Windows.
-pub fn init(dir: &Path) -> Result<(), SecurityError> {
-    #[cfg(windows)]
-    {
-        let _ = dir;
-        Ok(())
-    }
+/// Protects secrets for one data folder.
+pub struct SecretStore {
     #[cfg(not(windows))]
-    {
-        local::init(dir)
+    key: [u8; 32],
+}
+
+impl std::fmt::Debug for SecretStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SecretStore")
     }
 }
 
-pub fn protect(data: &[u8]) -> Result<Vec<u8>, SecurityError> {
-    #[cfg(windows)]
-    {
-        let mut out = DPAPI_MAGIC.to_vec();
-        out.extend(dpapi::protect(data)?);
-        Ok(out)
+impl SecretStore {
+    /// Open the store for `dir`: on macOS and Linux this loads `dir/secret.key`, creating it
+    /// (mode 0600) the first time. Nothing is read on Windows.
+    pub fn open(dir: &Path) -> Result<Self, SecurityError> {
+        #[cfg(windows)]
+        {
+            let _ = dir;
+            Ok(Self {})
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(Self {
+                key: local::load_key(dir)?,
+            })
+        }
     }
-    #[cfg(not(windows))]
-    {
-        let _ = DPAPI_MAGIC;
-        let mut out = LOCAL_MAGIC.to_vec();
-        out.extend(local::seal(data)?);
-        Ok(out)
-    }
-}
 
-pub fn unprotect(blob: &[u8]) -> Result<Vec<u8>, SecurityError> {
-    if let Some(rest) = blob.strip_prefix(PLAIN_MAGIC) {
-        return Ok(rest.to_vec());
-    }
-    if let Some(rest) = blob.strip_prefix(LOCAL_MAGIC) {
-        #[cfg(not(windows))]
-        return local::open(rest);
+    pub fn protect(&self, data: &[u8]) -> Result<Vec<u8>, SecurityError> {
         #[cfg(windows)]
         {
-            let _ = rest;
-            return Err(SecurityError::SecretStore(
-                "macOS/Linux secret on Windows".into(),
-            ));
+            let mut out = DPAPI_MAGIC.to_vec();
+            out.extend(dpapi::protect(data)?);
+            Ok(out)
         }
-    }
-    if let Some(rest) = blob.strip_prefix(DPAPI_MAGIC) {
-        #[cfg(windows)]
-        return dpapi::unprotect(rest);
         #[cfg(not(windows))]
         {
-            let _ = rest;
-            return Err(SecurityError::SecretStore(
-                "DPAPI blob on non-Windows".into(),
-            ));
+            let _ = DPAPI_MAGIC;
+            let mut out = LOCAL_MAGIC.to_vec();
+            out.extend(local::seal(&self.key, data)?);
+            Ok(out)
         }
     }
-    Err(SecurityError::SecretStore("unknown secret format".into()))
+
+    pub fn unprotect(&self, blob: &[u8]) -> Result<Vec<u8>, SecurityError> {
+        if let Some(rest) = blob.strip_prefix(PLAIN_MAGIC) {
+            return Ok(rest.to_vec());
+        }
+        if let Some(rest) = blob.strip_prefix(LOCAL_MAGIC) {
+            #[cfg(not(windows))]
+            return local::open(&self.key, rest);
+            #[cfg(windows)]
+            {
+                let _ = rest;
+                return Err(SecurityError::SecretStore(
+                    "macOS/Linux secret on Windows".into(),
+                ));
+            }
+        }
+        if let Some(rest) = blob.strip_prefix(DPAPI_MAGIC) {
+            #[cfg(windows)]
+            return dpapi::unprotect(rest);
+            #[cfg(not(windows))]
+            {
+                let _ = rest;
+                return Err(SecurityError::SecretStore(
+                    "DPAPI blob on non-Windows".into(),
+                ));
+            }
+        }
+        Err(SecurityError::SecretStore("unknown secret format".into()))
+    }
 }
 
 #[cfg(windows)]
@@ -138,25 +155,22 @@ mod local {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use std::path::Path;
-    use std::sync::Mutex;
-
-    static KEY: Mutex<Option<[u8; 32]>> = Mutex::new(None);
 
     fn err(e: impl std::fmt::Display) -> SecurityError {
         SecurityError::SecretStore(e.to_string())
     }
 
-    pub fn init(dir: &Path) -> Result<(), SecurityError> {
+    pub fn load_key(dir: &Path) -> Result<[u8; 32], SecurityError> {
         let path = dir.join("secret.key");
-        let key = match std::fs::read(&path) {
+        match std::fs::read(&path) {
             Ok(bytes) if bytes.len() == 32 => {
                 // Tighten permissions if someone loosened them.
                 let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
                 let mut k = [0u8; 32];
                 k.copy_from_slice(&bytes);
-                k
+                Ok(k)
             }
-            Ok(_) => return Err(err("secret.key is damaged")),
+            Ok(_) => Err(err("secret.key is damaged")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let mut k = [0u8; 32];
                 SystemRandom::new()
@@ -171,32 +185,26 @@ mod local {
                     .map_err(err)?;
                 f.write_all(&k).map_err(err)?;
                 f.sync_all().map_err(err)?;
-                k
+                Ok(k)
             }
-            Err(e) => return Err(err(e)),
-        };
-        *KEY.lock().unwrap() = Some(key);
-        Ok(())
+            Err(e) => Err(err(e)),
+        }
     }
 
-    fn cipher() -> Result<LessSafeKey, SecurityError> {
-        let k = KEY
-            .lock()
-            .unwrap()
-            .ok_or_else(|| err("secret store not initialised"))?;
+    fn cipher(key: &[u8; 32]) -> Result<LessSafeKey, SecurityError> {
         Ok(LessSafeKey::new(
-            UnboundKey::new(&CHACHA20_POLY1305, &k).map_err(|_| err("bad key"))?,
+            UnboundKey::new(&CHACHA20_POLY1305, key).map_err(|_| err("bad key"))?,
         ))
     }
 
     /// nonce ‖ ciphertext ‖ tag
-    pub fn seal(data: &[u8]) -> Result<Vec<u8>, SecurityError> {
+    pub fn seal(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, SecurityError> {
         let mut nonce = [0u8; NONCE_LEN];
         SystemRandom::new()
             .fill(&mut nonce)
             .map_err(|_| err("no randomness"))?;
         let mut buf = data.to_vec();
-        cipher()?
+        cipher(key)?
             .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut buf)
             .map_err(|_| err("encryption failed"))?;
         let mut out = nonce.to_vec();
@@ -204,7 +212,7 @@ mod local {
         Ok(out)
     }
 
-    pub fn open(blob: &[u8]) -> Result<Vec<u8>, SecurityError> {
+    pub fn open(key: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>, SecurityError> {
         if blob.len() < NONCE_LEN {
             return Err(err("secret too short"));
         }
@@ -212,7 +220,7 @@ mod local {
         let mut nonce = [0u8; NONCE_LEN];
         nonce.copy_from_slice(n);
         let mut buf = ct.to_vec();
-        let plain = cipher()?
+        let plain = cipher(key)?
             .open_in_place(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut buf)
             .map_err(|_| err("secret can't be decrypted (secret.key changed?)"))?;
         Ok(plain.to_vec())
