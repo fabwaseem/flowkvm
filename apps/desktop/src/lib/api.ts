@@ -308,6 +308,7 @@ export interface Config {
     send_to_menu: boolean;
     local_api: boolean;
     local_api_port: number;
+    language: string;
     phone_remote: boolean;
     phone_port: number;
   };

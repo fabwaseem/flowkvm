@@ -37,6 +37,7 @@ import {
 import { ago, fmtBytes, ReleaseNotes, useUpdates } from "@/components/Updates";
 import { api, errorText, type Config, type EdgeConfig, type StatusSnapshot } from "@/lib/api";
 import { useConfig, type Push } from "@/lib/hooks";
+import { LANGUAGES, setLanguage, t } from "@/lib/i18n";
 import { useOs } from "@/lib/os";
 
 export function Settings({ status, refresh, push }: { status: StatusSnapshot; refresh: () => void; push: Push }) {
@@ -63,6 +64,18 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
       <Stack>
         <SettingsCard icon={ComputerIcon} title="Name" description="How this PC appears on your other PCs">
           <CommitText value={cfg.machine_name} placeholder={status.machine_name} onCommit={(v) => update((c) => (c.machine_name = v))} />
+        </SettingsCard>
+        <SettingsCard icon={ComputerIcon} title="Language" description="The app's language">
+          <Select
+            className="w-[200px]"
+            value={cfg.app.language}
+            onChange={(v) => {
+              update((c) => (c.app.language = v));
+              setLanguage(v);
+              window.setTimeout(() => window.location.reload(), 300);
+            }}
+            options={LANGUAGES.map((l) => ({ value: l.value, label: l.value ? l.label : t(l.label) }))}
+          />
         </SettingsCard>
         <SettingsCard icon={RefreshIcon} title={startTitle} description={`Start minimised in the ${os === "macos" ? "menu bar" : "system tray"} so your PCs reconnect after a restart`}>
           <Toggle checked={cfg.app.start_with_windows} onChange={(v) => update((c) => (c.app.start_with_windows = v))} label={startTitle} />
