@@ -7,6 +7,15 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **macOS and Linux.** A Mac can control other PCs and be controlled; so can a Linux PC on X11.
+  Under Wayland a Linux PC can be controlled (through a virtual input device) but can't yet
+  control others. Mac builds are a universal app (`.dmg`); Linux gets a `.deb` (sets up
+  `/dev/uinput` access) and an AppImage. One release now contains all three systems.
+- Home shows a **Finish setting up this PC** checklist when the system still needs a permission
+  (macOS Accessibility and Input Monitoring, Linux uinput), with buttons to the right settings.
+- **Add a PC** gives Mac and Linux visitors the right download and setup steps.
+- Pairing keys are encrypted at rest on macOS and Linux too (ChaCha20-Poly1305, key file only the
+  user can read).
 - **Protocol 2, the groundwork for macOS and Linux.** Keys travel as physical-key codes (USB HID)
   instead of Windows codes, so any OS can type them with its own keyboard layout. PCs on 0.4 and
   PCs on 0.3 still connect: they agree on protocol 1 and keys are converted on the way.

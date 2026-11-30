@@ -364,7 +364,7 @@ async fn handle(mut s: TcpStream, peer: SocketAddr, ctx: &Ctx) -> std::io::Resul
                 .find(|l| l.to_ascii_lowercase().starts_with("user-agent:"))
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            let html = page(ctx, user_agent.contains("windows"));
+            let html = page(ctx, visitor_os(&user_agent));
             respond(
                 &mut s,
                 "200 OK",
@@ -513,11 +513,60 @@ fn esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn page(ctx: &Ctx, windows: bool) -> String {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisitorOs {
+    Windows,
+    Mac,
+    Linux,
+}
+
+/// Which installer the visiting browser needs (Windows when unsure: it's served locally).
+fn visitor_os(user_agent: &str) -> VisitorOs {
+    let ua = user_agent.to_ascii_lowercase();
+    if ua.contains("windows") {
+        VisitorOs::Windows
+    } else if ua.contains("macintosh") || ua.contains("mac os x") {
+        VisitorOs::Mac
+    } else if ua.contains("linux") && !ua.contains("android") {
+        VisitorOs::Linux
+    } else {
+        VisitorOs::Windows
+    }
+}
+
+fn page(ctx: &Ctx, os: VisitorOs) -> String {
+    let show = |o: VisitorOs| if os == o { "" } else { "hidden" };
+
     let mb = format!("{:.1} MB", ctx.size as f64 / 1_048_576.0);
     PAGE.replace("{{host}}", &esc(&ctx.host_name))
         .replace("{{version}}", &esc(&ctx.version))
         .replace("{{size}}", &mb)
         .replace("{{icon}}", ICON)
-        .replace("{{not_windows}}", if windows { "hidden" } else { "" })
+        .replace("{{show_windows}}", show(VisitorOs::Windows))
+        .replace("{{show_mac}}", show(VisitorOs::Mac))
+        .replace("{{show_linux}}", show(VisitorOs::Linux))
+        .replace(
+            "{{release_url}}",
+            &format!(
+                "https://github.com/fabwaseem/flowkvm/releases/tag/v{}",
+                esc(&ctx.version)
+            ),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visitor_os_from_user_agent() {
+        let win = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0";
+        let mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15";
+        let linux = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0";
+        let android = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile";
+        assert!(visitor_os(win) == VisitorOs::Windows);
+        assert!(visitor_os(mac) == VisitorOs::Mac);
+        assert!(visitor_os(linux) == VisitorOs::Linux);
+        assert!(visitor_os(android) == VisitorOs::Windows, "phones get the default page");
+    }
 }

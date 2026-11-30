@@ -87,6 +87,23 @@ video, so it feels like the other PC is plugged in.
 **Requirements:** Windows 10 version 1809 or later, or Windows 11 (64-bit), with the PCs on the same
 local network (wired or Wi-Fi). FlowKVM installs per user, so no administrator rights are needed.
 
+### macOS and Linux (beta)
+
+FlowKVM 0.4 adds macOS and Linux. Any mix works: a Windows PC can control a Mac, a Mac can control
+a Linux PC, and so on. Keys are sent by physical position, so each PC types with its own keyboard
+layout, and Ctrl/Cmd are swapped automatically between a Mac and a PC.
+
+| System | Be controlled | Control other PCs | Package |
+|---|---|---|---|
+| Windows 10 / 11 | Yes | Yes | Installer, winget, Scoop, Chocolatey |
+| macOS 11+ (Apple silicon and Intel) | Yes | Yes | `.dmg` |
+| Linux, X11 session | Yes | Yes | `.deb`, `.AppImage` |
+| Linux, Wayland (GNOME, KDE…) | Yes (virtual input device) | Not yet | `.deb`, `.AppImage` |
+
+On a Mac, FlowKVM asks for **Accessibility** (to be controlled) and **Input Monitoring** (to control
+other PCs) in System Settings → Privacy & Security; Home shows what's missing. On Linux under
+Wayland, the `.deb` sets up access to `/dev/uinput`; log out and back in once after installing.
+
 The winget and Chocolatey listings go live once their reviews finish; see
 [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md). The installer isn't code-signed yet, so Windows may
 show "Windows protected your PC" the first time: click **More info**, then **Run anyway**.
@@ -152,8 +169,8 @@ other, use `./scripts/dev.ps1`.
 
 ## Roadmap
 
-Coming next: hotkeys to switch PCs, a "stay on this PC" toggle, code signing and the Microsoft
-Store, then macOS and Linux. The full list is in [ROADMAP.md](ROADMAP.md).
+Coming next: controlling other PCs from Linux under Wayland, hotkeys to switch PCs, a "stay on
+this PC" toggle, and code signing for Windows. The full list is in [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 
