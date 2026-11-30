@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tokio::sync::broadcast::error::RecvError;
 
+mod halo;
 mod share;
 mod updates;
 
@@ -225,10 +226,17 @@ fn emergency_release(s: State<'_, AppState>) {
     s.engine.emergency_release();
 }
 
+/// Swap host and client with the connected PC.
+#[tauri::command]
+fn reverse_connection(s: State<'_, AppState>) -> Res<()> {
+    s.engine.reverse_connection()
+}
+
 #[derive(serde::Serialize)]
 struct LayoutResponse {
     machines: Vec<LayoutMachineView>,
     disabled_edges: Vec<DisabledEdge>,
+    cross_gaps: bool,
 }
 
 #[tauri::command]
@@ -236,6 +244,7 @@ fn get_layout(s: State<'_, AppState>) -> LayoutResponse {
     LayoutResponse {
         machines: s.engine.layout(),
         disabled_edges: s.engine.disabled_edges(),
+        cross_gaps: s.engine.cross_gaps(),
     }
 }
 
@@ -244,8 +253,9 @@ fn save_layout(
     s: State<'_, AppState>,
     placements: Vec<PlacementUpdate>,
     disabled_edges: Vec<DisabledEdge>,
+    cross_gaps: Option<bool>,
 ) -> Res<()> {
-    s.engine.save_layout(placements, disabled_edges)
+    s.engine.save_layout(placements, disabled_edges, cross_gaps)
 }
 
 /// Open the folder holding files received from other PCs.
@@ -513,6 +523,18 @@ pub fn run() {
                         Err(RecvError::Lagged(_)) => EngineEvent::Status,
                         Err(RecvError::Closed) => break,
                     };
+                    if let EngineEvent::PointerArrived { x, y } = ev {
+                        let on = handle
+                            .try_state::<AppState>()
+                            .is_some_and(|s| s.engine.config().input.highlight_pointer);
+                        if on {
+                            halo::flash(&handle, x, y);
+                        }
+                        continue;
+                    }
+                    if matches!(ev, EngineEvent::SwapRequested { .. }) {
+                        continue; // handled by the engine
+                    }
                     if matches!(ev, EngineEvent::Invite { .. }) {
                         // Another PC wants to connect: bring the prompt to the front.
                         show_main(&handle);
@@ -559,6 +581,31 @@ pub fn run() {
                     .auto_check_updates
             });
             refresh_tray(&app.state::<AppState>());
+            if app
+                .state::<AppState>()
+                .engine
+                .config()
+                .input
+                .highlight_pointer
+            {
+                halo::create(app.handle());
+            }
+            // Development aid: FLOWKVM_HALO_TEST=x,y flashes the pointer highlight there every 2 s.
+            #[cfg(debug_assertions)]
+            if let Some((x, y)) = std::env::var("FLOWKVM_HALO_TEST")
+                .ok()
+                .and_then(|v| {
+                    v.split_once(',')
+                        .map(|(a, b)| (a.parse().ok(), b.parse().ok()))
+                })
+                .and_then(|(a, b)| Some((a?, b?)))
+            {
+                let h = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    halo::flash(&h, x, y);
+                });
+            }
             if !start_minimized {
                 show_main(app.handle());
             }
@@ -609,6 +656,7 @@ pub fn run() {
             get_share_state,
             app_version,
             get_permissions,
+            reverse_connection,
             request_permissions,
             open_permission_settings,
         ])

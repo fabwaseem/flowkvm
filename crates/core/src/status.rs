@@ -47,6 +47,16 @@ pub enum EngineEvent {
     Notice {
         message: String,
     },
+    /// The connected PC asked to swap host and client (hex machine id). Handled by the engine.
+    SwapRequested {
+        machine_id: String,
+    },
+    /// The pointer just arrived on this PC from another one (local coordinates): the app
+    /// briefly highlights it.
+    PointerArrived {
+        x: i32,
+        y: i32,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +73,8 @@ pub struct SessionView {
     pub peer_os: flowkvm_protocol::Os,
     /// Why the peer can't do something (e.g. a missing macOS permission); empty if all is well.
     pub peer_detail: String,
+    /// The peer can swap host and client with this PC in one click.
+    pub can_swap: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -109,6 +121,9 @@ impl LiveSession {
             rtt: self.rtt.percentiles(),
             client_stats: *self.client_stats.lock(),
             peer_os: info.as_ref().map(|i| i.os).unwrap_or_default(),
+            can_swap: info
+                .as_ref()
+                .is_some_and(|i| i.caps & flowkvm_protocol::caps::SWAP_ROLES != 0),
             peer_detail: info.map(|i| i.detail).unwrap_or_default(),
         }
     }
@@ -165,6 +180,9 @@ pub struct StatusHub {
     pub local_monitors: RwLock<Vec<MonitorInfo>>,
     /// Wi-Fi adapters currently in low-latency mode (empty = off / not applicable).
     pub wifi_low_latency: RwLock<Vec<String>>,
+    /// Paired PCs whose last connection was ended on purpose (Disconnect), until they
+    /// connect again: shown as "Disconnected", not "Connecting…".
+    pub disconnected: RwLock<std::collections::HashSet<[u8; 16]>>,
 }
 
 impl StatusHub {
@@ -182,7 +200,14 @@ impl StatusHub {
             role: RwLock::new(role),
             local_monitors: RwLock::new(Vec::new()),
             wifi_low_latency: RwLock::new(Vec::new()),
+            disconnected: RwLock::new(std::collections::HashSet::new()),
         }
+    }
+
+    /// A paired PC's connection was ended on purpose (by either side).
+    pub fn mark_disconnected(&self, id: [u8; 16]) {
+        self.disconnected.write().insert(id);
+        self.emit(EngineEvent::Status);
     }
 
     pub fn emit(&self, e: EngineEvent) {
@@ -213,6 +238,7 @@ impl StatusHub {
     }
 
     pub fn add_session(&self, s: std::sync::Arc<LiveSession>) {
+        self.disconnected.write().remove(&s.machine_id);
         let mut v = self.sessions.write();
         v.retain(|x| x.machine_id != s.machine_id);
         v.push(s);

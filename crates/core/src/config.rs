@@ -86,6 +86,8 @@ pub struct InputConfig {
     /// between a Mac and a non-Mac, so Ctrl+C on Windows is Cmd+C on the Mac), "always" or
     /// "never".
     pub ctrl_cmd_swap: String,
+    /// Briefly ring the pointer when it arrives on this PC from another one.
+    pub highlight_pointer: bool,
 }
 
 impl Default for InputConfig {
@@ -99,6 +101,7 @@ impl Default for InputConfig {
             lock_while_button_held: true,
             mouse_mode: MoveMode::Absolute,
             ctrl_cmd_swap: "auto".into(),
+            highlight_pointer: true,
         }
     }
 }
@@ -157,6 +160,8 @@ impl Default for AppConfig {
 pub struct LayoutConfig {
     pub machines: Vec<MachinePlacement>,
     pub disabled_edges: Vec<DisabledEdge>,
+    /// Cross to a screen that lines up across a gap, not only where edges touch.
+    pub cross_gaps: bool,
 }
 
 /// Saved world offset and last known monitors for a remote machine.
@@ -167,6 +172,43 @@ pub struct MachinePlacement {
     pub y: i32,
     #[serde(default)]
     pub monitors: Vec<MonitorInfo>,
+    /// Operating system ("windows", "macos", "linux"), for its coordinate units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    /// Screens placed one by one (world position of each monitor's top-left corner). Screens
+    /// not listed keep their place relative to the machine (`x`, `y`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub screens: Vec<ScreenPlacement>,
+}
+
+/// World position of one monitor of a remote machine.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScreenPlacement {
+    pub monitor_id: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Name stored in the config for an OS.
+pub fn os_name(os: flowkvm_protocol::Os) -> Option<&'static str> {
+    use flowkvm_protocol::Os;
+    match os {
+        Os::Windows => Some("windows"),
+        Os::Macos => Some("macos"),
+        Os::Linux => Some("linux"),
+        _ => None,
+    }
+}
+
+/// OS from its config name.
+pub fn os_from_name(s: &str) -> Option<flowkvm_protocol::Os> {
+    use flowkvm_protocol::Os;
+    match s {
+        "windows" => Some(Os::Windows),
+        "macos" => Some(Os::Macos),
+        "linux" => Some(Os::Linux),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]

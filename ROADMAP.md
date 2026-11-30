@@ -14,6 +14,8 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | 0.2.3 | **Add a PC**: install FlowKVM on another PC from a link served by this one, no internet needed |
 | 0.3 | **Shared clipboard for pictures and files** (second encrypted connection; progress, size limit, safe receive folder) |
 | 0.3.x | Website, Scoop, winget and Chocolatey publishing from CI |
+| 0.4 | **macOS and Linux** (beta); protocol 2 with keys by physical position, lock-key sync, Ctrl/Cmd swap |
+| 0.5 | Arrange each screen of another PC on its own; screens compared in real pixels (Mac Retina included); optional crossing to screens across a gap; pointer highlight on arrival; one-click **Swap** of who controls whom; Wi-Fi latency work (priority marking, radio keep-awake, stale-move collapsing) |
 
 ## Next (Windows)
 
@@ -22,7 +24,7 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | **Hotkeys to switch PCs** | Ctrl+Alt+1/2/… jumps straight to a PC; configurable in Settings | S |
 | **Stay on this PC** | Toggle (hotkey, tray, sidebar) that stops edge switching for games or precise work; optionally automatic while a full-screen game or video is in front | S |
 | **Fewer accidental switches** | Optional edge rules: push harder, wait a moment at the edge, or hold a modifier to cross; per-edge and per-PC | S |
-| **Show where the pointer went** | Brief highlight on the PC that takes control; tray icon shows which PC has control | S |
+| **Tray shows which PC has control** | Tray icon changes with the PC that has the pointer (the arrival highlight shipped in 0.5) | S |
 | **Code signing** | Removes "Windows protected your PC" and unlocks an EXE listing in the Microsoft Store; needs a paid certificate in Anjum Labs' name (SignPath's free programme was ruled out because it would show SignPath Foundation as the publisher); signing step in the release workflow | S (+ certificate cost) |
 | **Microsoft Store** | EXE listing after code signing; Store updates from CI via the submission API | S |
 | **Lock and wake together** | Locking one PC (Win+L) locks the others; moving onto a sleeping PC wakes it; Wake-on-LAN for PCs that are fully asleep | M |

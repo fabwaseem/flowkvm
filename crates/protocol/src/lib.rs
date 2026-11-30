@@ -101,6 +101,9 @@ pub enum MessageType {
     HeartbeatAck = 0x21,
     /// Protocol 2: operating system and capabilities, sent once after the handshake.
     PeerInfo = 0x22,
+    /// Swap host and client: the receiver takes the other role and the two reconnect.
+    /// Only sent to peers that announce [`crate::caps::SWAP_ROLES`].
+    SwapRoles = 0x23,
     ScreenTopology = 0x30,
     ClipboardUpdate = 0x31,
     ReleaseAll = 0x40,
@@ -121,7 +124,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 25] = [
+    pub const ALL: [MessageType; 26] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -138,6 +141,7 @@ impl MessageType {
         MessageType::Heartbeat,
         MessageType::HeartbeatAck,
         MessageType::PeerInfo,
+        MessageType::SwapRoles,
         MessageType::ScreenTopology,
         MessageType::ClipboardUpdate,
         MessageType::ReleaseAll,
@@ -175,6 +179,7 @@ impl MessageType {
             InputMouseWheelEx => LengthRule::Exact(6),
             LockState => LengthRule::Exact(1),
             PeerInfo => LengthRule::Max(1 + 4 + 2 + MAX_NAME_BYTES as u32),
+            SwapRoles => LengthRule::Exact(0),
             Heartbeat => LengthRule::Exact(8),
             HeartbeatAck => LengthRule::Exact(8 + ClientStats::ENCODED_LEN as u32),
             ScreenTopology => {
