@@ -1482,6 +1482,18 @@ impl Inner {
             while let Some(ev) = ev_rx.recv().await {
                 let (to, reason, at) = match ev {
                     RouterEvent::Switched { to, reason, at, .. } => (to, reason, at),
+                    RouterEvent::DragAtEdge { to, at } => {
+                        let t = c.machines.lock();
+                        if let Some(e) = t.entries.get((to as usize).wrapping_sub(1)) {
+                            hub.emit(EngineEvent::DragAtEdge {
+                                machine_id: hex(&e.machine_id),
+                                name: e.name.clone(),
+                                x: at.0,
+                                y: at.1,
+                            });
+                        }
+                        continue;
+                    }
                     RouterEvent::StayChanged(on) => {
                         hub.emit(EngineEvent::Notice {
                             message: if on {
