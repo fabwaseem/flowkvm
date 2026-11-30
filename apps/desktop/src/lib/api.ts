@@ -58,6 +58,17 @@ export interface SessionView {
   peer_detail: string;
   /** Can swap host and client with this PC in one click (0.5+). */
   can_swap: boolean;
+  /** Battery and Wi-Fi signal the peer reported (0.7+). */
+  device: DeviceStatus | null;
+}
+
+/** Battery (0-100, null without one) and Wi-Fi signal (0-100, null when not on Wi-Fi). */
+export interface DeviceStatus {
+  battery: number | null;
+  charging: boolean;
+  wifi: number | null;
+  /** Seconds since its keyboard or mouse was last used. */
+  idle_s: number | null;
 }
 
 export type PeerOs = "unknown" | "windows" | "macos" | "linux";
@@ -165,6 +176,17 @@ export interface StatusSnapshot {
   received_dir: string;
   /** Paired PCs whose connection was ended on purpose and that are not back yet. */
   disconnected_peers: string[];
+  /** "Stay on this PC": edges don't switch PCs. */
+  stay: boolean;
+  /** A full-screen app keeps the pointer on this PC right now. */
+  auto_stay: boolean;
+  /** PCs in hotkey order (1, 2, …): ids, "" for this PC. Only on the PC that shares. */
+  switch_order: string[];
+  /** Paired PCs that can be woken from sleep. */
+  wakeable: string[];
+  /** Settings an administrator manages ("clipboard.files", …). */
+  managed: string[];
+  local_device: DeviceStatus;
 }
 
 /** A picture or set of files moving between PCs (crates/core/src/transfer.rs). */
@@ -193,6 +215,7 @@ export interface HookStats {
 }
 
 export interface DiagnosticsSnapshot {
+  backend: string;
   capture_to_send: Percentiles;
   route_decision: Percentiles;
   network_rtt: Percentiles;
@@ -255,6 +278,17 @@ export interface Config {
     mouse_mode: "absolute" | "relative";
     ctrl_cmd_swap: "auto" | "always" | "never";
     highlight_pointer: boolean;
+    switch_modifiers: string;
+    stay_hotkey: string;
+    stay_in_fullscreen: boolean;
+    edge: EdgeConfig;
+    per_pc: PcSettings[];
+    lock_together: boolean;
+    follow_touch: boolean;
+    keep_awake_together: boolean;
+    share_gamepads: boolean;
+    audio_follows_pointer: boolean;
+    two_way: boolean;
   };
   clipboard: {
     enabled: boolean;
@@ -263,18 +297,46 @@ export interface Config {
     images: boolean;
     files: boolean;
     max_transfer_mb: number;
+    save_to: string;
+    rich_text: boolean;
   };
   app: {
     start_with_windows: boolean;
     minimize_to_tray: boolean;
     log_level: string;
     auto_check_updates: boolean;
+    send_to_menu: boolean;
+    local_api: boolean;
+    local_api_port: number;
+    language: string;
+    phone_remote: boolean;
+    phone_port: number;
   };
   layout: {
     machines: { machine_id: string; x: number; y: number; monitors: MonitorInfo[] }[];
     disabled_edges: DisabledEdge[];
     cross_gaps: boolean;
   };
+  profiles: { auto: boolean; list: { name: string; network: string }[] };
+  hooks: { event: string; command: string }[];
+}
+
+export type EdgeMode = "instant" | "push" | "dwell" | "modifier";
+
+export interface EdgeConfig {
+  mode: EdgeMode;
+  push_px: number;
+  dwell_ms: number;
+  modifier: "ctrl" | "alt" | "shift" | "win";
+}
+
+export interface PcSettings {
+  machine_id: string;
+  /** Its own edge rule; absent = the general one. */
+  edge?: EdgeConfig | null;
+  pointer_speed: number;
+  scroll_speed: number;
+  invert_scroll: boolean;
 }
 
 export interface DisabledEdge {
@@ -387,6 +449,16 @@ export const api = {
   checkUpdate: () => invoke<UpdateState>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
   appVersion: () => invoke<string>("app_version"),
+  setStay: (on: boolean) => invoke<void>("set_stay", { on }),
+  switchTo: (machineId: string) => invoke<void>("switch_to", { machineId }),
+  wakePc: (machineId: string) => invoke<void>("wake_pc", { machineId }),
+  diagnosticsBundle: () => invoke<string>("diagnostics_bundle"),
+  pickFolder: () => invoke<string | null>("pick_folder"),
+  saveProfile: (name: string) => invoke<void>("save_profile", { name }),
+  deleteProfile: (name: string) => invoke<void>("delete_profile", { name }),
+  applyProfile: (name: string) => invoke<void>("apply_profile", { name }),
+  currentNetwork: () => invoke<string>("current_network"),
+  phoneInfo: (renew: boolean) => invoke<[string[], string]>("phone_info", { renew }),
 };
 
 export function errorText(e: unknown): string {

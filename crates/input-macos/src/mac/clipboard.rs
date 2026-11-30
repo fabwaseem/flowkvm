@@ -40,7 +40,19 @@ pub fn read_clipboard(limits: ClipLimits) -> MacResult<Option<ClipboardContent>>
             }
         }
     }
-    Ok(read_clipboard_text(limits.max_text_bytes)?.map(ClipboardContent::Text))
+    let Some(text) = read_clipboard_text(limits.max_text_bytes)? else {
+        return Ok(None);
+    };
+    // Formatting copied from a browser or an office app comes along as HTML.
+    let html = b
+        .get()
+        .html()
+        .ok()
+        .filter(|h| !h.trim().is_empty() && h.len() <= limits.max_text_bytes * 3);
+    Ok(Some(match html {
+        Some(html) => ClipboardContent::Html { text, html },
+        None => ClipboardContent::Text(text),
+    }))
 }
 
 /// Put text, a picture or files on the clipboard.
@@ -48,6 +60,7 @@ pub fn write_clipboard(content: ClipboardContent) -> MacResult<()> {
     let mut b = board()?;
     let r = match content {
         ClipboardContent::Text(t) => b.set_text(t),
+        ClipboardContent::Html { text, html } => b.set_html(html, Some(text)),
         ClipboardContent::Image { png, .. } => match decode_png(&png) {
             Some((width, height, rgba)) => b.set_image(arboard::ImageData {
                 width,

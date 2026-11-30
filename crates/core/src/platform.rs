@@ -12,6 +12,9 @@ pub trait RouterSink: Send + Sync {
     fn send(&self, cmd: RouterCommand);
 }
 
+/// Receives captured sound: (sample rate, channels, interleaved samples).
+pub type AudioSink = Box<dyn FnMut(u32, u16, &[i16]) + Send>;
+
 pub type SysEventCallback = Box<dyn Fn(SysEvent) + Send + Sync>;
 
 pub trait Platform: Send + Sync {
@@ -63,6 +66,52 @@ pub trait Platform: Send + Sync {
     fn wifi_low_latency(&self) -> Option<LowLatencyGuard> {
         None
     }
+    /// A full-screen app (game, video, presentation) is in front on this PC.
+    fn foreground_is_fullscreen(&self) -> bool {
+        false
+    }
+    /// Battery, Wi-Fi signal and network adapters of this PC (shown on the other PCs).
+    fn device_status(&self) -> flowkvm_protocol::DeviceStatus {
+        flowkvm_protocol::DeviceStatus::default()
+    }
+    /// Lock the screen. Returns whether it worked.
+    fn lock_screen(&self) -> bool {
+        false
+    }
+    /// Turn the display on if it went to sleep (the pointer just arrived here).
+    fn wake_display(&self) {}
+    /// How this PC captures and injects input (shown in Diagnostics).
+    fn backend(&self) -> String {
+        "test".into()
+    }
+    /// Milliseconds since the last keyboard or mouse input on this PC (including input
+    /// FlowKVM injected); `None` where it can't be read.
+    fn idle_ms(&self) -> Option<u64> {
+        None
+    }
+    /// Name of the connected Wi-Fi network, if any.
+    fn wifi_name(&self) -> Option<String> {
+        None
+    }
+    /// Game controllers connected to this PC.
+    fn read_gamepads(&self) -> Vec<flowkvm_protocol::GamepadState> {
+        Vec::new()
+    }
+    /// Play a game controller state on a virtual controller.
+    fn play_gamepad(&self, _s: flowkvm_protocol::GamepadState) {}
+    /// Unplug the virtual controllers.
+    fn reset_gamepads(&self) {}
+    /// Virtual controllers can be made here.
+    fn gamepads_available(&self) -> bool {
+        false
+    }
+    /// Capture what this PC plays; `cb` gets (rate, channels, samples). Stops when the
+    /// returned guard is dropped. `None` where it isn't possible.
+    fn start_audio_capture(&self, _cb: AudioSink) -> Option<Box<dyn Send>> {
+        None
+    }
+    /// Play sound from another PC.
+    fn play_audio(&self, _rate: u32, _channels: u16, _pcm: Vec<i16>) {}
     /// What this PC can do right now ([`flowkvm_protocol::caps`] bits) and, if something is
     /// missing, why (shown on the other PC). Permissions can change at runtime.
     fn capabilities(&self) -> (u32, String) {
@@ -148,6 +197,13 @@ mod native {
         fn is_remote(&self) -> bool {
             self.router.owner() != flowkvm_state::LOCAL_OWNER
         }
+        fn on_mouse_delta(&mut self, dx: i32, dy: i32) -> bool {
+            self.router.on_mouse_delta(dx, dy)
+        }
+        fn on_capture_lost(&mut self) {
+            self.router
+                .force_local(crate::router::SwitchReason::Requested);
+        }
         fn on_wake(&mut self) {
             self.drain();
         }
@@ -188,6 +244,8 @@ mod native {
     pub struct NativePlatform {
         hooks: Mutex<Option<w::HookThread>>,
         sys: Mutex<Option<w::SysEventsThread>>,
+        pads: Mutex<Option<w::VirtualPads>>,
+        player: Mutex<Option<w::AudioPlayer>>,
     }
 
     impl NativePlatform {
@@ -280,6 +338,63 @@ mod native {
                 adapters: g.adapters(),
                 _inner: Box::new(g),
             })
+        }
+        fn foreground_is_fullscreen(&self) -> bool {
+            w::foreground_is_fullscreen()
+        }
+        fn device_status(&self) -> flowkvm_protocol::DeviceStatus {
+            let p = w::power_status();
+            flowkvm_protocol::DeviceStatus {
+                battery: p.map(|p| p.percent),
+                charging: p.is_some_and(|p| p.charging),
+                wifi: w::wifi_signal(),
+                macs: w::mac_addresses(),
+                idle_s: w::idle_ms().map(|ms| (ms / 1000).min(60_000) as u16),
+            }
+        }
+        fn lock_screen(&self) -> bool {
+            w::lock_screen()
+        }
+        fn wake_display(&self) {
+            w::wake_display();
+        }
+        fn backend(&self) -> String {
+            w::backend_name()
+        }
+        fn idle_ms(&self) -> Option<u64> {
+            w::idle_ms()
+        }
+        fn wifi_name(&self) -> Option<String> {
+            w::wifi_name()
+        }
+        fn read_gamepads(&self) -> Vec<flowkvm_protocol::GamepadState> {
+            w::read_gamepads()
+        }
+        fn play_gamepad(&self, s: flowkvm_protocol::GamepadState) {
+            self.pads
+                .lock()
+                .get_or_insert_with(w::VirtualPads::new)
+                .update(s);
+        }
+        fn reset_gamepads(&self) {
+            if let Some(p) = self.pads.lock().as_ref() {
+                p.reset();
+            }
+        }
+        fn gamepads_available(&self) -> bool {
+            w::virtual_pads_available()
+        }
+        fn start_audio_capture(&self, cb: AudioSink) -> Option<Box<dyn Send>> {
+            w::start_audio_capture(cb).map(|g| Box::new(g) as Box<dyn Send>)
+        }
+        fn play_audio(&self, rate: u32, channels: u16, pcm: Vec<i16>) {
+            let mut p = self.player.lock();
+            if p.is_none() {
+                *p = w::AudioPlayer::new();
+            }
+            if let Some(p) = p.as_ref() {
+                p.play(rate, channels, pcm);
+            }
         }
         fn start_system_events(&self, cb: SysEventCallback) -> Result<(), String> {
             let t = w::SysEventsThread::spawn(Box::new(cb)).map_err(|e| e.to_string())?;
@@ -403,6 +518,9 @@ impl Platform for FakePlatform {
     fn clipboard_write_content(&self, content: flowkvm_input_windows::ClipboardContent) {
         match content {
             flowkvm_input_windows::ClipboardContent::Text(t) => self.clipboard_write(t),
+            flowkvm_input_windows::ClipboardContent::Html { text, .. } => {
+                self.clipboard_write(text)
+            }
             other => *self.rich.lock() = Some(other),
         }
     }

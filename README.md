@@ -50,6 +50,11 @@ video, so it feels like the other PC is plugged in.
   folder you paste in, with a progress panel on both PCs. The mouse never lags meanwhile.
 - **Connects with one click.** PCs on the same network find each other. No IP addresses, no host or
   client to choose, no codes to type: click Connect on one PC and Allow on the other.
+- **Switch the way you like.** Move the pointer across a screen edge, or press **Ctrl+Alt+1/2/…**
+  to jump straight to a PC. **Stay on this PC** turns edges off for games (automatically in
+  full-screen apps if you like), and edge rules (push, rest, or hold a key) stop accidental switches.
+- **Knows your PCs.** Battery and Wi-Fi signal of each laptop, the tray icon shows which PC has
+  the pointer, locking one PC locks the others, and a sleeping PC wakes with one click.
 - **Add a PC in seconds.** FlowKVM serves its own installer over your network, so the next PC
   doesn't even need internet access.
 - **Secure by default.** Mutually authenticated TLS 1.3, certificates pinned to each paired PC, a
@@ -103,10 +108,30 @@ layout, and Ctrl/Cmd are swapped automatically between a Mac and a PC.
 
 | System | Be controlled | Control other PCs | Package |
 |---|---|---|---|
-| Windows 10 / 11 | Yes | Yes | Installer, winget, Scoop, Chocolatey |
+| Windows 10 / 11 | Yes | Yes | Installer, MSI, winget, Scoop, Chocolatey |
 | macOS 11+ (Apple silicon and Intel) | Yes | Yes | `.dmg` |
 | Linux, X11 session | Yes | Yes | `.deb`, `.AppImage` |
-| Linux, Wayland (GNOME, KDE…) | Yes (virtual input device) | Not yet | `.deb`, `.AppImage` |
+| Linux, Wayland (GNOME 46+, KDE 6.1+) | Yes (virtual input device) | Yes, beta (InputCapture portal) | `.deb`, `.AppImage` |
+
+What works where (0.7):
+
+| Feature | Windows | macOS | Linux |
+|---|---|---|---|
+| Shared clipboard: text, pictures, files | Yes | Yes | Yes |
+| Files copied only when pasted | Yes | Fetched at once | Fetched at once |
+| Formatted text (HTML) | Send and receive | Receive | Receive |
+| PC-switch shortcuts, Stay on this PC, edge rules | Yes | Yes | X11 |
+| Stay on this PC in full-screen apps | Yes | No | No |
+| Battery and Wi-Fi shown on the other PC | Yes | Battery | Yes |
+| Lock together, wake the screen on arrival | Yes | Yes | Yes |
+| Use whichever keyboard and mouse you touch | Yes | Yes | No |
+| Explorer / Finder "Send to" | Yes | Command line | Command line |
+| Drag files across the screen edge | Yes | Yes | Yes |
+| Both keyboards work both ways (two-way) | Yes | Yes | X11 and Wayland |
+| Control other PCs | Yes | Yes | X11; Wayland through the portal (beta) |
+| Game controllers follow the pointer | Share and receive (ViGEmBus) | No | Receive |
+| Sound follows the pointer | Yes | No | No |
+| Phone remote, local API, event commands | Yes | Yes | Yes |
 
 On a Mac, FlowKVM asks for **Accessibility** (to be controlled) and **Input Monitoring** (to control
 other PCs) in System Settings → Privacy & Security; Home shows what's missing. On Linux under
@@ -177,8 +202,8 @@ other, use `./scripts/dev.ps1`.
 
 ## Roadmap
 
-Coming next: controlling other PCs from Linux under Wayland, hotkeys to switch PCs, a "stay on
-this PC" toggle, and code signing for Windows. The full list is in [ROADMAP.md](ROADMAP.md).
+Coming next: code signing for Windows and the Microsoft Store, a relay for connecting across the
+internet without a VPN, and more languages. The full list is in [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 

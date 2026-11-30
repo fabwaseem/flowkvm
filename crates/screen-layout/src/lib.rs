@@ -324,6 +324,41 @@ impl Layout {
         Some((p.rect.x + p.rect.w / 2, p.rect.y + p.rect.h / 2))
     }
 
+    /// Machines that have screens, ordered as they are arranged: left to right, then top to
+    /// bottom (by the top-left corner of their leftmost screen). Numbers PCs for hotkeys.
+    pub fn order_left_to_right(&self) -> Vec<MachineIdx> {
+        let mut v: Vec<(i32, i32, MachineIdx)> = (0..self.machines.len())
+            .filter_map(|m| {
+                let n = self.machines[m].monitors.len();
+                (0..n)
+                    .map(|i| self.world_rect(m as MachineIdx, i))
+                    .map(|r| (r.x, r.y))
+                    .min()
+                    .map(|(x, y)| (x, y, m as MachineIdx))
+            })
+            .collect();
+        v.sort();
+        v.into_iter().map(|(_, _, m)| m).collect()
+    }
+
+    /// Where the pointer lands when jumping straight to machine `m`: the center of its
+    /// primary screen.
+    pub fn jump_target(&self, m: MachineIdx) -> Option<Transition> {
+        let ms = self.machines.get(m as usize)?;
+        let p = ms.primary()?;
+        let mon = ms.monitors.iter().position(|x| x.id == p.id)?;
+        let (x, y) = (p.rect.x + p.rect.w / 2, p.rect.y + p.rect.h / 2);
+        let (wx, wy) = self.to_world(m, mon, x, y);
+        Some(Transition {
+            to_machine: m,
+            to_monitor: mon,
+            x,
+            y,
+            wx,
+            wy,
+        })
+    }
+
     fn is_disabled(&self, m: MachineIdx, mon: usize, side: Side) -> bool {
         self.disabled
             .iter()

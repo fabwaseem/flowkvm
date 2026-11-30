@@ -62,6 +62,8 @@ fn opts() -> RouterOptions {
         lock_while_button_held: true,
         mouse_mode: MoveMode::Absolute,
         hotkey: Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap(),
+        jump_modifiers: Some(crate::hotkey::parse_modifiers("Ctrl+Alt").unwrap()),
+        stay_hotkey: Some(Hotkey::parse("Ctrl+Alt+Shift+S").unwrap()),
     }
 }
 
@@ -452,4 +454,200 @@ fn overshooting_the_edge_still_crosses() {
         "crossing works however fast the pointer moves"
     );
     assert_eq!(f.r.owner(), 1);
+}
+
+fn press(f: &mut Fixture, codes: &[KeyCode]) -> Vec<bool> {
+    let mut out: Vec<bool> = codes.iter().map(|c| f.r.on_key(*c, false)).collect();
+    out.extend(codes.iter().rev().map(|c| f.r.on_key(*c, true)));
+    out
+}
+
+fn rules_with(edge: EdgeRule) -> Box<PcRules> {
+    let mut r = [PcRule::default(); MAX_TARGETS];
+    r[1].edge = edge;
+    Box::new(r)
+}
+
+#[test]
+fn ctrl_alt_digit_jumps_to_pcs_numbered_left_to_right() {
+    use flowkvm_protocol::keys::hid;
+    let mut f = fixture(64);
+    // 1 = this PC (its left screen is leftmost), 2 = the laptop on the right.
+    let two = hid::digit(b'2').unwrap();
+    let r = press(&mut f, &[hid::LEFT_CTRL, hid::LEFT_ALT, two]);
+    assert!(r[2], "the digit is swallowed");
+    assert!(r[3], "and so is its release");
+    assert_eq!(f.r.owner(), 1);
+    assert_eq!(
+        f.r.remote_pos(),
+        (960, 600),
+        "lands on the center of its screen"
+    );
+    assert!(matches!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::Switched {
+            to: 1,
+            reason: SwitchReason::Jump,
+            ..
+        }
+    ));
+    // Ctrl+Alt+1 comes back to this PC, at the center of its main screen.
+    f.advance(100);
+    press(
+        &mut f,
+        &[hid::LEFT_CTRL, hid::LEFT_ALT, hid::keypad_digit(1).unwrap()],
+    );
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+    assert_eq!(f.io.cursor.get(), (1280, 720));
+    // A digit with other modifiers is just a key.
+    assert!(!f.r.on_key(two, false));
+    assert!(!f.r.on_key(two, true));
+    // No PC number 3: swallowed, nothing happens.
+    press(
+        &mut f,
+        &[hid::LEFT_CTRL, hid::LEFT_ALT, hid::digit(b'3').unwrap()],
+    );
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+}
+
+#[test]
+fn stay_on_this_pc_stops_edges_but_not_jumps() {
+    use flowkvm_protocol::keys::hid;
+    let mut f = fixture(64);
+    let s = hid::letter(b'S').unwrap();
+    press(&mut f, &[hid::LEFT_CTRL, hid::LEFT_ALT, hid::LEFT_SHIFT, s]);
+    assert!(f.r.shared.stay.load(Relaxed));
+    assert_eq!(f.events.try_recv().unwrap(), RouterEvent::StayChanged(true));
+    f.mv(2558, 600);
+    assert!(!f.mv(2559, 600));
+    assert!(!f.mv(2565, 600));
+    assert_eq!(f.r.owner(), LOCAL_OWNER, "the edge doesn't switch");
+    f.r.jump_to(1);
+    assert_eq!(f.r.owner(), 1, "jumping still works");
+    // On the other PC, its edges don't switch either.
+    f.advance(100);
+    assert!(f.mv(1280 - 2000, 720));
+    assert_eq!(f.r.owner(), 1);
+    // Auto-stay (full-screen app) only keeps the pointer here, on this PC.
+    f.r.shared.stay.store(false, Relaxed);
+    f.r.jump_to(HOST);
+    f.r.shared.auto_stay.store(true, Relaxed);
+    f.advance(100);
+    f.mv(2558, 600);
+    f.mv(2565, 600);
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+}
+
+#[test]
+fn push_rule_needs_a_harder_push() {
+    let mut f = fixture(64);
+    f.r.handle(RouterCommand::SetRules(rules_with(EdgeRule::Push(60))));
+    f.mv(2550, 600);
+    // The OS keeps the pointer at the edge; the hook still sees the push.
+    for _ in 0..5 {
+        f.advance(10);
+        assert!(!f.mv(2559, 600));
+        f.mv(2549, 600);
+    }
+    assert_eq!(
+        f.r.owner(),
+        LOCAL_OWNER,
+        "moving away from the edge starts the push over"
+    );
+}
+
+#[test]
+fn push_rule_crosses_after_enough_motion() {
+    let mut f = fixture(64);
+    f.r.handle(RouterCommand::SetRules(rules_with(EdgeRule::Push(60))));
+    f.mv(2540, 600);
+    assert!(!f.mv(2559, 600)); // 19 px
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+    f.advance(10);
+    assert!(!f.mv(2579, 600)); // +20
+    f.advance(10);
+    assert!(f.mv(2601, 600)); // +22: 61 px of pushing
+    assert_eq!(f.r.owner(), 1);
+}
+
+#[test]
+fn dwell_rule_crosses_after_resting_at_the_edge() {
+    let mut f = fixture(64);
+    f.r.handle(RouterCommand::SetRules(rules_with(EdgeRule::Dwell(
+        Duration::from_millis(300),
+    ))));
+    f.mv(2558, 600);
+    assert!(!f.mv(2559, 600));
+    f.advance(100);
+    f.r.on_tick();
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+    f.advance(250);
+    f.r.on_tick();
+    assert_eq!(f.r.owner(), 1, "resting long enough crosses");
+}
+
+#[test]
+fn modifier_rule_crosses_only_while_held() {
+    use flowkvm_protocol::keys::hid;
+    let mut f = fixture(64);
+    f.r.handle(RouterCommand::SetRules(rules_with(EdgeRule::Modifier(
+        crate::hotkey::ModKey::Ctrl,
+    ))));
+    f.mv(2558, 600);
+    assert!(!f.mv(2559, 600));
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+    f.r.on_key(hid::LEFT_CTRL, false);
+    f.mv(2558, 600);
+    assert!(f.mv(2559, 600));
+    assert_eq!(f.r.owner(), 1);
+}
+
+#[test]
+fn per_pc_pointer_and_scroll_tuning() {
+    let mut f = fixture(64);
+    let mut rules = [PcRule::default(); MAX_TARGETS];
+    rules[1].pointer_speed = 0.5;
+    rules[1].scroll_speed = 2.0;
+    rules[1].invert_scroll = true;
+    f.r.handle(RouterCommand::SetRules(Box::new(rules)));
+    f.go_remote();
+    f.drain();
+    f.advance(100);
+    f.mv(1280 + 10, 720);
+    assert_eq!(f.r.remote_pos(), (6, 600), "half speed: 10 px → 5");
+    f.mv(1280 + 1, 720);
+    f.mv(1280 + 1, 720);
+    assert_eq!(f.r.remote_pos(), (7, 600), "fractions add up");
+    f.drain();
+    f.r.on_mouse(RawMouse::Wheel {
+        axis: flowkvm_protocol::WheelAxis::Vertical,
+        delta: 120,
+        x: 0,
+        y: 0,
+    });
+    match f.drain().as_slice() {
+        [OutMsg::Input(InputEvent::Wheel(w))] => assert_eq!(w.delta, -240),
+        o => panic!("{o:?}"),
+    }
+}
+
+#[test]
+fn dragging_against_an_edge_offers_a_drop_zone_once() {
+    let mut f = fixture(64);
+    f.mv(2500, 600);
+    f.r.on_mouse(RawMouse::Button {
+        button: MouseButton::Left,
+        down: true,
+        x: 2500,
+        y: 600,
+    });
+    f.mv(2558, 600);
+    assert!(!f.mv(2559, 600), "the drag stays on this PC");
+    f.mv(2565, 600);
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+    assert!(matches!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::DragAtEdge { to: 1, .. }
+    ));
+    assert!(f.events.try_recv().is_err(), "told once per drag");
 }

@@ -89,8 +89,23 @@ thread_local! {
 }
 
 /// Move the pointer (X11 only; a no-op on Wayland, where clients can't warp it).
+/// Under Wayland the pointer can't be moved directly: the position is handed to the portal
+/// when the capture is released.
+static PENDING_RELEASE: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
+
+pub(crate) fn set_pending_release(p: Option<(i32, i32)>) {
+    if let Ok(mut g) = PENDING_RELEASE.lock() {
+        *g = p;
+    }
+}
+
+pub(crate) fn take_pending_release() -> Option<(i32, i32)> {
+    PENDING_RELEASE.lock().ok().and_then(|mut g| g.take())
+}
+
 pub fn set_cursor_pos(x: i32, y: i32) {
     if session() != Session::X11 {
+        set_pending_release(Some((x, y)));
         return;
     }
     CURSOR_CONN.with(|c| {

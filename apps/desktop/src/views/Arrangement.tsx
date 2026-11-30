@@ -280,6 +280,24 @@ export function Arrangement({ status, push }: { status: StatusSnapshot; push: Pu
     setDirty(true);
   };
 
+  /** Arrow keys move a screen (or with the name, the whole PC): 10 px, 100 with Shift. */
+  const nudge = (e: React.KeyboardEvent, m: LayoutMachine, index: number | null) => {
+    if (m.is_host || !isHost) return;
+    const step = e.shiftKey ? 100 : 10;
+    const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const [dx, dy] = d;
+    setMachines((ms) =>
+      ms.map((x) => {
+        if (x.id !== m.id) return x;
+        const world = x.world.map((r, i) => (index === null || index === i ? { ...r, x: r.x + dx, y: r.y + dy } : r));
+        return { ...x, world, x: index === null ? x.x + dx : x.x, y: index === null ? x.y + dy : x.y };
+      }),
+    );
+    setDirty(true);
+  };
+
   const onPointerUp = () => {
     if (drag.current) {
       drag.current = null;
@@ -413,7 +431,16 @@ export function Arrangement({ status, push }: { status: StatusSnapshot; push: Pu
                   const w = r.w * fit.scale;
                   const h = r.h * fit.scale;
                   return (
-                    <g key={mon.id} onPointerDown={(e) => startDrag(e, m, idx)} style={{ cursor: draggable ? "move" : "default" }}>
+                    <g
+                      key={mon.id}
+                      onPointerDown={(e) => startDrag(e, m, idx)}
+                      onKeyDown={(e) => nudge(e, m, idx)}
+                      tabIndex={draggable ? 0 : undefined}
+                      role={draggable ? "button" : undefined}
+                      aria-label={draggable ? `${m.name}, screen ${idx + 1}. Arrow keys move it; Shift moves further.` : undefined}
+                      className="outline-none focus-visible:[&>rect]:stroke-[3px]"
+                      style={{ cursor: draggable ? "move" : "default" }}
+                    >
                       <title>{draggable ? `${m.name}, screen ${idx + 1}: drag to move this screen` : `${m.name}, screen ${idx + 1}`}</title>
                       <rect
                         x={x + 1.5}
@@ -457,6 +484,11 @@ export function Arrangement({ status, push }: { status: StatusSnapshot; push: Pu
                   fontWeight={600}
                   fontFamily="var(--font-sans)"
                   onPointerDown={(e) => startDrag(e, m, null)}
+                  onKeyDown={(e) => nudge(e, m, null)}
+                  tabIndex={draggable ? 0 : undefined}
+                  role={draggable ? "button" : undefined}
+                  aria-label={draggable ? `${m.name}: arrow keys move all its screens` : undefined}
+                  className="outline-none focus-visible:underline"
                   style={{ cursor: draggable ? "move" : "default", userSelect: "none" }}
                 >
                   <title>{draggable ? `Drag to move all of ${m.name}'s screens` : m.name}</title>
@@ -474,7 +506,22 @@ export function Arrangement({ status, push }: { status: StatusSnapshot; push: Pu
               const off = disabled.some((d) => sameEdge(d, l.a) || sameEdge(d, l.b));
               const segs = l.gap ? [l.sa, l.sb] : [l.sa];
               return (
-                <g key={l.key} onClick={() => toggleLink(l)} style={{ cursor: "pointer" }}>
+                <g
+                  key={l.key}
+                  onClick={() => toggleLink(l)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      toggleLink(l);
+                    }
+                  }}
+                  tabIndex={0}
+                  role="switch"
+                  aria-checked={!off}
+                  aria-label={off ? "Crossing turned off here" : "Pointer crosses here"}
+                  className="outline-none"
+                  style={{ cursor: "pointer" }}
+                >
                   <title>{off ? "Crossing turned off. Click to turn on." : l.gap ? "Pointer crosses the gap here. Click to turn off." : "Pointer crosses here. Click to turn off."}</title>
                   {segs.map(([x1, y1, x2, y2], i) => (
                     <g key={i}>

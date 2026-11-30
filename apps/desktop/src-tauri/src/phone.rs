@@ -1,0 +1,509 @@
+//! Phone remote: any phone's browser becomes a touchpad and keyboard for your PCs. This PC
+//! serves a page on the local network; the phone opens it, enters the PIN shown in Settings,
+//! and moves the pointer of whichever PC has it (this one, or the PC this one controls).
+//!
+//! Off by default. Plain HTTP on the local network (phones can't trust a self-signed
+//! certificate without setup): the PIN keeps others out, and wrong PINs are rate limited.
+
+use crate::AppState;
+use flowkvm_protocol::keys::hid;
+use flowkvm_protocol::{
+    InputEvent, KeyCode, KeyEvent, MouseButton, MouseButtonEvent, MouseMove, MouseWheel, MoveMode,
+    WheelAxis,
+};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+const PAGE: &str = include_str!("phone_page.html");
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// Wrong PIN attempts per address: (count, first attempt).
+static FAILS: Mutex<Option<HashMap<IpAddr, (u32, Instant)>>> = Mutex::new(None);
+
+/// The PIN, created once (6 digits).
+pub(crate) fn pin(dir: &std::path::Path) -> Option<String> {
+    let p = dir.join("phone-pin");
+    if let Ok(t) = std::fs::read_to_string(&p) {
+        let t = t.trim().to_string();
+        if t.len() == 6 && t.bytes().all(|b| b.is_ascii_digit()) {
+            return Some(t);
+        }
+    }
+    let n = uuid::Uuid::new_v4().as_u128() % 1_000_000;
+    let t = format!("{n:06}");
+    std::fs::write(&p, &t).ok()?;
+    Some(t)
+}
+
+/// Make a new PIN (phones that used the old one must enter the new one).
+pub(crate) fn new_pin(dir: &std::path::Path) -> Option<String> {
+    let _ = std::fs::remove_file(dir.join("phone-pin"));
+    pin(dir)
+}
+
+fn blocked(ip: IpAddr) -> bool {
+    let mut g = FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    m.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(300));
+    m.get(&ip).is_some_and(|(n, _)| *n >= 5)
+}
+
+fn failed(ip: IpAddr) {
+    let mut g = FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    let e = g
+        .get_or_insert_with(HashMap::new)
+        .entry(ip)
+        .or_insert((0, Instant::now()));
+    e.0 += 1;
+}
+
+/// Start or stop the server to match the settings.
+pub(crate) fn sync(app: &AppHandle) {
+    let gen = GENERATION.fetch_add(1, Relaxed) + 1;
+    let Some(s) = app.try_state::<AppState>() else {
+        return;
+    };
+    let cfg = s.engine.config();
+    if !cfg.app.phone_remote {
+        return;
+    }
+    let dir = std::path::PathBuf::from(s.engine.status().config_dir);
+    let Some(pin) = pin(&dir) else { return };
+    let port = cfg.app.phone_port;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let listener = match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::warn!(port, error = %e, "phone remote can't listen");
+                return;
+            }
+        };
+        tracing::info!(port, "phone remote listening");
+        loop {
+            let accepted = tokio::time::timeout(Duration::from_secs(1), listener.accept()).await;
+            if GENERATION.load(Relaxed) != gen {
+                break;
+            }
+            let Ok(Ok((stream, peer))) = accepted else {
+                continue;
+            };
+            let _ = stream.set_nodelay(true);
+            let (app, pin) = (app.clone(), pin.clone());
+            tauri::async_runtime::spawn(async move {
+                let _ = handle(stream, peer.ip(), &app, &pin, gen).await;
+            });
+        }
+    });
+}
+
+async fn handle(
+    mut s: TcpStream,
+    ip: IpAddr,
+    app: &AppHandle,
+    pin: &str,
+    gen: u64,
+) -> std::io::Result<()> {
+    let mut buf = vec![0u8; 8192];
+    let n = tokio::time::timeout(Duration::from_secs(5), s.read(&mut buf))
+        .await
+        .map_err(|_| std::io::Error::other("timeout"))??;
+    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+    let first = req.lines().next().unwrap_or("");
+    let target = first.split_whitespace().nth(1).unwrap_or("/");
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let header = |name: &str| {
+        req.lines().find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| v.trim().to_string())
+        })
+    };
+    match path {
+        "/" | "/index.html" => {
+            let body = PAGE;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(resp.as_bytes()).await
+        }
+        "/ws" => {
+            let given = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("pin="))
+                .unwrap_or("");
+            if blocked(ip) {
+                return s
+                    .write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            }
+            if given != pin {
+                failed(ip);
+                return s
+                    .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            }
+            let Some(key) = header("Sec-WebSocket-Key") else {
+                return s
+                    .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            };
+            let accept = ws_accept(&key);
+            s.write_all(
+                format!(
+                    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await?;
+            tracing::info!(%ip, "phone remote connected");
+            session(s, app, gen).await
+        }
+        _ => {
+            s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+        }
+    }
+}
+
+/// Exchange messages with a connected phone until it closes.
+async fn session(s: TcpStream, app: &AppHandle, gen: u64) -> std::io::Result<()> {
+    let (mut r, mut w) = s.into_split();
+    let app2 = app.clone();
+    // Status to the phone: who has the pointer and the PCs it can switch to.
+    let status = tauri::async_runtime::spawn(async move {
+        loop {
+            if GENERATION.load(Relaxed) != gen {
+                break;
+            }
+            let Some(st) = app2.try_state::<AppState>().map(|a| a.engine.status()) else {
+                break;
+            };
+            let names: HashMap<&str, &str> = st
+                .sessions
+                .iter()
+                .map(|x| (x.machine_id.as_str(), x.name.as_str()))
+                .collect();
+            let msg = json!({
+                "pc": st.machine_name,
+                "pointer_on": if st.control_is_local { st.machine_name.clone() } else { st.control_owner.clone() },
+                "pcs": st.switch_order.iter().map(|id| json!({
+                    "id": id,
+                    "name": if id.is_empty() { st.machine_name.as_str() } else { names.get(id.as_str()).copied().unwrap_or("PC") },
+                })).collect::<Vec<_>>(),
+            });
+            if w.write_all(&ws_frame(1, msg.to_string().as_bytes()))
+                .await
+                .is_err()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+    let result = async {
+        loop {
+            let Some((op, data)) = read_frame(&mut r).await? else {
+                break;
+            };
+            match op {
+                1 => {
+                    if let Ok(v) = serde_json::from_slice::<Value>(&data) {
+                        on_message(app, &v);
+                    }
+                }
+                8 => break,
+                _ => {}
+            }
+            if GENERATION.load(Relaxed) != gen {
+                break;
+            }
+        }
+        Ok::<(), std::io::Error>(())
+    }
+    .await;
+    status.abort();
+    result
+}
+
+fn on_message(app: &AppHandle, v: &Value) {
+    let Some(s) = app.try_state::<AppState>() else {
+        return;
+    };
+    let num = |k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    let mut ev: Vec<InputEvent> = Vec::new();
+    match v.get("t").and_then(Value::as_str).unwrap_or("") {
+        "m" => ev.push(InputEvent::Move(MouseMove {
+            mode: MoveMode::Relative,
+            x: num("x").round() as i32,
+            y: num("y").round() as i32,
+        })),
+        "b" => {
+            let button = match num("b") as u8 {
+                2 => MouseButton::Right,
+                3 => MouseButton::Middle,
+                _ => MouseButton::Left,
+            };
+            let down = v.get("d").and_then(Value::as_bool).unwrap_or(false);
+            ev.push(InputEvent::Button(MouseButtonEvent { button, down }));
+        }
+        "w" => {
+            for (axis, d) in [
+                (WheelAxis::Vertical, num("y")),
+                (WheelAxis::Horizontal, num("x")),
+            ] {
+                let delta = d.round() as i32;
+                if delta != 0 {
+                    ev.push(InputEvent::Wheel(MouseWheel {
+                        axis,
+                        delta,
+                        continuous: true,
+                    }));
+                }
+            }
+        }
+        "k" => {
+            for c in v.get("c").and_then(Value::as_str).unwrap_or("").chars() {
+                if let Some((code, shift)) = char_key(c) {
+                    tap(&mut ev, code, shift);
+                }
+            }
+        }
+        "s" => {
+            let code = match v.get("k").and_then(Value::as_str).unwrap_or("") {
+                "Enter" => Some(hid::ENTER),
+                "Backspace" => Some(hid::BACKSPACE),
+                "Escape" => Some(hid::ESCAPE),
+                "Tab" => Some(hid::TAB),
+                "ArrowLeft" => Some(hid::LEFT),
+                "ArrowRight" => Some(hid::RIGHT),
+                "ArrowUp" => Some(hid::UP),
+                "ArrowDown" => Some(hid::DOWN),
+                "Delete" => Some(hid::DELETE),
+                "Home" => Some(hid::HOME),
+                "End" => Some(hid::END),
+                _ => None,
+            };
+            if let Some(c) = code {
+                tap(&mut ev, c, false);
+            }
+        }
+        "sw" => {
+            let id = v.get("id").and_then(Value::as_str).unwrap_or("");
+            let _ = s.engine.switch_to(id);
+        }
+        _ => {}
+    }
+    if !ev.is_empty() {
+        s.engine.remote_input(&ev);
+    }
+}
+
+fn tap(ev: &mut Vec<InputEvent>, code: KeyCode, shift: bool) {
+    let key = |code, up| {
+        InputEvent::Key(KeyEvent {
+            code,
+            up,
+            repeat: false,
+        })
+    };
+    if shift {
+        ev.push(key(hid::LEFT_SHIFT, false));
+    }
+    ev.push(key(code, false));
+    ev.push(key(code, true));
+    if shift {
+        ev.push(key(hid::LEFT_SHIFT, true));
+    }
+}
+
+/// The key (and Shift) that types `c` on a US layout.
+fn char_key(c: char) -> Option<(KeyCode, bool)> {
+    if c.is_ascii_lowercase() || c.is_ascii_digit() {
+        let b = c as u8;
+        return hid::letter(b).or_else(|| hid::digit(b)).map(|k| (k, false));
+    }
+    if c.is_ascii_uppercase() {
+        return hid::letter(c as u8).map(|k| (k, true));
+    }
+    let plain = |u| Some((KeyCode::kb(u), false));
+    let shifted = |u| Some((KeyCode::kb(u), true));
+    match c {
+        ' ' => plain(0x2C),
+        '\n' => Some((hid::ENTER, false)),
+        '\t' => Some((hid::TAB, false)),
+        '-' => plain(0x2D),
+        '=' => plain(0x2E),
+        '[' => plain(0x2F),
+        ']' => plain(0x30),
+        '\\' => plain(0x31),
+        ';' => plain(0x33),
+        '\'' => plain(0x34),
+        '`' => plain(0x35),
+        ',' => plain(0x36),
+        '.' => plain(0x37),
+        '/' => plain(0x38),
+        '_' => shifted(0x2D),
+        '+' => shifted(0x2E),
+        '{' => shifted(0x2F),
+        '}' => shifted(0x30),
+        '|' => shifted(0x31),
+        ':' => shifted(0x33),
+        '"' => shifted(0x34),
+        '~' => shifted(0x35),
+        '<' => shifted(0x36),
+        '>' => shifted(0x37),
+        '?' => shifted(0x38),
+        '!' => shifted(0x1E),
+        '@' => shifted(0x1F),
+        '#' => shifted(0x20),
+        '$' => shifted(0x21),
+        '%' => shifted(0x22),
+        '^' => shifted(0x23),
+        '&' => shifted(0x24),
+        '*' => shifted(0x25),
+        '(' => shifted(0x26),
+        ')' => shifted(0x27),
+        _ => None,
+    }
+}
+
+/* ───────────────────────────── WebSocket ───────────────────────────── */
+
+fn ws_accept(key: &str) -> String {
+    use base64::Engine;
+    let mut s = key.trim().as_bytes().to_vec();
+    s.extend_from_slice(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    base64::engine::general_purpose::STANDARD.encode(sha1(&s))
+}
+
+/// A server frame (never masked).
+fn ws_frame(op: u8, data: &[u8]) -> Vec<u8> {
+    let mut f = vec![0x80 | op];
+    match data.len() {
+        n if n < 126 => f.push(n as u8),
+        n if n <= u16::MAX as usize => {
+            f.push(126);
+            f.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        n => {
+            f.push(127);
+            f.extend_from_slice(&(n as u64).to_be_bytes());
+        }
+    }
+    f.extend_from_slice(data);
+    f
+}
+
+/// Read one client frame (masked). `None` at end of stream.
+async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> std::io::Result<Option<(u8, Vec<u8>)>> {
+    let mut h = [0u8; 2];
+    if r.read_exact(&mut h).await.is_err() {
+        return Ok(None);
+    }
+    let op = h[0] & 0x0F;
+    let masked = h[1] & 0x80 != 0;
+    let mut len = (h[1] & 0x7F) as u64;
+    if len == 126 {
+        let mut b = [0u8; 2];
+        r.read_exact(&mut b).await?;
+        len = u16::from_be_bytes(b) as u64;
+    } else if len == 127 {
+        let mut b = [0u8; 8];
+        r.read_exact(&mut b).await?;
+        len = u64::from_be_bytes(b);
+    }
+    if len > 64 * 1024 || !masked {
+        return Err(std::io::Error::other("bad frame"));
+    }
+    let mut mask = [0u8; 4];
+    r.read_exact(&mut mask).await?;
+    let mut data = vec![0u8; len as usize];
+    r.read_exact(&mut data).await?;
+    for (i, b) in data.iter_mut().enumerate() {
+        *b ^= mask[i % 4];
+    }
+    Ok(Some((op, data)))
+}
+
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut msg = data.to_vec();
+    let bits = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bits.to_be_bytes());
+    for chunk in msg.chunks(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[4 * i],
+                chunk[4 * i + 1],
+                chunk[4 * i + 2],
+                chunk[4 * i + 3],
+            ]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5A827999),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                _ => (b ^ c ^ d, 0xCA62C1D6),
+            };
+            let t = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(*wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = t;
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
+            *x = x.wrapping_add(y);
+        }
+    }
+    let mut out = [0u8; 20];
+    for (i, v) in h.iter().enumerate() {
+        out[4 * i..4 * i + 4].copy_from_slice(&v.to_be_bytes());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn websocket_accept_matches_the_rfc_example() {
+        assert_eq!(
+            ws_accept("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+    }
+
+    #[test]
+    fn typed_characters_map_to_keys() {
+        assert_eq!(char_key('a'), Some((hid::letter(b'A').unwrap(), false)));
+        assert_eq!(char_key('A'), Some((hid::letter(b'A').unwrap(), true)));
+        assert_eq!(char_key('@'), Some((KeyCode::kb(0x1F), true)));
+        assert_eq!(char_key('é'), None);
+    }
+}

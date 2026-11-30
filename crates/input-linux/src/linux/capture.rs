@@ -9,8 +9,8 @@
 //!   FlowKVM, which is how they are "swallowed". The grab is released the moment control comes
 //!   back, and on every exit path.
 //!
-//! Elsewhere (Wayland or no X server) it only runs the router's housekeeping: Wayland capture
-//! needs the InputCapture portal and is not available yet.
+//! Under Wayland it captures through the InputCapture portal and libei (see `wayland.rs`).
+//! Without either it only runs the router's housekeeping.
 //!
 //! The loop waits with `poll` on the X connection and a wake pipe, with a 100 ms tick.
 
@@ -55,10 +55,10 @@ impl SharedHookStats {
 }
 
 /// Self-pipe used to wake the loop.
-struct WakePipe {
+pub(crate) struct WakePipe {
     read: OwnedFd,
     write: OwnedFd,
-    stop: AtomicBool,
+    pub(crate) stop: AtomicBool,
 }
 
 impl WakePipe {
@@ -130,6 +130,11 @@ impl HookThread {
                         st.capturing.store(true, Relaxed);
                         c.run(handler, &p, &st);
                         st.capturing.store(false, Relaxed);
+                    }
+                    None if session() == Session::Wayland => {
+                        if let Some(handler) = super::wayland::run(handler, &p, &st) {
+                            tick_only(handler, &p, &st);
+                        }
                     }
                     None => tick_only(handler, &p, &st),
                 }

@@ -111,12 +111,61 @@ impl Modifiers {
     }
 
     pub fn matches(&self, hk: &Hotkey, code: KeyCode) -> bool {
-        code == hk.key
-            && self.any(hid::LEFT_CTRL, hid::RIGHT_CTRL) == hk.ctrl
+        code == hk.key && self.same_modifiers(hk)
+    }
+
+    /// Exactly the modifiers of `hk` are held (its key is ignored).
+    pub fn same_modifiers(&self, hk: &Hotkey) -> bool {
+        self.any(hid::LEFT_CTRL, hid::RIGHT_CTRL) == hk.ctrl
             && self.any(hid::LEFT_ALT, hid::RIGHT_ALT) == hk.alt
             && self.any(hid::LEFT_SHIFT, hid::RIGHT_SHIFT) == hk.shift
             && self.any(hid::LEFT_META, hid::RIGHT_META) == hk.win
     }
+
+    /// A modifier is held (left or right).
+    pub fn held(&self, m: ModKey) -> bool {
+        match m {
+            ModKey::Ctrl => self.any(hid::LEFT_CTRL, hid::RIGHT_CTRL),
+            ModKey::Alt => self.any(hid::LEFT_ALT, hid::RIGHT_ALT),
+            ModKey::Shift => self.any(hid::LEFT_SHIFT, hid::RIGHT_SHIFT),
+            ModKey::Win => self.any(hid::LEFT_META, hid::RIGHT_META),
+        }
+    }
+}
+
+/// One modifier key, either side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModKey {
+    Ctrl,
+    Alt,
+    Shift,
+    /// Windows key / Command / Super.
+    Win,
+}
+
+impl ModKey {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s.trim().to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => ModKey::Ctrl,
+            "alt" | "option" => ModKey::Alt,
+            "shift" => ModKey::Shift,
+            "win" | "super" | "meta" | "cmd" | "command" => ModKey::Win,
+            _ => return None,
+        })
+    }
+}
+
+/// Modifiers only, e.g. `Ctrl+Alt` (for `Ctrl+Alt+1`, `Ctrl+Alt+2`, … PC jumps). The returned
+/// hotkey's key is unused.
+pub fn parse_modifiers(s: &str) -> Result<Hotkey, String> {
+    let mut hk = Hotkey::parse(&format!("{s}+F1"))?;
+    hk.key = KeyCode::kb(0);
+    Ok(hk)
+}
+
+/// The digit 1–9 of a key on the main row or the number pad.
+pub fn digit_of(code: KeyCode) -> Option<u8> {
+    (1..=9u8).find(|&d| hid::digit(b'0' + d) == Some(code) || hid::keypad_digit(d) == Some(code))
 }
 
 #[cfg(test)]

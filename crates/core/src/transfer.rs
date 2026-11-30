@@ -53,6 +53,11 @@ pub fn peer_supports_lazy(version: &str) -> bool {
     parse_version(version) >= LAZY_PEER_VERSION
 }
 
+/// Does a peer reporting `version` take sound on the transfer link?
+pub fn peer_supports_audio(version: &str) -> bool {
+    parse_version(version) >= (0, 7, 0)
+}
+
 fn parse_version(version: &str) -> (u32, u32, u32) {
     let mut it = version
         .trim()
@@ -123,6 +128,12 @@ enum LinkCmd {
     },
     /// Tell the peer files are available on request.
     Announce(Arc<Outgoing>),
+    /// Sound for the peer (dropped when the link is busy).
+    Audio {
+        rate: u32,
+        channels: u8,
+        pcm: Vec<u8>,
+    },
     /// The peer asked for an entry (or everything) of what we announced.
     Serve {
         id: u64,
@@ -140,6 +151,8 @@ struct Link {
     generation: u64,
     /// The peer fetches files on paste (0.6+).
     lazy: bool,
+    /// The peer takes sound on this link (0.7+).
+    audio: bool,
 }
 
 /// One pending fetch on the receiving side: data for the reader that asked for it.
@@ -154,6 +167,8 @@ pub struct Transfers {
     links: Mutex<HashMap<[u8; 16], Link>>,
     /// Newest outgoing transfer id; older unfinished ones are cancelled.
     latest_out: AtomicU64,
+    /// Files sent on purpose ("Send to PC"): never superseded by a newer copy.
+    sends: Mutex<HashSet<u64>>,
     next_id: AtomicU64,
     next_link: AtomicU64,
     /// Outgoing ids a receiver refused (stop streaming them).
@@ -177,6 +192,7 @@ fn content_hash(c: &ClipboardContent) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     match c {
         ClipboardContent::Text(t) => t.hash(&mut h),
+        ClipboardContent::Html { text, html } => (text, html).hash(&mut h),
         ClipboardContent::Image { png, .. } => png.hash(&mut h),
         ClipboardContent::Files(p) => p.hash(&mut h),
     }
@@ -216,6 +232,7 @@ impl Transfers {
             cfg,
             links: Mutex::new(HashMap::new()),
             latest_out: AtomicU64::new(0),
+            sends: Mutex::new(HashSet::new()),
             // Unique across restarts, so received folders never collide.
             next_id: AtomicU64::new(now_ms() << 8),
             next_link: AtomicU64::new(1),
@@ -312,6 +329,81 @@ impl Transfers {
 
     /* ─────────────────────────── sending ─────────────────────────── */
 
+    /// Send sound to the PCs that take it (skipped when a link is busy; silence isn't sent).
+    pub fn send_audio(&self, rate: u32, channels: u16, samples: &[i16]) {
+        if samples.iter().all(|&s| s.unsigned_abs() < 8) {
+            return;
+        }
+        let mut pcm = Vec::with_capacity(samples.len() * 2);
+        for s in samples {
+            pcm.extend_from_slice(&s.to_le_bytes());
+        }
+        for l in self.links.lock().values().filter(|l| l.audio) {
+            for chunk in pcm.chunks(flowkvm_protocol::MAX_AUDIO_BYTES & !3) {
+                let _ = l.tx.try_send(LinkCmd::Audio {
+                    rate,
+                    channels: channels.min(8) as u8,
+                    pcm: chunk.to_vec(),
+                });
+            }
+        }
+    }
+
+    /// A newer copy replaced this transfer (files sent on purpose are never replaced).
+    fn superseded(&self, id: u64) -> bool {
+        self.latest_out.load(Relaxed) != id && !self.sends.lock().contains(&id)
+    }
+
+    /// Send files or folders to connected PCs right away ("Send to PC"): one PC (hex id) or
+    /// every connected one. They are saved in that PC's chosen folder (Downloads by default).
+    /// Blocking (walks folders). Returns how many PCs they go to.
+    pub fn send_files(&self, paths: Vec<PathBuf>, to: Option<[u8; 16]>) -> Result<usize, String> {
+        if paths.is_empty() {
+            return Err("Nothing to send.".into());
+        }
+        let id = self.next_id.fetch_add(1, Relaxed);
+        let mut out = self
+            .build(id, ClipboardContent::Files(paths))?
+            .ok_or("Nothing to send.")?;
+        out.offer.text = SEND_MARK.into();
+        let out = Arc::new(out);
+        {
+            let mut s = self.sends.lock();
+            if s.len() > 64 {
+                s.clear();
+            }
+            s.insert(id);
+        }
+        let links: Vec<mpsc::Sender<LinkCmd>> = self
+            .links
+            .lock()
+            .iter()
+            .filter(|(peer, _)| to.is_none_or(|t| t == **peer))
+            .map(|(_, l)| l.tx.clone())
+            .collect();
+        if links.is_empty() {
+            return Err(if to.is_some() {
+                "That PC isn't connected (or can't receive files).".into()
+            } else {
+                "No PC is connected to send to.".into()
+            });
+        }
+        for tx in &links {
+            let _ = tx.try_send(LinkCmd::Send(out.clone()));
+        }
+        Ok(links.len())
+    }
+
+    /// Where received files are saved: the chosen folder, Downloads for files sent on
+    /// purpose, or `None` (kept in the temporary inbox, for pasting).
+    fn save_dir(&self, sent: bool) -> Option<PathBuf> {
+        let chosen = self.cfg.read().clipboard.save_to.trim().to_string();
+        if !chosen.is_empty() {
+            return Some(PathBuf::from(chosen));
+        }
+        sent.then(downloads_dir).flatten()
+    }
+
     /// Offer the local clipboard (a picture or files) to every linked peer. Blocking (walks
     /// folders): call from a blocking context.
     pub fn share_local(&self, content: ClipboardContent) {
@@ -352,7 +444,7 @@ impl Transfers {
     fn build(&self, id: u64, content: ClipboardContent) -> Result<Option<Outgoing>, String> {
         let max = self.max_bytes();
         match content {
-            ClipboardContent::Text(_) => Ok(None),
+            ClipboardContent::Text(_) | ClipboardContent::Html { .. } => Ok(None),
             ClipboardContent::Image { png, text } => {
                 if png.len() as u64 > max {
                     return Err(format!(
@@ -430,6 +522,7 @@ impl Transfers {
         peer_id: [u8; 16],
         peer_name: String,
         lazy: bool,
+        audio: bool,
         mut r: FrameReader<R>,
         w: FrameWriter<W>,
     ) where
@@ -444,6 +537,7 @@ impl Transfers {
                 tx: tx.clone(),
                 generation,
                 lazy,
+                audio,
             },
         );
         tracing::info!(peer = %peer_name, "transfer link up");
@@ -455,6 +549,23 @@ impl Transfers {
                 Err(_) => break,
             };
             match frame.message {
+                Message::Audio {
+                    rate,
+                    channels,
+                    pcm,
+                } => {
+                    // Played only while this peer has the pointer.
+                    let here = *self.hub.pointer_on.read() == Some(peer_id);
+                    if here && self.cfg.read().input.audio_follows_pointer {
+                        let s: Vec<i16> = pcm
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|b| i16::from_le_bytes(*b))
+                            .collect();
+                        self.platform.play_audio(rate, channels as u16, s);
+                    }
+                }
                 Message::ClipOffer(offer) => {
                     if let Some(old) = incoming.take() {
                         self.abort_incoming(old, TransferState::Cancelled, None)
@@ -578,6 +689,18 @@ impl Transfers {
                 LinkCmd::Fetch { id, index } => {
                     w.send(&Message::ClipFetch { id, index }).await.map(|_| ())
                 }
+                LinkCmd::Audio {
+                    rate,
+                    channels,
+                    pcm,
+                } => w
+                    .send(&Message::Audio {
+                        rate,
+                        channels,
+                        pcm,
+                    })
+                    .await
+                    .map(|_| ()),
                 LinkCmd::Serve { id, index } => {
                     self.serve(id, index, peer_id, &peer_name, &mut w).await
                 }
@@ -599,7 +722,7 @@ impl Transfers {
         W: AsyncWrite + Unpin + Send,
     {
         let id = out.offer.id;
-        if self.latest_out.load(Relaxed) != id {
+        if self.superseded(id) {
             return Ok(()); // already superseded before it started
         }
         let key = format!("out-{id}-{}", flowkvm_security::hex(&peer_id));
@@ -643,8 +766,7 @@ impl Transfers {
             };
             let mut mem_pos = 0usize;
             while left > 0 {
-                if self.latest_out.load(Relaxed) != id || self.refused.lock().remove(&(id, peer_id))
-                {
+                if self.superseded(id) || self.refused.lock().remove(&(id, peer_id)) {
                     w.send(&Message::ClipCancel {
                         id,
                         reason: cancel_reason::SUPERSEDED,
@@ -1103,6 +1225,7 @@ impl Transfers {
             return;
         }
         let key = inc.key.clone();
+        let sent = inc.offer.kind == ClipKind::Files && inc.offer.text == SEND_MARK;
         let content = match inc.offer.kind {
             ClipKind::Image => {
                 let png = match tokio::fs::read(inc.dir.join("image.png")).await {
@@ -1118,14 +1241,31 @@ impl Transfers {
                 let _ = tokio::fs::remove_dir_all(&inc.dir).await;
                 ClipboardContent::Image { png, text }
             }
-            ClipKind::Files => ClipboardContent::Files(
-                inc.offer
+            ClipKind::Files => {
+                let mut paths: Vec<PathBuf> = inc
+                    .offer
                     .entries
                     .iter()
                     .filter(|e| !e.path.contains('/'))
                     .map(|e| inc.dir.join(&e.path))
-                    .collect(),
-            ),
+                    .collect();
+                if let Some(dest) = self.save_dir(sent) {
+                    let moved = tokio::task::spawn_blocking({
+                        let paths = paths.clone();
+                        move || move_all_into(&paths, &dest)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()));
+                    match moved {
+                        Ok(p) => {
+                            let _ = tokio::fs::remove_dir_all(&inc.dir).await;
+                            paths = p;
+                        }
+                        Err(e) => tracing::warn!(error = %e, "couldn't move received files"),
+                    }
+                }
+                ClipboardContent::Files(paths)
+            }
         };
         let what = match &content {
             ClipboardContent::Image { .. } => "A picture".to_string(),
@@ -1136,14 +1276,31 @@ impl Transfers {
                     .unwrap_or_default()
             ),
             ClipboardContent::Files(p) => format!("{} items", p.len()),
-            ClipboardContent::Text(_) => String::new(),
+            ClipboardContent::Text(_) | ClipboardContent::Html { .. } => String::new(),
         };
-        self.last_hash.store(content_hash(&content), Relaxed);
-        self.platform.clipboard_write_content(content);
+        let folder = match &content {
+            ClipboardContent::Files(p) => p
+                .first()
+                .and_then(|f| f.parent())
+                .map(|d| d.display().to_string()),
+            _ => None,
+        };
         self.view_update(&key, |v| {
             v.done = v.total;
             v.state = TransferState::Done;
         });
+        if sent {
+            // Sent on purpose: saved in a folder; the clipboard stays as it was.
+            self.hub.emit(EngineEvent::Notice {
+                message: format!(
+                    "{what} from {peer} saved in {}.",
+                    folder.unwrap_or_default()
+                ),
+            });
+            return;
+        }
+        self.last_hash.store(content_hash(&content), Relaxed);
+        self.platform.clipboard_write_content(content);
         self.hub.emit(EngineEvent::Notice {
             message: format!("{what} from {peer} is ready to paste."),
         });
@@ -1181,6 +1338,70 @@ async fn read_full(f: &mut tokio::fs::File, buf: &mut [u8]) -> std::io::Result<u
         n += k;
     }
     Ok(n)
+}
+
+/// Marks a ClipOffer of files sent on purpose ("Send to PC"), in its text field (unused for
+/// files; older versions ignore it and treat it as copied files).
+pub const SEND_MARK: &str = "flowkvm:send";
+
+/// The user's Downloads folder.
+pub fn downloads_dir() -> Option<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+    let d = PathBuf::from(home).join("Downloads");
+    d.is_dir().then_some(d)
+}
+
+/// `name`, or `name (2).ext`, `name (3).ext`… whichever doesn't exist in `dir` yet.
+pub fn unique_in(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let p = Path::new(name);
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = p
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (2..)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|c| !c.exists())
+        .unwrap_or(first)
+}
+
+/// Move files and folders into `dest` (renaming on conflicts); copies when `dest` is on
+/// another drive. Returns their new paths.
+fn move_all_into(paths: &[PathBuf], dest: &Path) -> Result<Vec<PathBuf>, String> {
+    std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let mut out = Vec::new();
+    for p in paths {
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .ok_or("bad name")?;
+        let target = unique_in(dest, &name);
+        if std::fs::rename(p, &target).is_err() {
+            copy_tree(p, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+        }
+        out.push(target);
+    }
+    Ok(out)
+}
+
+fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if src.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        for e in std::fs::read_dir(src)? {
+            let e = e?;
+            copy_tree(&e.path(), &dst.join(e.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(src, dst).map(|_| ())
+    }
 }
 
 /// Walk a copied file or folder into offer entries. Links/junctions are skipped (they could

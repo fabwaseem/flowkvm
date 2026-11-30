@@ -52,6 +52,14 @@ pub trait HookHandler: 'static {
     fn is_remote(&self) -> bool {
         false
     }
+    /// Relative pointer motion while another PC has control (backends that can't report
+    /// positions then, like Wayland's InputCapture). Return `true` when it was used.
+    fn on_mouse_delta(&mut self, dx: i32, dy: i32) -> bool {
+        let _ = (dx, dy);
+        false
+    }
+    /// The system ended the capture by itself: control comes back to this PC.
+    fn on_capture_lost(&mut self) {}
     /// Another thread called [`HookWaker::wake`]; process pending commands.
     fn on_wake(&mut self);
     /// Periodic tick (~100 ms) for housekeeping such as snapshots and timeouts.
@@ -88,6 +96,11 @@ pub struct VirtualEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClipboardContent {
     Text(String),
+    /// Text with formatting (an HTML fragment), as copied from a browser or Word.
+    Html {
+        text: String,
+        html: String,
+    },
     /// A picture as PNG, plus any text copied with it (spreadsheets put both on the clipboard).
     Image {
         png: Vec<u8>,
@@ -116,6 +129,15 @@ pub enum SysEvent {
     ClipboardChanged,
     SessionLocked,
     SessionUnlocked,
+}
+
+/// Battery level of a laptop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PowerStatus {
+    /// 0-100.
+    pub percent: u8,
+    /// Plugged in.
+    pub charging: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

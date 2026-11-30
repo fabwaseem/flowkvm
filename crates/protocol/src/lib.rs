@@ -104,6 +104,17 @@ pub enum MessageType {
     /// Swap host and client: the receiver takes the other role and the two reconnect.
     /// Only sent to peers that announce [`crate::caps::SWAP_ROLES`].
     SwapRoles = 0x23,
+    /// Battery, Wi-Fi signal and network adapters of the sender (peers announcing
+    /// [`crate::caps::DEVICE_STATUS`]); sent now and then.
+    DeviceStatus = 0x24,
+    /// The sender's screen was locked: lock this one too (peers announcing
+    /// [`crate::caps::LOCK_SCREEN`]).
+    LockScreen = 0x25,
+    /// A game controller's state (peers announcing [`crate::caps::GAMEPAD`]).
+    Gamepad = 0x26,
+    /// Host → client (peers announcing [`crate::caps::TWO_WAY`]): the host's screens and
+    /// where the client's screens are arranged, so the client can send its own input over.
+    Arrangement = 0x27,
     ScreenTopology = 0x30,
     ClipboardUpdate = 0x31,
     ReleaseAll = 0x40,
@@ -124,7 +135,12 @@ pub enum MessageType {
     ClipPart = 0x56,
     /// Sender → receiver: the fetched entry is complete.
     ClipPartEnd = 0x57,
+    /// Transfer connection, peers 0.7+: sound from the sender, as 16-bit PCM.
+    Audio = 0x58,
 }
+
+/// Most PCM bytes in one Audio message (about 50 ms of 48 kHz stereo).
+pub const MAX_AUDIO_BYTES: usize = 16 * 1024;
 
 /// ClipFetch index that asks for the whole transfer at once.
 pub const FETCH_ALL: u32 = u32::MAX;
@@ -137,7 +153,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 30] = [
+    pub const ALL: [MessageType; 35] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -155,6 +171,10 @@ impl MessageType {
         MessageType::HeartbeatAck,
         MessageType::PeerInfo,
         MessageType::SwapRoles,
+        MessageType::DeviceStatus,
+        MessageType::LockScreen,
+        MessageType::Gamepad,
+        MessageType::Arrangement,
         MessageType::ScreenTopology,
         MessageType::ClipboardUpdate,
         MessageType::ReleaseAll,
@@ -168,6 +188,7 @@ impl MessageType {
         MessageType::ClipFetch,
         MessageType::ClipPart,
         MessageType::ClipPartEnd,
+        MessageType::Audio,
     ];
 
     pub fn from_u8(v: u8) -> Result<Self> {
@@ -197,6 +218,12 @@ impl MessageType {
             LockState => LengthRule::Exact(1),
             PeerInfo => LengthRule::Max(1 + 4 + 2 + MAX_NAME_BYTES as u32),
             SwapRoles => LengthRule::Exact(0),
+            DeviceStatus => LengthRule::Max(6 + 6 * crate::MAX_MACS as u32),
+            LockScreen => LengthRule::Exact(0),
+            Gamepad => LengthRule::Exact(15),
+            Arrangement => {
+                LengthRule::Max(2 + MAX_MONITORS as u32 * (2 + MAX_NAME_BYTES as u32 + 19 + 16))
+            }
             Heartbeat => LengthRule::Exact(8),
             HeartbeatAck => LengthRule::Exact(8 + ClientStats::ENCODED_LEN as u32),
             ScreenTopology => {
@@ -209,6 +236,7 @@ impl MessageType {
             ClipOffer | ClipAnnounce | ClipChunk | ClipPart => LengthRule::Max(MAX_PAYLOAD),
             ClipFetch | ClipPartEnd => LengthRule::Exact(12),
             ClipDone => LengthRule::Exact(8),
+            Audio => LengthRule::Max(4 + 1 + 4 + MAX_AUDIO_BYTES as u32),
             ClipCancel => LengthRule::Exact(9),
         }
     }

@@ -20,6 +20,7 @@ flowkvm-core.workspace = true
 flowkvm-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+uuid.workspace = true
 tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
