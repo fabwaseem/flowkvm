@@ -88,6 +88,8 @@ pub struct HandshakeOk {
     /// Connection purpose sent by the client (0 = input session, 1 = transfer connection).
     pub purpose: u8,
     pub newly_paired: bool,
+    /// Session protocol both sides speak (1 = Windows key codes, 2 = HID codes + extras).
+    pub protocol: u8,
 }
 
 async fn read<R: AsyncRead + Unpin>(
@@ -143,13 +145,14 @@ fn hello(role: Role, machine_id: [u8; 16], nonce: [u8; 32], name: &str, purpose:
     })
 }
 
-fn check_version(h: &Hello) -> Result<(), HandshakeError> {
+/// The highest protocol both sides speak.
+fn check_version(h: &Hello) -> Result<u8, HandshakeError> {
     let lo = h.min_version.max(MIN_PROTOCOL_VERSION);
     let hi = h.max_version.min(PROTOCOL_VERSION);
     if lo > hi {
         return Err(HandshakeError::Version(h.min_version, h.max_version));
     }
-    Ok(())
+    Ok(hi)
 }
 
 /// Host side. `peer_fp` is the client's certificate fingerprint observed by TLS.
@@ -172,15 +175,18 @@ where
         Message::Hello(h) => h,
         m => return Err(HandshakeError::Unexpected(format!("{:?}", m.msg_type()))),
     };
-    if let Err(e) = check_version(&ch) {
-        send_error(
-            w,
-            error_code::UNSUPPORTED_VERSION,
-            "unsupported protocol version",
-        )
-        .await;
-        return Err(e);
-    }
+    let protocol = match check_version(&ch) {
+        Ok(p) => p,
+        Err(e) => {
+            send_error(
+                w,
+                error_code::UNSUPPORTED_VERSION,
+                "unsupported protocol version",
+            )
+            .await;
+            return Err(e);
+        }
+    };
     if ch.role != Role::Client {
         send_error(w, error_code::PROTOCOL, "peer must be a client").await;
         return Err(HandshakeError::WrongRole);
@@ -287,6 +293,7 @@ where
         peer_version: ch.app_version,
         purpose: ch.purpose,
         newly_paired,
+        protocol,
     })
 }
 
@@ -339,7 +346,7 @@ where
         Message::Hello(h) => h,
         m => return Err(HandshakeError::Unexpected(format!("{:?}", m.msg_type()))),
     };
-    check_version(&hh)?;
+    let protocol = check_version(&hh)?;
     if hh.role != Role::Host {
         return Err(HandshakeError::WrongRole);
     }
@@ -412,6 +419,7 @@ where
         peer_version: hh.app_version,
         purpose,
         newly_paired,
+        protocol,
     })
 }
 
@@ -456,6 +464,26 @@ mod tests {
             client_handshake(&mut r, &mut w, &hfp, &client, code.as_deref(), "LAPTOP", t).await
         });
         (h.await.unwrap(), c.await.unwrap())
+    }
+
+    #[test]
+    fn protocol_is_the_highest_both_speak() {
+        let hello = |min, max| Hello {
+            min_version: min,
+            max_version: max,
+            role: Role::Client,
+            machine_id: [0; 16],
+            nonce: [0; 32],
+            name: String::new(),
+            app_version: String::new(),
+            purpose: 0,
+        };
+        // A 0.3 peer only speaks 1.
+        assert_eq!(check_version(&hello(1, 1)).unwrap(), 1);
+        assert_eq!(check_version(&hello(1, 2)).unwrap(), PROTOCOL_VERSION);
+        // A future peer that speaks 1..=9 still talks to us at our best.
+        assert_eq!(check_version(&hello(1, 9)).unwrap(), PROTOCOL_VERSION);
+        assert!(check_version(&hello(PROTOCOL_VERSION + 1, 9)).is_err());
     }
 
     #[tokio::test]

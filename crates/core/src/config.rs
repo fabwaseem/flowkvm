@@ -82,6 +82,10 @@ pub struct InputConfig {
     pub switch_cooldown_ms: u64,
     pub lock_while_button_held: bool,
     pub mouse_mode: MoveMode,
+    /// Swap Ctrl and Cmd/Windows when controlling a PC with a different OS: "auto" (swap
+    /// between a Mac and a non-Mac, so Ctrl+C on Windows is Cmd+C on the Mac), "always" or
+    /// "never".
+    pub ctrl_cmd_swap: String,
 }
 
 impl Default for InputConfig {
@@ -94,6 +98,7 @@ impl Default for InputConfig {
             switch_cooldown_ms: 50,
             lock_while_button_held: true,
             mouse_mode: MoveMode::Absolute,
+            ctrl_cmd_swap: "auto".into(),
         }
     }
 }

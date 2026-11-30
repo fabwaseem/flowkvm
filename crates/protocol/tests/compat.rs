@@ -40,8 +40,8 @@ fn golden_mouse_move() {
 }
 
 #[test]
-fn golden_key() {
-    let m = Message::Key(KeyEvent {
+fn golden_key_protocol_1() {
+    let m = Message::KeyV1(LegacyKey {
         vk: 0x2E,
         scan: 0x53,
         up: true,
@@ -51,6 +51,42 @@ fn golden_key() {
     assert_eq!(&bytes[..2], &[1, 0x13]);
     assert_eq!(&bytes[4..8], &[5, 0, 0, 0]);
     assert_eq!(&bytes[24..], &[0x2E, 0, 0x53, 0, 0b11]);
+}
+
+#[test]
+fn golden_key_protocol_2() {
+    let m = Message::Key(KeyEvent {
+        code: keys::hid::DELETE,
+        up: true,
+        repeat: false,
+    });
+    let bytes = encode(1, 2, &m);
+    // Same frame version; new type 0x15; page 0x0007, usage 0x004C, flags up.
+    assert_eq!(&bytes[..2], &[1, 0x15]);
+    assert_eq!(&bytes[4..8], &[5, 0, 0, 0]);
+    assert_eq!(&bytes[24..], &[0x07, 0, 0x4C, 0, 0b01]);
+}
+
+#[test]
+fn golden_lock_state_and_wheel_ex() {
+    let b = encode(
+        1,
+        1,
+        &Message::LockState(keys::lock::CAPS | keys::lock::NUM),
+    );
+    assert_eq!(&b[..2], &[1, 0x18]);
+    assert_eq!(&b[24..], &[0b011]);
+    let w = encode(
+        1,
+        2,
+        &Message::MouseWheel(MouseWheel {
+            axis: WheelAxis::Vertical,
+            delta: 30,
+            continuous: true,
+        }),
+    );
+    assert_eq!(&w[..2], &[1, 0x17]);
+    assert_eq!(&w[24..], &[0, 30, 0, 0, 0, 1]);
 }
 
 #[test]
@@ -67,11 +103,13 @@ fn golden_button_wheel_release() {
     let w = encode(
         1,
         4,
-        &Message::MouseWheel(MouseWheel {
+        &Message::MouseWheelV1(MouseWheel {
             axis: WheelAxis::Horizontal,
             delta: -120,
+            continuous: false,
         }),
     );
+    assert_eq!(&w[..2], &[1, 0x12]);
     assert_eq!(&w[24..], &[1, 0x88, 0xff, 0xff, 0xff]);
     let r = encode(1, 5, &Message::ReleaseAll);
     assert_eq!(r.len(), HEADER_LEN);
@@ -85,8 +123,8 @@ fn header_is_24_bytes_and_type_ids_are_stable() {
     assert_eq!(
         ids,
         vec![
-            0x01, 0x02, 0x03, 0x04, 0x10, 0x11, 0x12, 0x13, 0x14, 0x20, 0x21, 0x30, 0x31, 0x40,
-            0x41, 0x42, 0x50, 0x51, 0x52, 0x53
+            0x01, 0x02, 0x03, 0x04, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x20,
+            0x21, 0x22, 0x30, 0x31, 0x40, 0x41, 0x42, 0x50, 0x51, 0x52, 0x53
         ]
     );
 }
@@ -177,18 +215,44 @@ fn roundtrip_all_messages() {
     roundtrip(Message::MouseWheel(MouseWheel {
         axis: WheelAxis::Vertical,
         delta: 240,
+        continuous: false,
     }));
-    roundtrip(Message::Key(KeyEvent {
+    roundtrip(Message::MouseWheelV1(MouseWheel {
+        axis: WheelAxis::Horizontal,
+        delta: -15,
+        continuous: false,
+    }));
+    roundtrip(Message::KeyV1(LegacyKey {
         vk: 0x41,
         scan: 0x1E,
         up: false,
         extended: false,
     }));
+    roundtrip(Message::Key(KeyEvent {
+        code: keys::hid::RIGHT_ALT,
+        up: false,
+        repeat: true,
+    }));
+    roundtrip(Message::Key(KeyEvent::down(KeyCode::new(
+        keys::PAGE_CONSUMER,
+        0xCD,
+    ))));
     let mut snap = StateSnapshot::default();
-    snap.set_slot(KeySlot::Scan(0x11D));
-    snap.set_slot(KeySlot::Vk(0xB3));
+    snap.set_slot(keys::hid::RIGHT_CTRL.slot().unwrap());
+    snap.set_slot(KeyCode::new(keys::PAGE_CONSUMER, 0xCD).slot().unwrap());
     snap.buttons = MouseButton::Left.bit() | MouseButton::X2.bit();
     roundtrip(Message::StateSnapshot(snap));
+    let mut legacy = LegacySnapshot::default();
+    legacy.set(0x11D);
+    legacy.set(512 + 0xB3);
+    legacy.buttons = MouseButton::Right.bit();
+    roundtrip(Message::StateSnapshotV1(legacy));
+    roundtrip(Message::LockState(keys::lock::SCROLL));
+    roundtrip(Message::PeerInfo(PeerInfo {
+        os: Os::Macos,
+        caps: caps::INJECT | caps::CLIPBOARD_TEXT,
+        detail: "Accessibility permission is off".into(),
+    }));
     roundtrip(Message::Heartbeat { t_us: 123456789 });
     roundtrip(Message::HeartbeatAck {
         t_us: 5,
@@ -321,7 +385,7 @@ fn rejects_invalid_field_values() {
     let mut b = encode(
         1,
         1,
-        &Message::Key(KeyEvent {
+        &Message::KeyV1(LegacyKey {
             vk: 1,
             scan: 1,
             up: false,
@@ -329,6 +393,16 @@ fn rejects_invalid_field_values() {
         }),
     );
     b[28] = 0x80; // unknown key flag
+    assert!(decode_from_slice(&b).is_err());
+
+    let mut b = encode(1, 1, &Message::Key(KeyEvent::down(keys::hid::SPACE)));
+    b[28] = 0x80; // unknown key flag
+    assert!(decode_from_slice(&b).is_err());
+    let mut b = encode(1, 1, &Message::Key(KeyEvent::down(keys::hid::SPACE)));
+    b[24] = 0x42; // page 0x0042: not supported
+    assert!(decode_from_slice(&b).is_err());
+    let mut b = encode(1, 1, &Message::LockState(0));
+    b[24] = 0x08;
     assert!(decode_from_slice(&b).is_err());
 
     let mut b = encode(
@@ -397,22 +471,68 @@ fn streaming_decode_handles_partial_and_concatenated_frames() {
     assert_eq!(seen, 100);
 }
 
+/// A protocol 1 peer (0.3 and older, Windows codes) and a protocol 2 peer exchange the same
+/// keys and state through the conversions.
 #[test]
-fn key_slots() {
-    let k = KeyEvent {
+fn protocol_1_conversions() {
+    // Left arrow: E0 4B.
+    let legacy = LegacyKey {
         vk: 0x25,
         scan: 0x4B,
         up: false,
         extended: true,
     };
-    assert_eq!(k.slot(), KeySlot::Scan(0x14B));
-    let media = KeyEvent {
-        vk: 0xB3,
-        scan: 0,
-        up: false,
-        extended: false,
+    let k = legacy.to_key().unwrap();
+    assert_eq!(k.code, keys::hid::LEFT);
+    // Sent to an old peer it becomes a scan-code key again (the VK isn't needed).
+    match Message::Key(k).for_protocol(1).unwrap() {
+        Message::KeyV1(l) => assert_eq!((l.scan, l.extended, l.up), (0x4B, true, false)),
+        m => panic!("{m:?}"),
+    }
+    // Media keys go by VK.
+    let play = KeyEvent::down(KeyCode::new(keys::PAGE_CONSUMER, 0xCD));
+    match Message::Key(play).for_protocol(1).unwrap() {
+        Message::KeyV1(l) => assert_eq!((l.vk, l.scan), (0xB3, 0)),
+        m => panic!("{m:?}"),
+    }
+    // Protocol 2-only messages are never sent to old peers.
+    assert!(Message::LockState(1).for_protocol(1).is_none());
+    assert!(Message::PeerInfo(PeerInfo {
+        os: Os::Windows,
+        caps: 0,
+        detail: String::new()
+    })
+    .for_protocol(1)
+    .is_none());
+    // Wheels lose only the continuous flag.
+    let w = MouseWheel {
+        axis: WheelAxis::Vertical,
+        delta: 40,
+        continuous: true,
     };
-    assert_eq!(media.slot(), KeySlot::Vk(0xB3));
+    assert_eq!(
+        Message::MouseWheel(w).for_protocol(1),
+        Some(Message::MouseWheelV1(w))
+    );
+    // Old messages received from an old peer convert to the internal form.
+    assert_eq!(
+        Message::KeyV1(legacy).as_input(),
+        Some(InputEvent::Key(KeyEvent::down(keys::hid::LEFT)))
+    );
+
+    // Snapshots round-trip through the legacy form.
+    let mut snap = StateSnapshot::default();
+    for code in [
+        keys::hid::LEFT_SHIFT,
+        keys::hid::RIGHT_ALT,
+        keys::hid::LEFT,
+        keys::hid::PAUSE,
+        KeyCode::new(keys::PAGE_CONSUMER, 0xE9),
+    ] {
+        snap.set_slot(code.slot().unwrap());
+    }
+    snap.buttons = MouseButton::Middle.bit();
+    assert_eq!(snap.to_legacy().to_snapshot(), snap);
 }
 
 /// The input-session Hello stays byte-identical to 0.2 (no purpose byte), so older peers keep
@@ -421,7 +541,7 @@ fn key_slots() {
 fn hello_purpose_byte_only_for_transfer_connections() {
     let mut h = Hello {
         min_version: 1,
-        max_version: 1,
+        max_version: 2,
         role: Role::Client,
         machine_id: [1; 16],
         nonce: [2; 32],

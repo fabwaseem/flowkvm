@@ -1,16 +1,20 @@
 use super::*;
+use flowkvm_protocol::keys::{hid, PAGE_CONSUMER};
 use flowkvm_protocol::{MouseMove, MoveMode};
 
-fn key(scan: u16, up: bool) -> KeyEvent {
+/// A keyboard-page key by HID usage.
+fn key(usage: u16, up: bool) -> KeyEvent {
     KeyEvent {
-        vk: 0x41,
-        scan,
+        code: KeyCode::kb(usage),
         up,
-        extended: false,
+        repeat: false,
     }
 }
-fn kmsg(scan: u16, up: bool) -> Message {
-    Message::Key(key(scan, up))
+fn kmsg(usage: u16, up: bool) -> Message {
+    Message::Key(key(usage, up))
+}
+fn slot(usage: u16) -> u16 {
+    KeyCode::kb(usage).slot().unwrap()
 }
 fn btn(b: MouseButton, down: bool) -> Message {
     Message::MouseButton(MouseButtonEvent { button: b, down })
@@ -20,7 +24,7 @@ fn btn(b: MouseButton, down: bool) -> Message {
 fn key_press_release_tracking() {
     let mut s = RemoteInputState::new();
     s.apply(&InputEvent::Key(key(0x1E, false)));
-    assert!(s.is_pressed(KeySlot::Scan(0x1E)));
+    assert!(s.is_pressed(KeyCode::kb(0x1E)));
     // autorepeat keeps it pressed, does not double count
     s.apply(&InputEvent::Key(key(0x1E, false)));
     assert_eq!(s.held_key_count(), 1);
@@ -29,27 +33,34 @@ fn key_press_release_tracking() {
 }
 
 #[test]
-fn extended_and_plain_scan_codes_are_distinct() {
+fn left_and_right_modifiers_are_distinct() {
     let mut s = RemoteInputState::new();
-    // Right Ctrl (E0 1D) vs Left Ctrl (1D)
-    s.apply(&InputEvent::Key(KeyEvent {
-        vk: 0xA3,
-        scan: 0x1D,
-        up: false,
-        extended: true,
-    }));
-    assert!(s.is_pressed(KeySlot::Scan(0x11D)));
-    assert!(!s.is_pressed(KeySlot::Scan(0x1D)));
+    s.apply(&InputEvent::Key(KeyEvent::down(hid::RIGHT_CTRL)));
+    assert!(s.is_pressed(hid::RIGHT_CTRL));
+    assert!(!s.is_pressed(hid::LEFT_CTRL));
     let rel = s.release_all();
     assert_eq!(
         rel,
-        vec![InputEvent::Key(KeyEvent {
-            vk: 0,
-            scan: 0x1D,
-            up: true,
-            extended: true
-        })]
+        vec![InputEvent::Key(KeyEvent::release(hid::RIGHT_CTRL))]
     );
+}
+
+#[test]
+fn modifiers_are_released_last() {
+    let mut s = RemoteInputState::new();
+    s.apply(&InputEvent::Key(KeyEvent::down(hid::LEFT_CTRL)));
+    s.apply(&InputEvent::Key(KeyEvent::down(hid::letter(b'C').unwrap())));
+    s.apply(&InputEvent::Key(KeyEvent::down(hid::RIGHT_SHIFT)));
+    let rel = s.release_all();
+    let codes: Vec<KeyCode> = rel
+        .iter()
+        .map(|e| match e {
+            InputEvent::Key(k) => k.code,
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(codes[0], hid::letter(b'C').unwrap());
+    assert!(codes[1..].iter().all(|c| c.is_modifier()));
 }
 
 #[test]
@@ -61,12 +72,10 @@ fn mouse_buttons_tracking_and_release_all() {
             down: true,
         }));
     }
-    s.apply(&InputEvent::Key(KeyEvent {
-        vk: 0xB3,
-        scan: 0,
-        up: false,
-        extended: false,
-    }));
+    s.apply(&InputEvent::Key(KeyEvent::down(KeyCode::new(
+        PAGE_CONSUMER,
+        0xCD,
+    ))));
     assert_eq!(s.held_button_count(), 5);
     assert_eq!(s.held_key_count(), 1);
     let rel = s.release_all();
@@ -90,17 +99,17 @@ fn snapshot_roundtrip_and_reconcile_only_releases() {
         down: true,
     }));
     let snap = s.snapshot();
-    assert!(snap.contains_slot(KeySlot::Scan(0x1E)));
+    assert!(snap.contains_slot(slot(0x1E)));
     assert!(snap.contains_button(MouseButton::Left));
 
     // Authority says only 0x1F and a key we don't hold (0x20) are down.
     let mut auth = StateSnapshot::default();
-    auth.set_slot(KeySlot::Scan(0x1F));
-    auth.set_slot(KeySlot::Scan(0x20));
+    auth.set_slot(slot(0x1F));
+    auth.set_slot(slot(0x20));
     let rel = s.reconcile(&auth);
     assert_eq!(rel.len(), 2); // releases 0x1E and Left; never presses 0x20
-    assert!(s.is_pressed(KeySlot::Scan(0x1F)));
-    assert!(!s.is_pressed(KeySlot::Scan(0x20)));
+    assert!(s.is_pressed(KeyCode::kb(0x1F)));
+    assert!(!s.is_pressed(KeyCode::kb(0x20)));
     assert!(!s.is_button_down(MouseButton::Left));
 }
 
@@ -162,9 +171,9 @@ fn disconnect_releases_everything() {
     let mut r = ReceiverSession::new();
     r.begin(9);
     let mut seq = 0;
-    for scan in [0x1D, 0x2A, 0x38, 0x1E] {
+    for usage in [0xE0, 0xE1, 0xE2, 0x04] {
         seq += 1;
-        r.on_frame(9, seq, &kmsg(scan, false));
+        r.on_frame(9, seq, &kmsg(usage, false));
     }
     seq += 1;
     r.on_frame(9, seq, &btn(MouseButton::Right, true));
@@ -186,7 +195,7 @@ fn release_all_message_and_snapshot_message() {
     r.on_frame(3, 1, &kmsg(0x1E, false));
     r.on_frame(3, 2, &kmsg(0x1F, false));
     let mut snap = StateSnapshot::default();
-    snap.set_slot(KeySlot::Scan(0x1F));
+    snap.set_slot(slot(0x1F));
     match r.on_frame(3, 3, &Message::StateSnapshot(snap)) {
         ReceiverAction::Inject(ev) => assert_eq!(ev.len(), 1),
         other => panic!("{other:?}"),
@@ -217,8 +226,8 @@ fn release_all_message_and_snapshot_message() {
 #[test]
 fn ownership_routes_release_to_press_owner() {
     let mut o = OwnershipTracker::new();
-    let down = key(0x1D, false);
-    let up = key(0x1D, true);
+    let down = key(0xE0, false);
+    let up = key(0xE0, true);
     // Ctrl pressed while local
     assert_eq!(o.route_key(&down, LOCAL_OWNER), LOCAL_OWNER);
     // control moves to remote 1; autorepeat and release still go local
@@ -227,7 +236,8 @@ fn ownership_routes_release_to_press_owner() {
     // a key pressed on remote, released after switching back to local, goes to remote
     assert_eq!(o.route_key(&key(0x1E, false), 1), 1);
     assert!(o.owns_anything(1));
-    assert!(o.snapshot_for(1).contains_slot(KeySlot::Scan(0x1E)));
+    assert!(o.snapshot_for(1).contains_slot(slot(0x1E)));
+    assert!(o.is_held(KeyCode::kb(0x1E)));
     assert_eq!(o.route_key(&key(0x1E, true), LOCAL_OWNER), 1);
     assert!(!o.owns_anything(1));
 }
@@ -296,12 +306,12 @@ fn randomized_sessions_never_leave_keys_after_end() {
             }
             _ => {
                 seq += 1;
-                let scan = ((x >> 8) % 0x60) as u16 + 1;
+                let usage = ((x >> 8) % 0x60) as u16 + 4;
                 let up = (x >> 20) & 1 == 1;
                 let m = if (x >> 24).is_multiple_of(4) {
                     btn(MouseButton::ALL[((x >> 30) % 5) as usize], !up)
                 } else {
-                    kmsg(scan, up)
+                    kmsg(usage, up)
                 };
                 let _ = r.on_frame(session, seq, &m);
             }
@@ -309,4 +319,21 @@ fn randomized_sessions_never_leave_keys_after_end() {
     }
     r.end();
     assert!(r.state.is_empty());
+}
+
+#[test]
+fn protocol_1_snapshot_is_reconciled_too() {
+    let mut r = ReceiverSession::new();
+    r.begin(4);
+    r.on_frame(4, 1, &Message::Key(KeyEvent::down(hid::LEFT)));
+    r.on_frame(4, 2, &Message::Key(KeyEvent::down(hid::LEFT_SHIFT)));
+    // An old host's snapshot says only Left Shift (scan 0x2A) is down.
+    let mut legacy = flowkvm_protocol::LegacySnapshot::default();
+    legacy.set(0x2A);
+    match r.on_frame(4, 3, &Message::StateSnapshotV1(legacy)) {
+        ReceiverAction::Inject(ev) => {
+            assert_eq!(ev, vec![InputEvent::Key(KeyEvent::release(hid::LEFT))])
+        }
+        other => panic!("{other:?}"),
+    }
 }

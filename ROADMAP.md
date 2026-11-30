@@ -41,7 +41,7 @@ per-OS designs, risks and costs. Parked until Windows features above are in.
 
 | Phase | Scope | Effort |
 |---|---|---|
-| 0. Protocol v3 | Keys by physical position (USB HID codes), lock-key state sync, logical coordinates with scale, scroll normalisation, per-PC Ctrl↔Cmd mapping, capability exchange; built and tested on Windows first | M |
+| 0. Protocol 2 ✅ (done) | Keys by physical position (USB HID codes), lock-key state sync, logical coordinates with scale, scroll normalisation, per-PC Ctrl↔Cmd mapping, capability exchange; built and tested on Windows first | M |
 | 1. macOS receives input | Event injection, displays, clipboard, sleep/lock, permission onboarding, Local Network handling, signed + notarized builds (needs the $99/yr Apple Developer Program) | L |
 | 2. macOS shares input | Event tap with watchdog, cursor freeze, Secure Input detection | L |
 | 3. Linux receives input | Backend probing; libei via the RemoteDesktop portal (GNOME, KDE), XTest (X11), uinput fallback; AppImage + .deb | L |

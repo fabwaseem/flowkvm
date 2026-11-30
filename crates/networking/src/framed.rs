@@ -142,12 +142,9 @@ mod tests {
                 y: i * 2,
             }));
         }
-        w.push(&Message::Key(KeyEvent {
-            vk: 0x41,
-            scan: 0x1e,
-            up: false,
-            extended: false,
-        }));
+        w.push(&Message::Key(KeyEvent::down(
+            flowkvm_protocol::keys::hid::A,
+        )));
         assert_eq!(w.flush().await.unwrap(), 501);
         for i in 0..500 {
             let f = r.read_frame().await.unwrap();

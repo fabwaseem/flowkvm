@@ -173,7 +173,7 @@ async fn disconnect(iterations: usize) -> Result<(), String> {
         {
             let mut r = h.router.0.lock();
             for (vk, scan) in [(0xA2u16, 0x1Du16), (0xA0, 0x2A), (0x41, 0x1E), (0x5A, 0x2C)] {
-                r.on_key(RawKey {
+                r.on_win_key(RawKey {
                     vk,
                     scan,
                     extended: false,
@@ -235,7 +235,7 @@ async fn disconnect(iterations: usize) -> Result<(), String> {
         // Release the host-side physical keys so the next iteration starts clean.
         let mut r = h.router.0.lock();
         for (vk, scan) in [(0xA2u16, 0x1Du16), (0xA0, 0x2A), (0x41, 0x1E), (0x5A, 0x2C)] {
-            r.on_key(RawKey {
+            r.on_win_key(RawKey {
                 vk,
                 scan,
                 extended: false,

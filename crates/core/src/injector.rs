@@ -15,6 +15,8 @@ pub trait InputSink: Send + 'static {
     /// Returns the number of events accepted.
     fn inject(&mut self, events: &[InputEvent]) -> usize;
     fn refresh_desktop(&mut self) {}
+    /// Toggle Caps/Num/Scroll lock to match `want` ([`flowkvm_protocol::keys::lock`] bits).
+    fn sync_locks(&mut self, _want: u8) {}
 }
 
 pub enum InjectCmd {
@@ -164,7 +166,11 @@ fn run(
                             stats.latency.record(received.elapsed());
                         }
                     }
-                    ReceiverAction::PassThrough => {}
+                    ReceiverAction::PassThrough => {
+                        if let Message::LockState(want) = msg {
+                            sink.sync_locks(want);
+                        }
+                    }
                     ReceiverAction::Rejected(SeqVerdict::Duplicate) => stats.rejected_dup.inc(),
                     ReceiverAction::Rejected(_) => stats.rejected_session.inc(),
                 }
@@ -254,11 +260,11 @@ pub mod tests {
     }
 
     fn key(scan: u16, up: bool) -> Message {
+        // Test helper: a keyboard-page key by HID usage.
         Message::Key(KeyEvent {
-            vk: 0,
-            scan,
+            code: flowkvm_protocol::KeyCode::kb(scan),
             up,
-            extended: false,
+            repeat: false,
         })
     }
 

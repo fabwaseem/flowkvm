@@ -37,7 +37,7 @@ impl Rng {
 }
 
 fn random_message(r: &mut Rng) -> Message {
-    match r.next() % 16 {
+    match r.next() % 21 {
         0 => Message::Hello(Hello {
             min_version: 1,
             max_version: 1,
@@ -85,17 +85,47 @@ fn random_message(r: &mut Rng) -> Message {
                 WheelAxis::Horizontal
             },
             delta: r.next() as i32,
+            continuous: r.next().is_multiple_of(2),
         }),
-        7 => Message::Key(KeyEvent {
+        7 => {
+            // Any slot that maps to a code (encoders only send representable keys).
+            let code = loop {
+                let slot = (r.next() % keys::KEY_SLOTS as u64) as u16;
+                if let Some(c) = KeyCode::from_slot(slot) {
+                    break c;
+                }
+            };
+            Message::Key(KeyEvent {
+                code,
+                up: r.next().is_multiple_of(2),
+                repeat: r.next().is_multiple_of(2),
+            })
+        }
+        8 => Message::StateSnapshot(StateSnapshot {
+            keys: r.bytes(),
+            buttons: (r.next() % 32) as u8,
+        }),
+        16 => Message::KeyV1(LegacyKey {
             vk: (r.next() % 256) as u16,
             scan: (r.next() % 256) as u16,
             up: r.next().is_multiple_of(2),
             extended: r.next().is_multiple_of(2),
         }),
-        8 => Message::StateSnapshot(StateSnapshot {
+        17 => Message::StateSnapshotV1(LegacySnapshot {
             scan_bits: r.bytes(),
             vk_bits: r.bytes(),
             buttons: (r.next() % 32) as u8,
+        }),
+        18 => Message::MouseWheelV1(MouseWheel {
+            axis: WheelAxis::Vertical,
+            delta: r.next() as i32,
+            continuous: false,
+        }),
+        19 => Message::LockState((r.next() % 8) as u8),
+        20 => Message::PeerInfo(PeerInfo {
+            os: Os::from_u8((r.next() % 4) as u8),
+            caps: r.next() as u32,
+            detail: r.string(64),
         }),
         9 => Message::Heartbeat { t_us: r.next() },
         10 => Message::HeartbeatAck {
