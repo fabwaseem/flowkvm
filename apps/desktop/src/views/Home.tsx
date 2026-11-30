@@ -2,6 +2,7 @@ import { ArrowRight01Icon, Copy01Icon, Mouse01Icon, PlusSignIcon, Wifi01Icon } f
 import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { useAddPc } from "@/components/AddPc";
 import { NearbyList } from "@/components/NearbyList";
+import { PermissionsCard } from "@/components/Permissions";
 import { Button, Dot, Ico, SectionTitle, SettingsCard, Stack, Toggle } from "@/components/ui/fluent";
 import type { View } from "@/App";
 import { api, errorText, type DeviceKind, type StatusSnapshot } from "@/lib/api";
@@ -62,6 +63,8 @@ export function Home({
           )
         )}
       </div>
+
+      <PermissionsCard />
 
       <SectionTitle>Quick settings</SectionTitle>
       <div className="grid grid-cols-2 gap-1">

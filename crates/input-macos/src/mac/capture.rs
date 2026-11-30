@@ -9,6 +9,7 @@
 //! the cursor by then, so it is warped back to the last position the router set (the parking
 //! spot). Each event's location is then "parking spot + this movement", exactly what the
 //! router expects.
+#![allow(non_upper_case_globals)] // Apple's kCG* names are matched in patterns
 
 use super::display::warp_back;
 use super::ffi::*;

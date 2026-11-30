@@ -136,6 +136,9 @@ mod native {
                 None => self.router.on_unmapped_key(),
             }
         }
+        fn is_remote(&self) -> bool {
+            self.router.owner() != flowkvm_state::LOCAL_OWNER
+        }
         fn on_wake(&mut self) {
             self.drain();
         }

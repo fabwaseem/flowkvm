@@ -60,6 +60,16 @@ export interface SessionView {
 
 export type PeerOs = "unknown" | "windows" | "macos" | "linux";
 
+/** Something the OS must allow (macOS privacy settings, Linux uinput). */
+export interface PermissionItem {
+  id: string;
+  title: string;
+  description: string;
+  granted: boolean;
+  /** Button label that opens the right settings page, if there is one. */
+  action: string | null;
+}
+
 export type DeviceKind = "desktop" | "laptop";
 export type InviteKind = "offer" | "request" | "decline";
 
@@ -327,7 +337,10 @@ export const api = {
   cancelConnect: () => invoke<void>("cancel_connect"),
   acceptInvite: (machineId: string) => invoke<void>("accept_invite", { machineId }),
   declineInvite: (machineId: string) => invoke<void>("decline_invite", { machineId }),
-  uiInfo: () => invoke<{ mica: boolean }>("ui_info"),
+  uiInfo: () => invoke<{ mica: boolean; os: PeerOs }>("ui_info"),
+  permissions: () => invoke<PermissionItem[]>("get_permissions"),
+  requestPermissions: () => invoke<void>("request_permissions"),
+  openPermissionSettings: (id: string) => invoke<boolean>("open_permission_settings", { id }),
   unpair: (machineId: string) => invoke<void>("unpair", { machineId }),
   disconnect: () => invoke<void>("disconnect"),
   reconnect: () => invoke<void>("reconnect"),
