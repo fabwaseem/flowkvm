@@ -133,6 +133,11 @@ pub fn wake_display() {
     }
 }
 
+/// How this PC captures and injects input (shown in Diagnostics).
+pub fn backend_name() -> String {
+    "Windows: low-level hooks (capture), SendInput (control)".into()
+}
+
 /// Lock this PC (like Win+L).
 pub fn lock_screen() -> bool {
     // SAFETY: no arguments.

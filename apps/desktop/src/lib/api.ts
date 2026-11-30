@@ -211,6 +211,7 @@ export interface HookStats {
 }
 
 export interface DiagnosticsSnapshot {
+  backend: string;
   capture_to_send: Percentiles;
   route_decision: Percentiles;
   network_rtt: Percentiles;

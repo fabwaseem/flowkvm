@@ -170,6 +170,8 @@ pub struct InjectPercentiles {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DiagnosticsSnapshot {
+    /// How this PC captures and injects input.
+    pub backend: String,
     pub capture_to_send: Percentiles,
     pub route_decision: Percentiles,
     pub network_rtt: Percentiles,
@@ -1051,6 +1053,7 @@ Uptime: {} s
             c.2
         };
         DiagnosticsSnapshot {
+            backend: i.platform.backend(),
             capture_to_send: c2s,
             route_decision: rs.route_latency.percentiles(),
             network_rtt,

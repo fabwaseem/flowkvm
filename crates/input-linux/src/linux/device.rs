@@ -89,6 +89,15 @@ pub fn wake_display() {
     }
 }
 
+/// How this PC captures and injects input (shown in Diagnostics).
+pub fn backend_name() -> String {
+    match super::session() {
+        super::Session::X11 => "Linux X11: XInput2 (capture), XTest (control)".into(),
+        super::Session::Wayland => "Linux Wayland: uinput (control); sharing this PC's keyboard needs X11 for now".into(),
+        super::Session::Other => "Linux (no desktop session found): uinput (control)".into(),
+    }
+}
+
 /// Lock the screen.
 pub fn lock_screen() -> bool {
     let run = |cmd: &str, args: &[&str]| {

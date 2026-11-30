@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { SectionTitle } from "@/components/ui/fluent";
 import { api, type DiagnosticsSnapshot, type Percentiles, type StatusSnapshot } from "@/lib/api";
-import { usePoll } from "@/lib/hooks";
+import { usePoll, type Push } from "@/lib/hooks";
+import { DiagnosticsButton } from "@/views/Settings";
 import { cn, fmtBytes, fmtCount, fmtUs } from "@/lib/utils";
 
 const HISTORY = 120;
 
-export function Diagnostics({ status }: { status: StatusSnapshot }) {
+export function Diagnostics({ status, push }: { status: StatusSnapshot; push: Push }) {
   const { data: d } = usePoll<DiagnosticsSnapshot>(api.diagnostics, 500);
   const [rttHist, setRttHist] = useState<number[]>(Array(HISTORY).fill(0));
   const [c2sHist, setC2sHist] = useState<number[]>(Array(HISTORY).fill(0));
@@ -93,6 +94,7 @@ export function Diagnostics({ status }: { status: StatusSnapshot }) {
           <KV k="Held keys / buttons">{d ? `${d.held_keys} / ${d.held_buttons}` : "—"}</KV>
         </Panel>
         <Panel title="This PC">
+          <KV k="Input backend">{d?.backend ?? "—"}</KV>
           <KV k="Wi-Fi low latency">{status.wifi_low_latency.length ? `On · ${status.wifi_low_latency.join(", ")}` : "Off"}</KV>
           <KV k="Private memory">{d ? `${d.private_mb.toFixed(1)} MB` : "—"}</KV>
           {d?.hook ? (
@@ -114,6 +116,13 @@ export function Diagnostics({ status }: { status: StatusSnapshot }) {
             {d ? `${d.input_devices.filter((x) => x.kind === "mouse").length} mice · ${d.input_devices.filter((x) => x.kind === "keyboard").length} keyboards` : "—"}
           </KV>
         </Panel>
+      </div>
+      <div className="mt-4 flex items-center justify-between gap-4 surface-card px-4 py-3">
+        <div>
+          <div className="text-body-strong">Reporting a problem?</div>
+          <div className="text-caption text-fg-2">Save logs, settings (no keys) and these statistics in one zip to attach to the report.</div>
+        </div>
+        <DiagnosticsButton push={push} />
       </div>
     </div>
   );
