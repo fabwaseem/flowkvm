@@ -71,7 +71,7 @@ export default function App() {
                     ) : view === "layout" ? (
                       <Arrangement status={status} push={push} />
                     ) : view === "diagnostics" ? (
-                      <Diagnostics status={status} />
+                      <Diagnostics status={status} push={push} />
                     ) : (
                       <Settings status={status} refresh={refresh} push={push} />
                     )}

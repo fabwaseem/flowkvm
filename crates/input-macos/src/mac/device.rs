@@ -91,6 +91,11 @@ pub fn wake_display() {
         .spawn();
 }
 
+/// How this Mac captures and injects input (shown in Diagnostics).
+pub fn backend_name() -> String {
+    "macOS: event tap (capture), CGEvent (control)".into()
+}
+
 /// Lock the screen (like Control+Command+Q).
 pub fn lock_screen() -> bool {
     // SAFETY: dlopen/dlsym with NUL-terminated names; the function takes no arguments.
