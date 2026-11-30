@@ -155,6 +155,65 @@ impl Device {
         Ok(Self { file })
     }
 
+    /// A virtual Xbox 360 style controller: `buttons` and absolute axes `(code, min, max)`.
+    pub fn create_gamepad(
+        name: &str,
+        buttons: &[u16],
+        axes: &[(u16, i32, i32)],
+    ) -> std::io::Result<Self> {
+        let file = OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open("/dev/uinput")?;
+        let fd = file.as_raw_fd();
+        ioctl_int(fd, UI_SET_EVBIT, EV_KEY as i32)?;
+        for &b in buttons {
+            ioctl_int(fd, UI_SET_KEYBIT, b as i32)?;
+        }
+        ioctl_int(fd, UI_SET_EVBIT, EV_ABS as i32)?;
+        for &(code, minimum, maximum) in axes {
+            ioctl_int(fd, UI_SET_ABSBIT, code as i32)?;
+            let flat = if maximum > 1000 { 128 } else { 0 };
+            let setup = UinputAbsSetup {
+                code,
+                _pad: 0,
+                absinfo: AbsInfo {
+                    value: 0,
+                    minimum,
+                    maximum,
+                    fuzz: 0,
+                    flat,
+                    resolution: 0,
+                },
+            };
+            // SAFETY: UI_ABS_SETUP takes a pointer to uinput_abs_setup.
+            if unsafe { libc::ioctl(fd, UI_ABS_SETUP as _, &setup) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        let mut setup = UinputSetup {
+            id: InputId {
+                bustype: 0x03, // USB: games recognise the Xbox 360 ids below
+                vendor: 0x045E,
+                product: 0x028E,
+                version: 0x110,
+            },
+            name: [0; 80],
+            ff_effects_max: 0,
+        };
+        let n = name.len().min(79);
+        setup.name[..n].copy_from_slice(&name.as_bytes()[..n]);
+        // SAFETY: UI_DEV_SETUP takes a pointer to uinput_setup.
+        if unsafe { libc::ioctl(fd, UI_DEV_SETUP as _, &setup) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: plain ioctl without argument.
+        if unsafe { libc::ioctl(fd, UI_DEV_CREATE as _) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self { file })
+    }
+
     /// Write events followed by a SYN_REPORT.
     pub fn emit(&mut self, events: &[(u16, u16, i32)]) -> std::io::Result<()> {
         let mut buf = Vec::with_capacity((events.len() + 1) * std::mem::size_of::<InputEvent>());

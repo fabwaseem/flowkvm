@@ -268,6 +268,33 @@ pub mod caps {
     pub const LOCK_SCREEN: u32 = 128;
     /// Understands clipboard text with HTML formatting (ClipboardUpdate format 2).
     pub const RICH_TEXT: u32 = 256;
+    /// Can play game controller input ([`crate::Message::Gamepad`]).
+    pub const GAMEPAD: u32 = 512;
+}
+
+/// A game controller in XInput terms (what Xbox controllers report on every OS).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GamepadState {
+    /// Controller slot 0-3.
+    pub index: u8,
+    /// XInput button bits (A = 0x1000, B = 0x2000, …, D-pad up = 0x0001).
+    pub buttons: u16,
+    pub left_trigger: u8,
+    pub right_trigger: u8,
+    pub lx: i16,
+    pub ly: i16,
+    pub rx: i16,
+    pub ry: i16,
+}
+
+impl GamepadState {
+    /// Nothing pressed, sticks centered.
+    pub fn neutral(index: u8) -> Self {
+        Self {
+            index,
+            ..Default::default()
+        }
+    }
 }
 
 /// Most network adapters listed in a [`DeviceStatus`].
@@ -445,6 +472,7 @@ pub enum Message {
     DeviceStatus(crate::DeviceStatus),
     /// Lock this PC's screen (see [`crate::MessageType::LockScreen`]).
     LockScreen,
+    Gamepad(GamepadState),
     Disconnect(DisconnectReason),
     Error(ErrorMsg),
     ClipOffer(ClipOffer),
@@ -473,6 +501,12 @@ pub enum Message {
     ClipPartEnd {
         id: u64,
         index: u32,
+    },
+    /// Sound: interleaved 16-bit little-endian samples.
+    Audio {
+        rate: u32,
+        channels: u8,
+        pcm: Vec<u8>,
     },
 }
 
@@ -513,6 +547,7 @@ impl Message {
             Message::SwapRoles => T::SwapRoles,
             Message::DeviceStatus(_) => T::DeviceStatus,
             Message::LockScreen => T::LockScreen,
+            Message::Gamepad(_) => T::Gamepad,
             Message::Disconnect(_) => T::Disconnect,
             Message::Error(_) => T::Error,
             Message::ClipOffer(_) => T::ClipOffer,
@@ -523,6 +558,7 @@ impl Message {
             Message::ClipFetch { .. } => T::ClipFetch,
             Message::ClipPart { .. } => T::ClipPart,
             Message::ClipPartEnd { .. } => T::ClipPartEnd,
+            Message::Audio { .. } => T::Audio,
         }
     }
 
@@ -562,7 +598,9 @@ impl Message {
             | Message::PeerInfo(_)
             | Message::SwapRoles
             | Message::DeviceStatus(_)
-            | Message::LockScreen => return None,
+            | Message::LockScreen
+            | Message::Gamepad(_)
+            | Message::Audio { .. } => return None,
             m => m,
         })
     }
@@ -668,6 +706,26 @@ impl Message {
                 w.bytes32(&c.data[..n]);
             }
             Message::ReleaseAll | Message::SwapRoles | Message::LockScreen => {}
+            Message::Audio {
+                rate,
+                channels,
+                pcm,
+            } => {
+                w.u32(*rate);
+                w.u8(*channels);
+                let n = pcm.len().min(crate::MAX_AUDIO_BYTES) & !1;
+                w.bytes32(&pcm[..n]);
+            }
+            Message::Gamepad(g) => {
+                w.u8(g.index);
+                w.u16(g.buttons);
+                w.u8(g.left_trigger);
+                w.u8(g.right_trigger);
+                for v in [g.lx, g.ly, g.rx, g.ry] {
+                    w.u16(v as u16);
+                }
+                w.u16(0); // reserved
+            }
             Message::DeviceStatus(d) => {
                 w.u8(d.battery.map_or(0xFF, |b| b.min(100)));
                 w.u8(d.charging as u8);
@@ -916,6 +974,37 @@ impl Message {
             MessageType::ReleaseAll => Message::ReleaseAll,
             MessageType::SwapRoles => Message::SwapRoles,
             MessageType::LockScreen => Message::LockScreen,
+            MessageType::Audio => {
+                let rate = r.u32()?;
+                let channels = r.u8()?;
+                if !(8000..=192_000).contains(&rate) || channels == 0 || channels > 8 {
+                    return Err(ProtocolError::InvalidField("audio format"));
+                }
+                let pcm = r.bytes32(crate::MAX_AUDIO_BYTES)?.to_vec();
+                Message::Audio {
+                    rate,
+                    channels,
+                    pcm,
+                }
+            }
+            MessageType::Gamepad => {
+                let index = r.u8()?;
+                if index > 3 {
+                    return Err(ProtocolError::InvalidField("gamepad index"));
+                }
+                let g = GamepadState {
+                    index,
+                    buttons: r.u16()?,
+                    left_trigger: r.u8()?,
+                    right_trigger: r.u8()?,
+                    lx: r.u16()? as i16,
+                    ly: r.u16()? as i16,
+                    rx: r.u16()? as i16,
+                    ry: r.u16()? as i16,
+                };
+                let _reserved = r.u16()?;
+                Message::Gamepad(g)
+            }
             MessageType::DeviceStatus => {
                 let pct = |v: u8| -> Result<Option<u8>> {
                     match v {

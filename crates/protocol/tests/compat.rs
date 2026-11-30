@@ -124,8 +124,8 @@ fn header_is_24_bytes_and_type_ids_are_stable() {
         ids,
         vec![
             0x01, 0x02, 0x03, 0x04, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x20,
-            0x21, 0x22, 0x23, 0x24, 0x25, 0x30, 0x31, 0x40, 0x41, 0x42, 0x50, 0x51, 0x52, 0x53,
-            0x54, 0x55, 0x56, 0x57
+            0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x30, 0x31, 0x40, 0x41, 0x42, 0x50, 0x51, 0x52,
+            0x53, 0x54, 0x55, 0x56, 0x57, 0x58
         ]
     );
 }
@@ -141,6 +141,21 @@ fn roundtrip_all_messages() {
     }));
     roundtrip(Message::DeviceStatus(DeviceStatus::default()));
     roundtrip(Message::LockScreen);
+    roundtrip(Message::Audio {
+        rate: 48_000,
+        channels: 2,
+        pcm: vec![1, 2, 3, 4],
+    });
+    roundtrip(Message::Gamepad(GamepadState {
+        index: 1,
+        buttons: 0x1001,
+        left_trigger: 255,
+        right_trigger: 3,
+        lx: -32768,
+        ly: 32767,
+        rx: -1,
+        ry: 0,
+    }));
     roundtrip(Message::Hello(Hello {
         min_version: 1,
         max_version: 1,

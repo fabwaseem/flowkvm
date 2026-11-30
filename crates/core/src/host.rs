@@ -591,6 +591,7 @@ pub async fn handle_connection<R, W>(
                 hs.peer.machine_id,
                 hs.peer.name.clone(),
                 crate::transfer::peer_supports_lazy(&hs.peer_version),
+                crate::transfer::peer_supports_audio(&hs.peer_version),
                 r,
                 w,
             )
@@ -739,6 +740,12 @@ async fn run_session<R, W>(
                     Control::LockScreen => {
                         if wlive.peer_can(flowkvm_protocol::caps::LOCK_SCREEN) {
                             w.push(&Message::LockScreen);
+                            w.flush().await?;
+                        }
+                    }
+                    Control::Gamepad(g) => {
+                        if wlive.peer_can(flowkvm_protocol::caps::GAMEPAD) {
+                            w.push(&Message::Gamepad(g));
                             w.flush().await?;
                         }
                     }
@@ -894,7 +901,10 @@ async fn run_session<R, W>(
 
 /// This PC's PeerInfo.
 pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
-    let (caps, detail) = platform.capabilities();
+    let (mut caps, detail) = platform.capabilities();
+    if platform.gamepads_available() {
+        caps |= flowkvm_protocol::caps::GAMEPAD;
+    }
     PeerInfo {
         os: Os::current(),
         caps: caps
