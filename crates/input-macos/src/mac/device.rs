@@ -101,7 +101,7 @@ pub fn idle_ms() -> Option<u64> {
     // kCGEventSourceStateHIDSystemState = 1, kCGAnyInputEventType = ~0.
     // SAFETY: plain query.
     let s = unsafe { CGEventSourceSecondsSinceLastEventType(1, u32::MAX) };
-    (s.is_finite() && s >= 0.0).then(|| (s * 1000.0) as u64)
+    (s.is_finite() && s >= 0.0).then_some((s * 1000.0) as u64)
 }
 
 /// How this Mac captures and injects input (shown in Diagnostics).
