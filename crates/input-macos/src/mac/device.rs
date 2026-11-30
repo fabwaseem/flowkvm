@@ -34,6 +34,13 @@ pub fn power_status() -> Option<PowerStatus> {
     parse_pmset(&command("pmset", &["-g", "batt"])?)
 }
 
+/// Name of the connected Wi-Fi network (may be hidden without Location access).
+pub fn wifi_name() -> Option<String> {
+    let s = command("networksetup", &["-getairportnetwork", "en0"])?;
+    let name = s.trim().strip_prefix("Current Wi-Fi Network: ")?.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 /// Wi-Fi signal quality. Not read on macOS (the tools for it need administrator rights).
 pub fn wifi_signal() -> Option<u8> {
     None

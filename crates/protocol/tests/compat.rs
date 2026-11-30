@@ -137,6 +137,7 @@ fn roundtrip_all_messages() {
         charging: true,
         wifi: None,
         macs: vec![[1, 2, 3, 4, 5, 6], [0xa, 0xb, 0xc, 0xd, 0xe, 0xf]],
+        idle_s: Some(12),
     }));
     roundtrip(Message::DeviceStatus(DeviceStatus::default()));
     roundtrip(Message::LockScreen);

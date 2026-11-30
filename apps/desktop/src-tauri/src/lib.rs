@@ -19,6 +19,7 @@ use tokio::sync::broadcast::error::RecvError;
 mod cli;
 mod dropzone;
 mod halo;
+mod local_api;
 mod popup;
 mod send_to;
 mod share;
@@ -134,9 +135,16 @@ fn save_config(app: AppHandle, s: State<'_, AppState>, config: Config) -> Res<()
     let autostart = config.app.start_with_windows;
     let send_to = config.app.send_to_menu;
     let send_to_changed = s.engine.config().app.send_to_menu != send_to;
+    let api_changed = {
+        let old = s.engine.config().app;
+        old.local_api != config.app.local_api || old.local_api_port != config.app.local_api_port
+    };
     s.engine.update_config(config)?;
     if send_to_changed {
         send_to::sync(send_to);
+    }
+    if api_changed {
+        local_api::sync(&app);
     }
     let al = app.autolaunch();
     let enabled = al.is_enabled().unwrap_or(false);
@@ -234,6 +242,29 @@ fn disconnect(s: State<'_, AppState>) {
 #[tauri::command]
 fn reconnect(s: State<'_, AppState>) {
     s.engine.reconnect();
+}
+
+#[tauri::command]
+fn save_profile(s: State<'_, AppState>, name: String) -> Res<()> {
+    s.engine.save_profile(&name)
+}
+
+#[tauri::command]
+fn delete_profile(s: State<'_, AppState>, name: String) -> Res<()> {
+    s.engine.delete_profile(&name)
+}
+
+#[tauri::command]
+fn apply_profile(s: State<'_, AppState>, name: String) -> Res<()> {
+    s.engine.apply_profile(&name)
+}
+
+#[tauri::command]
+async fn current_network(app: AppHandle) -> String {
+    let e = app.state::<AppState>().engine.clone();
+    tauri::async_runtime::spawn_blocking(move || e.network())
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -749,6 +780,7 @@ pub fn run() {
                 mica,
             });
             send_to::sync(app.state::<AppState>().engine.config().app.send_to_menu);
+            local_api::sync(app.handle());
             // Started with a command line action and no window wanted (e.g. --send).
             let args: Vec<String> = std::env::args().collect();
             let ran_cli = cli::run(app.handle(), &args);
@@ -863,6 +895,10 @@ pub fn run() {
             wake_pc,
             diagnostics_bundle,
             pick_folder,
+            save_profile,
+            delete_profile,
+            apply_profile,
+            current_network,
             request_permissions,
             open_permission_settings,
         ])

@@ -85,6 +85,51 @@ pub fn wifi_signal() -> Option<u8> {
     }
 }
 
+/// Name (SSID) of the connected Wi-Fi network.
+pub fn wifi_name() -> Option<String> {
+    let mut negotiated = 0u32;
+    let mut handle = HANDLE::default();
+    // SAFETY: out pointers are valid; WLAN memory is freed with WlanFreeMemory.
+    unsafe {
+        if WlanOpenHandle(2, None, &mut negotiated, &mut handle) != 0 {
+            return None;
+        }
+        let mut name = None;
+        let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+        if WlanEnumInterfaces(handle, None, &mut list) == 0 && !list.is_null() {
+            let n = (*list).dwNumberOfItems as usize;
+            let items = std::slice::from_raw_parts((*list).InterfaceInfo.as_ptr(), n);
+            for it in items {
+                if it.isState != wlan_interface_state_connected || name.is_some() {
+                    continue;
+                }
+                let mut size = 0u32;
+                let mut data: *mut c_void = std::ptr::null_mut();
+                if WlanQueryInterface(
+                    handle,
+                    &it.InterfaceGuid,
+                    wlan_intf_opcode_current_connection,
+                    None,
+                    &mut size,
+                    &mut data,
+                    None,
+                ) == 0
+                    && !data.is_null()
+                {
+                    let a = &*(data as *const WLAN_CONNECTION_ATTRIBUTES);
+                    let s = &a.wlanAssociationAttributes.dot11Ssid;
+                    let len = (s.uSSIDLength as usize).min(s.ucSSID.len());
+                    name = Some(String::from_utf8_lossy(&s.ucSSID[..len]).into_owned());
+                    WlanFreeMemory(data);
+                }
+            }
+            WlanFreeMemory(list as *const c_void);
+        }
+        WlanCloseHandle(handle, None);
+        name.filter(|n| !n.is_empty())
+    }
+}
+
 /// Hardware addresses of the network adapters that are up (for Wake-on-LAN).
 pub fn mac_addresses() -> Vec<[u8; 6]> {
     let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;

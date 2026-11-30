@@ -284,6 +284,8 @@ pub struct DeviceStatus {
     pub wifi: Option<u8>,
     /// Hardware addresses of its network adapters (to wake it with Wake-on-LAN).
     pub macs: Vec<[u8; 6]>,
+    /// Seconds since someone last used its keyboard or mouse (capped; `None` = unknown).
+    pub idle_s: Option<u16>,
 }
 
 /// Sent once by each side after a protocol 2 handshake.
@@ -670,6 +672,7 @@ impl Message {
                 w.u8(d.battery.map_or(0xFF, |b| b.min(100)));
                 w.u8(d.charging as u8);
                 w.u8(d.wifi.map_or(0xFF, |q| q.min(100)));
+                w.u16(d.idle_s.map_or(u16::MAX, |s| s.min(u16::MAX - 1)));
                 let n = d.macs.len().min(crate::MAX_MACS);
                 w.u8(n as u8);
                 for m in &d.macs[..n] {
@@ -924,6 +927,10 @@ impl Message {
                 let battery = pct(r.u8()?)?;
                 let charging = r.u8()? != 0;
                 let wifi = pct(r.u8()?)?;
+                let idle_s = match r.u16()? {
+                    u16::MAX => None,
+                    s => Some(s),
+                };
                 let n = r.u8()? as usize;
                 if n > crate::MAX_MACS {
                     return Err(ProtocolError::InvalidField("too many adapters"));
@@ -937,6 +944,7 @@ impl Message {
                     charging,
                     wifi,
                     macs,
+                    idle_s,
                 })
             }
             MessageType::Disconnect => Message::Disconnect(DisconnectReason::from_u8(r.u8()?)),

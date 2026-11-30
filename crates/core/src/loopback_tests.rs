@@ -424,6 +424,7 @@ async fn device_status_and_rich_text_reach_the_other_pc() {
         charging: true,
         wifi: Some(70),
         macs: vec![[1, 2, 3, 4, 5, 6]],
+        idle_s: Some(3),
     };
     h.client.send_control(Control::DeviceStatus(
         h.client.hub.local_device.read().clone(),

@@ -314,6 +314,8 @@ impl Engine {
         engine.inner.start_discovery();
         engine.inner.spawn_pairing_watcher();
         engine.inner.spawn_device_status();
+        engine.inner.spawn_hooks_watcher();
+        engine.inner.spawn_profiles_and_power();
         tracing::info!(
             version = crate::session::APP_VERSION,
             machine = %engine.inner.name(),
@@ -333,32 +335,7 @@ impl Engine {
     /// Validate, persist and apply a new configuration. Restarts only the subsystems that
     /// need it (role or network changes); other changes apply live.
     pub fn update_config(&self, new: Config) -> Result<(), String> {
-        new.validate()?;
-        let old = self.inner.cfg.read().clone();
-        if old == new {
-            return Ok(());
-        }
-        new.save(&self.inner.config_path)
-            .map_err(|e| e.to_string())?;
-        *self.inner.cfg.write() = new.clone();
-        let _ = crate::logging::set_level(&new.app.log_level);
-        let restart = old.role != new.role
-            || old.network != new.network
-            || old.machine_name != new.machine_name;
-        if restart {
-            self.inner.stop_service();
-            *self.inner.hub.role.write() = new.role;
-            self.inner.start_service()?;
-        } else {
-            self.inner.apply_live();
-        }
-        if old.network != new.network {
-            self.inner.stop_discovery();
-            self.inner.start_discovery();
-        }
-        self.inner.refresh_beacon();
-        self.inner.hub.emit(EngineEvent::Status);
-        Ok(())
+        self.inner.update_config(new)
     }
 
     /// Start connecting this PC with another FlowKVM PC found on the network. The other PC
@@ -731,6 +708,13 @@ impl Engine {
             }
         }
         cfg.layout.disabled_edges = disabled_edges;
+        if cfg.profiles.auto && !cfg.profiles.list.is_empty() {
+            let net = self.inner.network_id();
+            let layout = cfg.layout.clone();
+            if let Some(p) = cfg.profiles.list.iter_mut().find(|p| p.network == net) {
+                p.layout = layout;
+            }
+        }
         cfg.save(&self.inner.config_path)
             .map_err(|e| e.to_string())?;
         *self.inner.cfg.write() = cfg;
@@ -904,6 +888,50 @@ Uptime: {} s
             ("paired-pcs.txt", peers),
         ];
         crate::bundle::write(self.inner.store.dir(), dir, &texts)
+    }
+
+    /// The network this PC is on, as profiles name it.
+    pub fn network(&self) -> String {
+        self.inner.network_id()
+    }
+
+    /// Remember the current arrangement for the network this PC is on (replacing what was
+    /// saved for it).
+    pub fn save_profile(&self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Give the arrangement a name.".into());
+        }
+        let net = self.inner.network_id();
+        let mut c = self.config();
+        c.profiles
+            .list
+            .retain(|p| p.network != net && p.name != name);
+        c.profiles.list.push(crate::config::Profile {
+            name: name.to_string(),
+            network: net,
+            layout: c.layout.clone(),
+        });
+        self.update_config(c)
+    }
+
+    pub fn delete_profile(&self, name: &str) -> Result<(), String> {
+        let mut c = self.config();
+        c.profiles.list.retain(|p| p.name != name);
+        self.update_config(c)
+    }
+
+    /// Use a saved arrangement now.
+    pub fn apply_profile(&self, name: &str) -> Result<(), String> {
+        let mut c = self.config();
+        let p = c
+            .profiles
+            .list
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or("No arrangement with that name.")?;
+        c.layout = p.layout.clone();
+        self.update_config(c)
     }
 
     /// Wake a sleeping paired PC (Wake-on-LAN).
@@ -1590,6 +1618,187 @@ impl Inner {
         Ok(())
     }
 
+    fn update_config(self: &Arc<Self>, new: Config) -> Result<(), String> {
+        new.validate()?;
+        let old = self.cfg.read().clone();
+        if old == new {
+            return Ok(());
+        }
+        new.save(&self.config_path).map_err(|e| e.to_string())?;
+        *self.cfg.write() = new.clone();
+        let _ = crate::logging::set_level(&new.app.log_level);
+        let restart = old.role != new.role
+            || old.network != new.network
+            || old.machine_name != new.machine_name;
+        if restart {
+            self.stop_service();
+            *self.hub.role.write() = new.role;
+            self.start_service()?;
+        } else {
+            self.apply_live();
+        }
+        if old.network != new.network {
+            self.stop_discovery();
+            self.start_discovery();
+        }
+        self.refresh_beacon();
+        self.hub.emit(EngineEvent::Status);
+        Ok(())
+    }
+
+    /// Which network this PC is on: the Wi-Fi name, else the subnet of its first adapter.
+    fn network_id(&self) -> String {
+        if let Some(n) = self.platform.wifi_name() {
+            return format!("Wi-Fi: {n}");
+        }
+        list_interfaces()
+            .first()
+            .map(|i| {
+                let mask = u32::MAX.checked_shl(32 - i.prefix_len as u32).unwrap_or(0);
+                let net = std::net::Ipv4Addr::from(u32::from(i.ip) & mask);
+                format!("Network {net}/{}", i.prefix_len)
+            })
+            .unwrap_or_else(|| "No network".into())
+    }
+
+    /// Run the commands configured for `event` (in the background, without a window).
+    fn run_hooks(&self, event: &str, pc: &str, reason: &str) {
+        let hooks: Vec<String> = self
+            .cfg
+            .read()
+            .hooks
+            .iter()
+            .filter(|h| h.event.eq_ignore_ascii_case(event) && !h.command.trim().is_empty())
+            .map(|h| h.command.clone())
+            .collect();
+        for cmd in hooks {
+            let mut c = if cfg!(windows) {
+                let mut c = std::process::Command::new("cmd");
+                c.args(["/C", &cmd]);
+                c
+            } else {
+                let mut c = std::process::Command::new("sh");
+                c.args(["-c", &cmd]);
+                c
+            };
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                c.creation_flags(0x0800_0000); // no console window
+            }
+            c.env("FLOWKVM_EVENT", event)
+                .env("FLOWKVM_PC", pc)
+                .env("FLOWKVM_REASON", reason)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            match c.spawn() {
+                Ok(_) => tracing::info!(event, %cmd, "ran hook"),
+                Err(e) => tracing::warn!(event, %cmd, error = %e, "hook failed to start"),
+            }
+        }
+    }
+
+    /// Hooks for engine events: watches what the UI is told.
+    fn spawn_hooks_watcher(self: &Arc<Self>) {
+        let inner = Arc::downgrade(self);
+        let mut rx = self.hub.events.subscribe();
+        let task = self.rt.spawn(async move {
+            let mut connected: std::collections::HashSet<String> = Default::default();
+            loop {
+                let ev = match rx.recv().await {
+                    Ok(ev) => ev,
+                    Err(broadcast::error::RecvError::Lagged(_)) => EngineEvent::Status,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
+                let Some(i) = inner.upgrade() else { break };
+                if i.cfg.read().hooks.is_empty() {
+                    continue;
+                }
+                match ev {
+                    EngineEvent::ControlChanged { owner, reason } => {
+                        i.run_hooks("switch", &owner, &reason)
+                    }
+                    EngineEvent::Status => {
+                        let now: std::collections::HashSet<String> = i
+                            .hub
+                            .sessions
+                            .read()
+                            .iter()
+                            .map(|s| s.name.clone())
+                            .collect();
+                        for n in now.difference(&connected) {
+                            i.run_hooks("connect", n, "");
+                        }
+                        for n in connected.difference(&now) {
+                            i.run_hooks("disconnect", n, "");
+                        }
+                        connected = now;
+                    }
+                    _ => {}
+                }
+            }
+        });
+        self.discovery_tasks.lock().push(task);
+    }
+
+    /// Network profiles: on a network with a saved arrangement, use it; also keeps
+    /// connected PCs awake while one of them is in use (when that's on).
+    fn spawn_profiles_and_power(self: &Arc<Self>) {
+        let inner = Arc::downgrade(self);
+        let task = self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(10));
+            let mut last_network = String::new();
+            let mut n = 0u64;
+            loop {
+                tick.tick().await;
+                n += 1;
+                let Some(i) = inner.upgrade() else { break };
+                let cfg = i.cfg.read().clone();
+                // Keep awake: someone used a connected PC within the last minute.
+                if cfg.input.keep_awake_together && n % 3 == 0 {
+                    let busy = i.hub.sessions.read().iter().any(|s| {
+                        s.device
+                            .lock()
+                            .as_ref()
+                            .and_then(|d| d.idle_s)
+                            .is_some_and(|idle| idle < 60)
+                    });
+                    if busy {
+                        i.platform.wake_display();
+                    }
+                }
+                if !cfg.profiles.auto || cfg.profiles.list.is_empty() {
+                    continue;
+                }
+                let i2 = i.clone();
+                let Ok(net) = tokio::task::spawn_blocking(move || i2.network_id()).await else {
+                    continue;
+                };
+                if net == last_network {
+                    continue;
+                }
+                last_network = net.clone();
+                if let Some(p) = cfg.profiles.list.iter().find(|p| p.network == net) {
+                    if p.layout != cfg.layout {
+                        let mut c = cfg.clone();
+                        c.layout = p.layout.clone();
+                        match i.update_config(c) {
+                            Ok(()) => i.hub.emit(EngineEvent::Notice {
+                                message: format!(
+                                    "Using the \"{}\" arrangement for this network.",
+                                    p.name
+                                ),
+                            }),
+                            Err(e) => tracing::warn!(error = %e, "couldn't apply profile"),
+                        }
+                    }
+                }
+            }
+        });
+        self.discovery_tasks.lock().push(task);
+    }
+
     /// "Use whichever keyboard and mouse you touch": on the controlled PC, input that FlowKVM
     /// didn't inject means someone is using this PC's own keyboard or mouse, so the two PCs
     /// swap and this one shares from now on.
@@ -1838,6 +2047,9 @@ fn on_sys_event(weak: &Weak<Inner>, ev: SysEvent) {
             schedule_clipboard(inner).await;
             return;
         }
+        if ev == SysEvent::SessionLocked {
+            inner.run_hooks("lock", "", "");
+        }
         let svc = inner.service.lock();
         match (&*svc, ev.clone()) {
             (Some(Service::Host { ctx, .. }), SysEvent::DisplayChanged) => {
@@ -1850,6 +2062,7 @@ fn on_sys_event(weak: &Weak<Inner>, ev: SysEvent) {
                     ctx.broadcast(crate::sync::Control::LockScreen);
                 }
             }
+            (_, SysEvent::SessionUnlocked) => inner.run_hooks("unlock", "", ""),
             (Some(Service::Client { ctx, .. }), SysEvent::SessionLocked) => {
                 if inner.should_pass_lock_on() {
                     ctx.send_control(crate::sync::Control::LockScreen);

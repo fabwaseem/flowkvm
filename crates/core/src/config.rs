@@ -19,6 +19,38 @@ pub struct Config {
     pub clipboard: ClipboardConfig,
     pub app: AppConfig,
     pub layout: LayoutConfig,
+    /// Arrangements remembered per network ("Home desk", "Office").
+    pub profiles: ProfilesConfig,
+    /// Commands run when something happens (control moves, a PC connects, …).
+    pub hooks: Vec<HookConfig>,
+}
+
+/// Arrangements remembered per network.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct ProfilesConfig {
+    /// Switch to the profile of the network this PC is on, by itself.
+    pub auto: bool,
+    pub list: Vec<Profile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Profile {
+    pub name: String,
+    /// The network it belongs to ("Wi-Fi: Home", "Network 192.168.1.0/24").
+    pub network: String,
+    pub layout: LayoutConfig,
+}
+
+/// A command run on an event. Events: "switch" (the pointer moved to another PC), "connect",
+/// "disconnect", "lock", "unlock". The command gets FLOWKVM_EVENT, FLOWKVM_PC (the PC
+/// involved) and FLOWKVM_REASON in its environment.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct HookConfig {
+    pub event: String,
+    pub command: String,
 }
 
 impl Default for Config {
@@ -31,6 +63,8 @@ impl Default for Config {
             clipboard: ClipboardConfig::default(),
             app: AppConfig::default(),
             layout: LayoutConfig::default(),
+            profiles: ProfilesConfig::default(),
+            hooks: Vec::new(),
         }
     }
 }
@@ -103,6 +137,8 @@ pub struct InputConfig {
     /// On the controlled PC: touching its own keyboard or mouse makes it the one that
     /// shares (the two PCs swap), so either PC's keyboard and mouse can drive both.
     pub follow_touch: bool,
+    /// While you use one PC, the connected PCs don't go to sleep or turn their screens off.
+    pub keep_awake_together: bool,
 }
 
 /// What it takes to cross an edge.
@@ -204,6 +240,7 @@ impl Default for InputConfig {
             per_pc: Vec::new(),
             lock_together: false,
             follow_touch: false,
+            keep_awake_together: false,
         }
     }
 }
@@ -253,6 +290,10 @@ pub struct AppConfig {
     pub auto_check_updates: bool,
     /// "FlowKVM (other PC)" in Explorer's Send to menu.
     pub send_to_menu: bool,
+    /// Local API for scripts and Stream Deck: http://127.0.0.1:<port> with the token in
+    /// `api-token` in the data folder.
+    pub local_api: bool,
+    pub local_api_port: u16,
 }
 
 impl Default for AppConfig {
@@ -263,6 +304,8 @@ impl Default for AppConfig {
             log_level: "info".into(),
             auto_check_updates: true,
             send_to_menu: true,
+            local_api: false,
+            local_api_port: 47809,
         }
     }
 }

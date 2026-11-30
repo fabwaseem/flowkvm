@@ -1,5 +1,6 @@
 import {
   ArrowDataTransferHorizontalIcon,
+  CommandLineIcon,
   ComputerIcon,
   Copy01Icon,
   Download04Icon,
@@ -30,7 +31,7 @@ import {
   Toggle,
 } from "@/components/ui/fluent";
 import { ago, fmtBytes, ReleaseNotes, useUpdates } from "@/components/Updates";
-import { api, errorText, type EdgeConfig, type StatusSnapshot } from "@/lib/api";
+import { api, errorText, type Config, type EdgeConfig, type StatusSnapshot } from "@/lib/api";
 import { useConfig, type Push } from "@/lib/hooks";
 import { useOs } from "@/lib/os";
 
@@ -145,6 +146,9 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
             <Toggle checked={cfg.input.follow_touch} onChange={(v) => update((c) => (c.input.follow_touch = v))} label="Use whichever keyboard and mouse you touch" />
           </SettingsCard>
         )}
+        <SettingsCard icon={SquareLock02Icon} title="Keep awake together" description="While you use any of your PCs, the connected ones don't go to sleep or turn their screens off">
+          <Toggle checked={cfg.input.keep_awake_together} onChange={(v) => update((c) => (c.input.keep_awake_together = v))} label="Keep awake together" />
+        </SettingsCard>
         <SettingsCard icon={SquareLock02Icon} title="Lock together" description="Locking this PC locks the connected PCs too, and the other way round">
           <Toggle checked={cfg.input.lock_together} onChange={(v) => update((c) => (c.input.lock_together = v))} label="Lock together" />
         </SettingsCard>
@@ -248,6 +252,49 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         </Expander>
       </Stack>
 
+      <SectionTitle>Arrangements and automation</SectionTitle>
+      <Stack>
+        <Profiles cfg={cfg} update={update} push={push} refresh={refresh} />
+        <Expander icon={CommandLineIcon} title="Run commands" description="Run a command when the pointer moves to another PC, a PC connects or disconnects, or this PC is locked">
+          <div className="space-y-2 px-[52px] py-4">
+            {cfg.hooks.map((h, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <Select
+                  className="w-[170px]"
+                  value={h.event}
+                  onChange={(v) => update((c) => (c.hooks[i].event = v))}
+                  options={HOOK_EVENTS}
+                />
+                <CommitText value={h.command} className="flex-1 font-mono" placeholder="Command" onCommit={(v) => update((c) => (c.hooks[i].command = v))} />
+                <Button variant="subtle" onClick={() => update((c) => c.hooks.splice(i, 1))} aria-label="Remove this command">
+                  Remove
+                </Button>
+              </div>
+            ))}
+            <Button onClick={() => update((c) => c.hooks.push({ event: "switch", command: "" }))}>Add a command</Button>
+            <p className="text-caption text-fg-2">
+              The command gets FLOWKVM_EVENT, FLOWKVM_PC (the PC involved) and FLOWKVM_REASON. It runs without a window.
+            </p>
+          </div>
+        </Expander>
+        <Expander
+          icon={CommandLineIcon}
+          title="Local API"
+          description={`For Stream Deck, AutoHotkey and scripts: http://127.0.0.1:${cfg.app.local_api_port} (this PC only). The token is in api-token in the settings folder.`}
+          header={<Toggle checked={cfg.app.local_api} onChange={(v) => update((c) => (c.app.local_api = v))} label="Local API" />}
+        >
+          <SubRow title="Port">
+            <NumberBox value={cfg.app.local_api_port} min={1024} max={65535} onCommit={(v) => update((c) => (c.app.local_api_port = v))} />
+          </SubRow>
+          <SubRow title="Requests" description="GET /status · POST /switch/2 · POST /switch/Laptop · POST /stay/toggle · POST /wake/Laptop">
+            <Button onClick={() => api.openConfigDir()}>
+              <Ico icon={FolderOpenIcon} size={16} /> Open settings folder
+            </Button>
+          </SubRow>
+          <SubRow title="Command line" description="FlowKVM --switch 2 · --stay toggle · --wake Laptop · --send file.txt" />
+        </Expander>
+      </Stack>
+
       <SectionTitle>Network</SectionTitle>
       <Stack>
         <SettingsCard
@@ -319,6 +366,52 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         </Expander>
       </Stack>
     </div>
+  );
+}
+
+const HOOK_EVENTS = [
+  { value: "switch", label: "Pointer moves" },
+  { value: "connect", label: "A PC connects" },
+  { value: "disconnect", label: "A PC disconnects" },
+  { value: "lock", label: "This PC locks" },
+  { value: "unlock", label: "This PC unlocks" },
+];
+
+/** Arrangements saved per network, used by themselves on that network. */
+function Profiles({ cfg, update, push, refresh }: { cfg: Config; update: (m: (c: Config) => void) => void; push: Push; refresh: () => void }) {
+  const [network, setNetwork] = useState<string>("");
+  const [name, setName] = useState("");
+  useEffect(() => {
+    api.currentNetwork().then(setNetwork).catch(() => {});
+  }, []);
+  const act = (p: Promise<void>, done: string) =>
+    p.then(() => (push("success", done), refresh())).catch((e) => push("error", errorText(e)));
+  return (
+    <Expander
+      icon={PinIcon}
+      title="Arrangements per network"
+      description={`Home desk, office… Each network can have its own arrangement of PCs. This PC is on: ${network || "…"}`}
+      header={<Toggle checked={cfg.profiles.auto} onChange={(v) => update((c) => (c.profiles.auto = v))} label="Switch arrangement by network" />}
+    >
+      {cfg.profiles.list.map((p) => (
+        <SubRow key={p.name} title={p.name} description={p.network + (p.network === network ? " · this network" : "")}>
+          <div className="flex gap-2">
+            <Button onClick={() => act(api.applyProfile(p.name), `Using “${p.name}”`)}>Use now</Button>
+            <Button variant="subtle" onClick={() => act(api.deleteProfile(p.name), `Removed “${p.name}”`)}>
+              Remove
+            </Button>
+          </div>
+        </SubRow>
+      ))}
+      <SubRow title="Save the current arrangement for this network">
+        <div className="flex gap-2">
+          <TextBox className="w-[160px]" placeholder="Name, e.g. Home" value={name} onChange={(e) => setName(e.target.value)} />
+          <Button disabled={!name.trim()} onClick={() => act(api.saveProfile(name).then(() => setName("")), `Saved “${name.trim()}”`)}>
+            Save
+          </Button>
+        </div>
+      </SubRow>
+    </Expander>
   );
 }
 
