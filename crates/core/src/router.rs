@@ -4,7 +4,7 @@
 //! Platform independent: Windows specifics are behind [`RouterIo`], so the full switching
 //! logic is unit tested without hooks.
 
-use crate::hotkey::{Hotkey, Modifiers};
+use crate::hotkey::{digit_of, Hotkey, ModKey, Modifiers};
 use flowkvm_diagnostics::{Counter, LatencyWindow};
 use flowkvm_input_windows::{RawKey, RawMouse};
 use flowkvm_protocol::{
@@ -26,6 +26,8 @@ pub const MAX_TARGETS: usize = 16;
 const RETURN_GUARD: Duration = Duration::from_millis(300);
 /// How far (pixels of motion toward home) that push must go within the guard time.
 const RETURN_PUSH: i32 = 12;
+/// Pushes against an edge closer together than this count as one push (edge rules).
+const EDGE_GAP: Duration = Duration::from_millis(250);
 
 /// What the router queues for a session writer.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,6 +81,58 @@ pub struct RouterOptions {
     pub lock_while_button_held: bool,
     pub mouse_mode: MoveMode,
     pub hotkey: Hotkey,
+    /// Modifiers that, with 1-9, jump straight to a PC: `Ctrl+Alt` makes Ctrl+Alt+1 the
+    /// leftmost PC of the arrangement, Ctrl+Alt+2 the next one, and so on. `None`: off.
+    pub jump_modifiers: Option<Hotkey>,
+    /// Turns "Stay on this PC" on and off. `None`: no hotkey.
+    pub stay_hotkey: Option<Hotkey>,
+}
+
+/// What it takes to cross an edge onto a PC.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EdgeRule {
+    /// Cross as soon as the pointer reaches the edge.
+    Instant,
+    /// Keep pushing against the edge for this many pixels.
+    Push(i32),
+    /// Rest against the edge for this long.
+    Dwell(Duration),
+    /// Hold this key while reaching the edge.
+    Modifier(ModKey),
+}
+
+/// Settings for one PC: how to cross onto it and how the pointer and wheel behave there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PcRule {
+    pub edge: EdgeRule,
+    /// Pointer speed multiplier on that PC (1 = unchanged).
+    pub pointer_speed: f32,
+    /// Scroll speed multiplier on that PC (1 = unchanged).
+    pub scroll_speed: f32,
+    pub invert_scroll: bool,
+}
+
+impl Default for PcRule {
+    fn default() -> Self {
+        Self {
+            edge: EdgeRule::Instant,
+            pointer_speed: 1.0,
+            scroll_speed: 1.0,
+            invert_scroll: false,
+        }
+    }
+}
+
+/// Rules per machine index; index 0 (this PC) is the rule for coming back here.
+pub type PcRules = [PcRule; MAX_TARGETS];
+
+/// A crossing held back by an edge rule.
+#[derive(Debug, Clone, Copy)]
+struct EdgeWait {
+    t: Transition,
+    since: Instant,
+    last: Instant,
+    push: i32,
 }
 
 pub enum RouterCommand {
@@ -96,6 +150,9 @@ pub enum RouterCommand {
     ForceLocal,
     EmergencyRelease,
     SetOptions(RouterOptions),
+    SetRules(Box<PcRules>),
+    /// Move the pointer straight to a machine (center of its main screen).
+    JumpTo(MachineIdx),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +163,8 @@ pub enum SwitchReason {
     QueueOverflow,
     SharingDisabled,
     Requested,
+    /// A PC-switch hotkey or the PC switcher.
+    Jump,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,12 +176,19 @@ pub enum RouterEvent {
         /// Where the pointer is now, in the new owner's local coordinates.
         at: (i32, i32),
     },
+    /// "Stay on this PC" was turned on or off with its hotkey.
+    StayChanged(bool),
 }
 
 /// Counters shared with the engine/UI.
 pub struct RouterShared {
     pub owner: AtomicU8,
     pub sharing: AtomicBool,
+    /// "Stay on this PC": edges don't switch PCs (hotkeys still do).
+    pub stay: AtomicBool,
+    /// Set while a full-screen app is in front on this PC (when that option is on): the
+    /// pointer doesn't leave this PC through an edge.
+    pub auto_stay: AtomicBool,
     pub switches: Counter,
     pub emergencies: Counter,
     pub overflow_aborts: Counter,
@@ -137,6 +203,8 @@ impl Default for RouterShared {
         Self {
             owner: AtomicU8::new(LOCAL_OWNER),
             sharing: AtomicBool::new(true),
+            stay: AtomicBool::new(false),
+            auto_stay: AtomicBool::new(false),
             switches: Counter::new(),
             emergencies: Counter::new(),
             overflow_aborts: Counter::new(),
@@ -165,6 +233,12 @@ pub struct Router<IO: RouterIo> {
     ownership: OwnershipTracker,
     mods: Modifiers,
     opts: RouterOptions,
+    rules: Box<PcRules>,
+    edge_wait: Option<EdgeWait>,
+    /// Sub-pixel motion left over from pointer-speed scaling.
+    frac: (f32, f32),
+    /// A hotkey's key that was swallowed: its release is swallowed too.
+    swallowed: Option<KeyCode>,
     shared: Arc<RouterShared>,
     events: Option<mpsc::UnboundedSender<RouterEvent>>,
 }
@@ -195,8 +269,88 @@ impl<IO: RouterIo> Router<IO> {
             ownership: OwnershipTracker::new(),
             mods: Modifiers::default(),
             opts,
+            rules: Box::new([PcRule::default(); MAX_TARGETS]),
+            edge_wait: None,
+            frac: (0.0, 0.0),
+            swallowed: None,
             shared,
             events,
+        }
+    }
+
+    fn rule(&self, m: MachineIdx) -> PcRule {
+        self.rules.get(m as usize).copied().unwrap_or_default()
+    }
+
+    /// Whether an edge rule lets this crossing happen now (otherwise it is remembered, and a
+    /// dwell rule may complete it on a tick).
+    fn edge_allows(&mut self, t: Transition, now: Instant, push: i32) -> bool {
+        let rule = self.rule(t.to_machine).edge;
+        let ok = match rule {
+            EdgeRule::Instant => true,
+            EdgeRule::Modifier(k) => self.mods.held(k),
+            EdgeRule::Push(_) | EdgeRule::Dwell(_) => {
+                let w = match self.edge_wait {
+                    Some(mut w)
+                        if w.t.to_machine == t.to_machine
+                            && now.duration_since(w.last) <= EDGE_GAP =>
+                    {
+                        w.t = t;
+                        w.last = now;
+                        w.push = w.push.saturating_add(push.abs());
+                        w
+                    }
+                    _ => EdgeWait {
+                        t,
+                        since: now,
+                        last: now,
+                        push: push.abs(),
+                    },
+                };
+                self.edge_wait = Some(w);
+                match rule {
+                    EdgeRule::Push(px) => w.push >= px,
+                    EdgeRule::Dwell(d) => now.duration_since(w.since) >= d,
+                    _ => unreachable!(),
+                }
+            }
+        };
+        if ok {
+            self.edge_wait = None;
+        }
+        ok
+    }
+
+    fn staying(&self) -> bool {
+        self.shared.stay.load(Relaxed)
+    }
+
+    /// Move control to machine `t.to_machine` at the transition's point.
+    fn cross(&mut self, t: Transition, now: Instant, reason: SwitchReason) {
+        self.edge_wait = None;
+        if t.to_machine == self.owner {
+            return;
+        }
+        if t.to_machine == HOST {
+            self.leave_to_local(t.x, t.y, now, reason);
+        } else if self.alive(t.to_machine) {
+            if self.owner != LOCAL_OWNER {
+                let from = self.owner;
+                let snap = self.ownership.snapshot_for(from);
+                let _ = self.send(from, OutMsg::Snapshot(snap), now);
+            }
+            self.enter_remote(t, now, reason);
+        }
+    }
+
+    /// Jump straight to a machine (hotkey or switcher).
+    pub fn jump_to(&mut self, m: MachineIdx) {
+        if !self.opts.sharing_enabled && m != HOST {
+            return;
+        }
+        let now = self.io.now();
+        if let Some(t) = self.layout.jump_target(m) {
+            self.cross(t, now, SwitchReason::Jump);
         }
     }
 
@@ -269,13 +423,14 @@ impl<IO: RouterIo> Router<IO> {
         }
     }
 
-    fn enter_remote(&mut self, t: Transition, now: Instant) {
+    fn enter_remote(&mut self, t: Transition, now: Instant, reason: SwitchReason) {
         let from = self.owner;
         if from == LOCAL_OWNER {
             self.park = self.layout.primary_center(HOST).unwrap_or(self.last_local);
             self.io.set_cursor(self.park.0, self.park.1);
         }
         self.owner = t.to_machine;
+        self.frac = (0.0, 0.0);
         self.remote_pos = (t.x, t.y);
         self.remote_world = (t.wx, t.wy);
         self.last_switch = Some(now);
@@ -296,7 +451,7 @@ impl<IO: RouterIo> Router<IO> {
         if let Some(bits) = self.io.lock_state() {
             let _ = self.send(t.to_machine, OutMsg::LockState(bits), now);
         }
-        self.notify(from, t.to_machine, SwitchReason::Edge);
+        self.notify(from, t.to_machine, reason);
     }
 
     fn leave_to_local(&mut self, x: i32, y: i32, now: Instant, reason: SwitchReason) {
@@ -375,6 +530,11 @@ impl<IO: RouterIo> Router<IO> {
                     false
                 } else {
                     let owner = self.owner;
+                    let rule = self.rule(owner);
+                    let mut delta = (delta as f32 * rule.scroll_speed).round() as i32;
+                    if rule.invert_scroll {
+                        delta = -delta;
+                    }
                     if !self.send(
                         owner,
                         OutMsg::Input(InputEvent::Wheel(MouseWheel {
@@ -400,27 +560,48 @@ impl<IO: RouterIo> Router<IO> {
         let button_lock = self.opts.lock_while_button_held && self.ownership.any_button_held();
         if self.owner == LOCAL_OWNER {
             let prev = self.last_local;
-            self.last_local = (x, y);
-            if !self.opts.sharing_enabled || button_lock || self.in_cooldown(now) {
+            // Where the cursor really is: the OS keeps it on the screens even when the hook
+            // reports a point pushed past an edge.
+            self.last_local = self.layout.clamp_to_machine(HOST, x, y);
+            if !self.opts.sharing_enabled
+                || button_lock
+                || self.in_cooldown(now)
+                || self.staying()
+                || self.shared.auto_stay.load(Relaxed)
+            {
                 return false;
             }
-            if let Some(t) = self.layout.local_edge_transition(HOST, prev, (x, y)) {
-                let push = (x - prev.0).abs() + (y - prev.1).abs();
-                if !self.guard_return(t.to_machine, now, push.max(1)) {
-                    return false;
+            match self.layout.local_edge_transition(HOST, prev, (x, y)) {
+                Some(t) => {
+                    let push = ((x - prev.0).abs() + (y - prev.1).abs()).max(1);
+                    if !self.guard_return(t.to_machine, now, push) {
+                        return false;
+                    }
+                    if self.alive(t.to_machine) && self.edge_allows(t, now, push) {
+                        self.enter_remote(t, now, SwitchReason::Edge);
+                        return true;
+                    }
                 }
-                if self.alive(t.to_machine) {
-                    self.enter_remote(t, now);
-                    return true;
-                }
+                None => self.edge_wait = None,
             }
             return false;
         }
 
-        let (dx, dy) = (x - self.park.0, y - self.park.1);
-        if dx == 0 && dy == 0 {
+        let (rx, ry) = (x - self.park.0, y - self.park.1);
+        if rx == 0 && ry == 0 {
             return true;
         }
+        // Pointer speed for this PC, keeping the fractions so slow motion isn't lost.
+        let speed = self.rule(self.owner).pointer_speed;
+        let (dx, dy) = if speed == 1.0 {
+            (rx, ry)
+        } else {
+            let fx = rx as f32 * speed + self.frac.0;
+            let fy = ry as f32 * speed + self.frac.1;
+            let (ix, iy) = (fx.trunc(), fy.trunc());
+            self.frac = (fx - ix, fy - iy);
+            (ix as i32, iy as i32)
+        };
         match self
             .layout
             .move_remote_world(self.owner, self.remote_world, (dx, dy))
@@ -432,6 +613,9 @@ impl<IO: RouterIo> Router<IO> {
                 wy,
             } => {
                 self.remote_world = (wx, wy);
+                if (nx, ny) != self.remote_pos {
+                    self.edge_wait = None;
+                }
                 if (nx, ny) == self.remote_pos && self.opts.mouse_mode == MoveMode::Absolute {
                     return true; // pinned against a wall, or a sub-pixel step: nothing to send
                 }
@@ -455,19 +639,17 @@ impl<IO: RouterIo> Router<IO> {
                 }
             }
             WorldMove::Transition(t) => {
-                if button_lock || self.in_cooldown(now) {
+                if button_lock || self.in_cooldown(now) || self.staying() {
                     return true;
                 }
-                if !self.guard_return(t.to_machine, now, dx.abs() + dy.abs()) {
+                let push = (dx.abs() + dy.abs()).max(1);
+                if !self.guard_return(t.to_machine, now, push) {
                     return true; // stays on this PC, against the edge
                 }
-                if t.to_machine == HOST {
-                    self.leave_to_local(t.x, t.y, now, SwitchReason::Edge);
-                } else if self.alive(t.to_machine) {
-                    let from = self.owner;
-                    let snap = self.ownership.snapshot_for(from);
-                    let _ = self.send(from, OutMsg::Snapshot(snap), now);
-                    self.enter_remote(t, now);
+                if (t.to_machine == HOST || self.alive(t.to_machine))
+                    && self.edge_allows(t, now, push)
+                {
+                    self.cross(t, now, SwitchReason::Edge);
                 }
             }
         }
@@ -498,6 +680,14 @@ impl<IO: RouterIo> Router<IO> {
             self.emergency();
             return true;
         }
+        if up && self.swallowed == Some(code) {
+            self.swallowed = None;
+            return true;
+        }
+        if !up && self.on_hotkey(code) {
+            self.swallowed = Some(code);
+            return true;
+        }
         let k = KeyEvent {
             code,
             up,
@@ -518,10 +708,50 @@ impl<IO: RouterIo> Router<IO> {
         r
     }
 
+    /// PC-switch and "Stay on this PC" hotkeys. Returns true when `code` was one of them.
+    fn on_hotkey(&mut self, code: KeyCode) -> bool {
+        if let Some(hk) = self.opts.stay_hotkey {
+            if self.mods.matches(&hk, code) {
+                let on = !self.shared.stay.load(Relaxed);
+                self.shared.stay.store(on, Relaxed);
+                if let Some(tx) = &self.events {
+                    let _ = tx.send(RouterEvent::StayChanged(on));
+                }
+                return true;
+            }
+        }
+        if let Some(jm) = self.opts.jump_modifiers {
+            if let Some(d) = digit_of(code).filter(|_| self.mods.same_modifiers(&jm)) {
+                if let Some(&m) = self.layout.order_left_to_right().get(d as usize - 1) {
+                    if m == HOST || self.alive(m) {
+                        self.jump_to(m);
+                    }
+                }
+                return true;
+            }
+        }
+        false
+    }
+
     /// Periodic housekeeping (~100 ms): authoritative state snapshots once per second.
     pub fn on_tick(&mut self) {
         self.check_owner_alive();
         let now = self.io.now();
+        // A dwell rule completes while the pointer rests against the edge.
+        if let Some(w) = self.edge_wait {
+            if let EdgeRule::Dwell(d) = self.rule(w.t.to_machine).edge {
+                let resting = now.duration_since(w.last) <= Duration::from_millis(600);
+                if !resting {
+                    self.edge_wait = None;
+                } else if now.duration_since(w.since) >= d
+                    && !self.staying()
+                    && !(self.owner == LOCAL_OWNER && self.shared.auto_stay.load(Relaxed))
+                    && !(self.opts.lock_while_button_held && self.ownership.any_button_held())
+                {
+                    self.cross(w.t, now, SwitchReason::Edge);
+                }
+            }
+        }
         if now.duration_since(self.last_snapshot) < Duration::from_secs(1) {
             return;
         }
@@ -592,6 +822,11 @@ impl<IO: RouterIo> Router<IO> {
                 self.ownership.clear_owner(idx);
             }
             RouterCommand::ForceLocal => self.force_local(SwitchReason::Requested),
+            RouterCommand::SetRules(r) => {
+                self.rules = r;
+                self.edge_wait = None;
+            }
+            RouterCommand::JumpTo(m) => self.jump_to(m),
             RouterCommand::EmergencyRelease => self.emergency(),
             RouterCommand::SetOptions(o) => {
                 self.opts = o;

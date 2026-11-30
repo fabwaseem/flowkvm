@@ -1,5 +1,6 @@
 mod capture;
 mod clipboard;
+mod device;
 mod display;
 mod inject;
 mod system;
@@ -8,6 +9,7 @@ mod x11;
 
 pub use capture::*;
 pub use clipboard::*;
+pub use device::*;
 pub use display::*;
 pub use inject::*;
 pub use system::*;

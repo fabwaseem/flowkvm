@@ -154,6 +154,8 @@ impl Harness {
                 lock_while_button_held: true,
                 mouse_mode: MoveMode::Absolute,
                 hotkey: crate::hotkey::Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap(),
+                jump_modifiers: None,
+                stay_hotkey: None,
             },
             shared.clone(),
             None,
@@ -167,6 +169,7 @@ impl Harness {
             host_home.join("received"),
         );
         let host = Arc::new(HostCtx {
+            wake: Arc::new(crate::wake::WakeBook::open(&host_home)),
             transfers: host_transfers,
             store: host_store.clone(),
             cfg: host_cfg,
@@ -247,6 +250,7 @@ impl Harness {
             client_home.join("received"),
         );
         let client = Arc::new(ClientCtx {
+            wake: Arc::new(crate::wake::WakeBook::open(&client_home)),
             transfers: client_transfers,
             store: client_store.clone(),
             cfg: client_cfg,

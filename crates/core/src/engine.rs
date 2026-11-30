@@ -95,6 +95,8 @@ struct Inner {
     discovery_tasks: Mutex<Vec<JoinHandle<()>>>,
     /// Pictures and files on the shared clipboard (lives across role switches).
     transfers: Arc<crate::transfer::Transfers>,
+    /// Network adapters of paired PCs, for Wake-on-LAN.
+    wake: Arc<crate::wake::WakeBook>,
 }
 
 pub struct Engine {
@@ -147,6 +149,16 @@ pub struct StatusSnapshot {
     /// Paired PCs (hex ids) whose connection was ended on purpose and that are not
     /// connected again yet.
     pub disconnected_peers: Vec<String>,
+    /// "Stay on this PC" is on: edges don't switch PCs.
+    pub stay: bool,
+    /// A full-screen app keeps the pointer on this PC right now.
+    pub auto_stay: bool,
+    /// PCs in PC-switch hotkey order (1, 2, ...): hex ids, "" for this PC. Host only.
+    pub switch_order: Vec<String>,
+    /// Paired PCs that can be woken from sleep (hex ids).
+    pub wakeable: Vec<String>,
+    /// This PC's battery and Wi-Fi signal.
+    pub local_device: flowkvm_protocol::DeviceStatus,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
@@ -214,6 +226,8 @@ fn router_options(cfg: &Config) -> RouterOptions {
         mouse_mode: cfg.input.mouse_mode,
         hotkey: Hotkey::parse(&cfg.input.emergency_hotkey)
             .unwrap_or_else(|_| Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap()),
+        jump_modifiers: crate::hotkey::parse_modifiers(&cfg.input.switch_modifiers).ok(),
+        stay_hotkey: Hotkey::parse(&cfg.input.stay_hotkey).ok(),
     }
 }
 
@@ -264,6 +278,7 @@ impl Engine {
         let transfers =
             crate::transfer::Transfers::new(opts.platform.clone(), hub.clone(), cfg.clone());
         let inner = Arc::new(Inner {
+            wake: Arc::new(crate::wake::WakeBook::open(&opts.home)),
             transfers,
             discovered: Default::default(),
             invites: Default::default(),
@@ -296,6 +311,7 @@ impl Engine {
         engine.inner.start_service()?;
         engine.inner.start_discovery();
         engine.inner.spawn_pairing_watcher();
+        engine.inner.spawn_device_status();
         tracing::info!(
             version = crate::session::APP_VERSION,
             machine = %engine.inner.name(),
@@ -473,6 +489,33 @@ impl Engine {
         let mut c = self.config();
         c.input.sharing_enabled = enabled;
         self.update_config(c)
+    }
+
+    /// "Stay on this PC": edges stop switching PCs (hotkeys and the switcher still work).
+    pub fn set_stay(&self, on: bool) {
+        self.inner.router_shared.stay.store(on, Relaxed);
+        self.inner.hub.emit(EngineEvent::Status);
+    }
+
+    /// Move the pointer straight to a PC: a paired PC's id, or "" for this one.
+    pub fn switch_to(&self, machine_id_hex: &str) -> Result<(), String> {
+        let guard = self.inner.service.lock();
+        let Some(Service::Host { ctx, .. }) = &*guard else {
+            return Err("Only the PC that shares its keyboard and mouse can switch.".into());
+        };
+        let idx = if machine_id_hex.is_empty() {
+            flowkvm_screen_layout::HOST
+        } else {
+            let id = flowkvm_security::unhex::<16>(machine_id_hex).ok_or("unknown PC")?;
+            let idx = ctx.machines.lock().index_of(&id).ok_or("unknown PC")?;
+            let connected = ctx.controls.lock().contains_key(&id);
+            if !connected {
+                return Err("That PC is not connected.".into());
+            }
+            idx
+        };
+        ctx.router.send(RouterCommand::JumpTo(idx));
+        Ok(())
     }
 
     pub fn emergency_release(&self) {
@@ -758,8 +801,22 @@ impl Engine {
         let cfg = i.cfg.read().clone();
         let conn = i.hub.conn.read();
         let owner_idx = i.router_shared.owner.load(Relaxed);
+        let mut switch_order = Vec::new();
         let (control_owner, pairing, pairing_in_progress) = match &*i.service.lock() {
             Some(Service::Host { ctx, .. }) => {
+                {
+                    let t = ctx.machines.lock();
+                    let connected = ctx.controls.lock();
+                    for m in t.build_layout(&cfg).order_left_to_right() {
+                        if m == flowkvm_screen_layout::HOST {
+                            switch_order.push(String::new());
+                        } else if let Some(e) = t.entries.get(m as usize - 1) {
+                            if connected.contains_key(&e.machine_id) {
+                                switch_order.push(hex(&e.machine_id));
+                            }
+                        }
+                    }
+                }
                 let p = ctx
                     .pairing
                     .lock()
@@ -827,7 +884,29 @@ impl Engine {
                 .iter()
                 .map(|id| flowkvm_security::hex(id))
                 .collect(),
+            stay: i.router_shared.stay.load(Relaxed),
+            auto_stay: i.router_shared.auto_stay.load(Relaxed),
+            switch_order,
+            wakeable: i
+                .store
+                .peer_views()
+                .into_iter()
+                .map(|p| p.machine_id)
+                .filter(|id| i.wake.can_wake(id))
+                .collect(),
+            local_device: {
+                let mut d = i.hub.local_device.read().clone();
+                d.macs.clear();
+                d
+            },
         }
+    }
+
+    /// Wake a sleeping paired PC (Wake-on-LAN).
+    pub fn wake_pc(&self, machine_id_hex: &str) -> Result<(), String> {
+        self.inner.wake.wake(machine_id_hex).map(|n| {
+            tracing::info!(packets = n, "sent Wake-on-LAN");
+        })
     }
 
     pub fn diagnostics(&self) -> DiagnosticsSnapshot {
@@ -1378,6 +1457,7 @@ impl Inner {
             epoch: self.epoch,
             name: self.name(),
             transfers: self.transfers.clone(),
+            wake: self.wake.clone(),
         });
         ctx.set_host_monitors(self.platform.monitors());
         let bind_ip: Ipv4Addr = cfg
@@ -1394,8 +1474,24 @@ impl Inner {
         let c = ctx.clone();
         let hub = self.hub.clone();
         tasks.push(self.rt.spawn(async move {
-            while let Some(RouterEvent::Switched { to, reason, at, .. }) = ev_rx.recv().await {
-                if to == flowkvm_state::LOCAL_OWNER && reason == SwitchReason::Edge {
+            while let Some(ev) = ev_rx.recv().await {
+                let (to, reason, at) = match ev {
+                    RouterEvent::Switched { to, reason, at, .. } => (to, reason, at),
+                    RouterEvent::StayChanged(on) => {
+                        hub.emit(EngineEvent::Notice {
+                            message: if on {
+                                "Staying on this PC: edges won't switch PCs".into()
+                            } else {
+                                "Edges switch PCs again".into()
+                            },
+                        });
+                        hub.emit(EngineEvent::Status);
+                        continue;
+                    }
+                };
+                if to == flowkvm_state::LOCAL_OWNER
+                    && matches!(reason, SwitchReason::Edge | SwitchReason::Jump)
+                {
                     hub.emit(EngineEvent::PointerArrived { x: at.0, y: at.1 });
                 }
                 let owner = c.machines.lock().name_of(to, &c.name);
@@ -1415,6 +1511,7 @@ impl Inner {
             }
         }));
         tasks.push(self.spawn_wifi_keeper());
+        tasks.push(self.spawn_fullscreen_watcher());
         Ok(Service::Host { ctx, tasks })
     }
 
@@ -1440,6 +1537,7 @@ impl Inner {
             name: self.name(),
             paused: std::sync::atomic::AtomicBool::new(false),
             transfers: self.transfers.clone(),
+            wake: self.wake.clone(),
         });
         *self.hub.local_monitors.write() = self.platform.monitors();
         let mut tasks = Vec::new();
@@ -1456,6 +1554,62 @@ impl Inner {
     /// Keep Wi-Fi low-latency mode on exactly while at least one session is connected.
     /// Re-applies every few seconds because Windows only accepts it on a connected adapter
     /// (it is lost when Wi-Fi reconnects).
+    /// Reads this PC's battery and Wi-Fi signal now and then and tells the connected PCs.
+    fn spawn_device_status(self: &Arc<Self>) {
+        let inner = Arc::downgrade(self);
+        let task = self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(15));
+            let mut last_sent = Instant::now();
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                let p = i.platform.clone();
+                let Ok(d) = tokio::task::spawn_blocking(move || p.device_status()).await else {
+                    continue;
+                };
+                let changed = *i.hub.local_device.read() != d;
+                if !changed && last_sent.elapsed() < Duration::from_secs(60) {
+                    continue;
+                }
+                *i.hub.local_device.write() = d.clone();
+                last_sent = Instant::now();
+                i.send_to_peers(crate::sync::Control::DeviceStatus(d));
+                if changed {
+                    i.hub.emit(EngineEvent::Status);
+                }
+            }
+        });
+        self.discovery_tasks.lock().push(task);
+    }
+
+    /// Send a control message to every connected PC.
+    fn send_to_peers(&self, c: crate::sync::Control) {
+        match &*self.service.lock() {
+            Some(Service::Host { ctx, .. }) => ctx.broadcast(c),
+            Some(Service::Client { ctx, .. }) => ctx.send_control(c),
+            None => {}
+        }
+    }
+
+    /// "Stay on this PC while a full-screen app is in front": checks the foreground window.
+    fn spawn_fullscreen_watcher(self: &Arc<Self>) -> JoinHandle<()> {
+        let inner = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(700));
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                let want = i.cfg.read().input.stay_in_fullscreen && i.hub.session_count() > 0;
+                let on = want && i.platform.foreground_is_fullscreen();
+                let was = i.router_shared.auto_stay.swap(on, Relaxed);
+                if was != on {
+                    tracing::info!(on, "full-screen app: staying on this PC");
+                    i.hub.emit(EngineEvent::Status);
+                }
+            }
+        })
+    }
+
     fn spawn_wifi_keeper(self: &Arc<Self>) -> JoinHandle<()> {
         let inner = Arc::downgrade(self);
         self.rt.spawn(async move {
@@ -1533,6 +1687,21 @@ impl Inner {
         self.router_shared.owner.store(0, Relaxed);
     }
 
+    /// This PC was locked: tell the others, unless "Lock together" is off or the lock came
+    /// from another PC.
+    fn should_pass_lock_on(&self) -> bool {
+        if !self.cfg.read().input.lock_together {
+            return false;
+        }
+        let recent = self
+            .hub
+            .locked_by_peer
+            .lock()
+            .take()
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(10));
+        !recent
+    }
+
     fn apply_live(&self) {
         let cfg = self.cfg.read().clone();
         if let Some(Service::Host { ctx, .. }) = &*self.service.lock() {
@@ -1555,13 +1724,21 @@ fn on_sys_event(weak: &Weak<Inner>, ev: SysEvent) {
             return;
         }
         let svc = inner.service.lock();
-        match (&*svc, ev) {
+        match (&*svc, ev.clone()) {
             (Some(Service::Host { ctx, .. }), SysEvent::DisplayChanged) => {
                 tracing::info!("display topology changed");
                 ctx.set_host_monitors(inner.platform.monitors());
             }
             (Some(Service::Host { ctx, .. }), SysEvent::SessionLocked | SysEvent::Suspending) => {
                 ctx.router.send(RouterCommand::ForceLocal);
+                if ev == SysEvent::SessionLocked && inner.should_pass_lock_on() {
+                    ctx.broadcast(crate::sync::Control::LockScreen);
+                }
+            }
+            (Some(Service::Client { ctx, .. }), SysEvent::SessionLocked) => {
+                if inner.should_pass_lock_on() {
+                    ctx.send_control(crate::sync::Control::LockScreen);
+                }
             }
             (Some(Service::Client { ctx, .. }), SysEvent::DisplayChanged) => {
                 let m = inner.platform.monitors();

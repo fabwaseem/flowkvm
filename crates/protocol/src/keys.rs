@@ -151,6 +151,12 @@ pub mod hid {
             _ => None,
         }
     }
+    /// Number pad digit 1..9.
+    pub fn keypad_digit(d: u8) -> Option<KeyCode> {
+        (1..=9)
+            .contains(&d)
+            .then(|| KeyCode::kb(0x59 + (d - 1) as u16))
+    }
     /// Function key F1..F24.
     pub fn function(n: u16) -> Option<KeyCode> {
         match n {

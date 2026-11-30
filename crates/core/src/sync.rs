@@ -15,6 +15,29 @@ pub enum Control {
     Disconnect(DisconnectReason),
     /// Ask the peer to swap host and client with this PC.
     SwapRoles,
+    /// This PC's battery, Wi-Fi signal and adapters (sent to peers that understand it).
+    DeviceStatus(flowkvm_protocol::DeviceStatus),
+    /// This PC was locked: lock the peer too (if it understands it).
+    LockScreen,
+}
+
+/// Another PC was locked: lock this one too, when "Lock together" is on. The lock that
+/// follows isn't passed back on.
+pub fn lock_for_peer(
+    hub: &crate::status::StatusHub,
+    cfg: &parking_lot::RwLock<crate::config::Config>,
+    platform: &std::sync::Arc<dyn Platform>,
+) {
+    if !cfg.read().input.lock_together {
+        return;
+    }
+    *hub.locked_by_peer.lock() = Some(std::time::Instant::now());
+    let p = platform.clone();
+    std::thread::spawn(move || {
+        if !p.lock_screen() {
+            tracing::warn!("couldn't lock the screen");
+        }
+    });
 }
 
 /// Prevents clipboard ping-pong: text we just received from the peer (or just sent) is not

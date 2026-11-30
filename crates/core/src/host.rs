@@ -100,6 +100,23 @@ impl MachineTable {
         mons.iter().map(Monitor::from).collect()
     }
 
+    /// Per-PC rules (edge rule, pointer and scroll tuning) by machine index. Index 0, this
+    /// PC, gets the general edge rule for coming back.
+    pub fn pc_rules(&self, cfg: &Config) -> crate::router::PcRules {
+        let general = crate::config::PcSettings::default().rule(&cfg.input.edge);
+        let mut rules = [general; crate::router::MAX_TARGETS];
+        for (i, e) in self.entries.iter().enumerate() {
+            let id = hex(&e.machine_id);
+            if let (Some(slot), Some(pc)) = (
+                rules.get_mut(i + 1),
+                cfg.input.per_pc.iter().find(|p| p.machine_id == id),
+            ) {
+                *slot = pc.rule(&cfg.input.edge);
+            }
+        }
+        rules
+    }
+
     /// Build the router layout from live topology + saved placements.
     pub fn build_layout(&self, cfg: &Config) -> Layout {
         let opts = LayoutOptions {
@@ -288,6 +305,8 @@ pub struct HostCtx {
     pub name: String,
     /// Pictures and files on the clipboard (second connection per client).
     pub transfers: Arc<crate::transfer::Transfers>,
+    /// Network adapters of paired PCs, for Wake-on-LAN.
+    pub wake: Arc<crate::wake::WakeBook>,
 }
 
 impl HostCtx {
@@ -304,11 +323,13 @@ impl HostCtx {
     }
 
     pub fn rebuild_layout(&self) {
-        let layout = {
+        let (layout, rules) = {
             let cfg = self.cfg.read();
-            self.machines.lock().build_layout(&cfg)
+            let t = self.machines.lock();
+            (t.build_layout(&cfg), t.pc_rules(&cfg))
         };
         self.router.send(RouterCommand::SetLayout(layout));
+        self.router.send(RouterCommand::SetRules(Box::new(rules)));
         self.hub.emit(EngineEvent::Status);
     }
 
@@ -619,6 +640,7 @@ async fn run_session<R, W>(
         rtt: flowkvm_diagnostics::LatencyWindow::new(256),
         client_stats: Mutex::new(Default::default()),
         peer_info: Mutex::new(None),
+        device: Mutex::new(None),
     });
     ctx.hub.add_session(live.clone());
     ctx.router.send(RouterCommand::TargetUp {
@@ -645,6 +667,8 @@ async fn run_session<R, W>(
     let swap = Arc::new(AtomicBool::new(should_swap_ctrl_cmd(&swap_mode, None)));
     let wswap = swap.clone();
     let my_info = local_peer_info(&*ctx.platform, true);
+    let wlive = live.clone();
+    let rctl = ctl_tx.clone();
     let writer = async move {
         if protocol >= PROTOCOL_HID {
             w.push(&Message::PeerInfo(my_info));
@@ -701,6 +725,18 @@ async fn run_session<R, W>(
                     Control::SwapRoles => {
                         w.push(&Message::SwapRoles);
                         w.flush().await?;
+                    }
+                    Control::DeviceStatus(d) => {
+                        if wlive.peer_can(flowkvm_protocol::caps::DEVICE_STATUS) {
+                            w.push(&Message::DeviceStatus(d));
+                            w.flush().await?;
+                        }
+                    }
+                    Control::LockScreen => {
+                        if wlive.peer_can(flowkvm_protocol::caps::LOCK_SCREEN) {
+                            w.push(&Message::LockScreen);
+                            w.flush().await?;
+                        }
                     }
                     Control::Topology(_) | Control::Ack(_) => {}
                 },
@@ -776,9 +812,20 @@ async fn run_session<R, W>(
                         machine_id: hex(&client_id),
                     });
                 }
+                Message::DeviceStatus(d) => {
+                    rctx.wake.remember(&hex(&client_id), &d.macs);
+                    rctx.hub.set_peer_device(sid, d);
+                }
+                Message::LockScreen => {
+                    crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform)
+                }
                 Message::PeerInfo(info) => {
                     swap.store(should_swap_ctrl_cmd(&swap_mode, Some(info.os)), Relaxed);
                     let os = (info.os != Os::Unknown).then_some(info.os);
+                    if info.caps & flowkvm_protocol::caps::DEVICE_STATUS != 0 {
+                        let _ = rctl
+                            .try_send(Control::DeviceStatus(rctx.hub.local_device.read().clone()));
+                    }
                     rctx.hub.set_peer_info(sid, info);
                     let changed = match rctx.machines.lock().entry_mut(idx) {
                         Some(e) if e.os != os => {
@@ -846,7 +893,10 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
     let (caps, detail) = platform.capabilities();
     PeerInfo {
         os: Os::current(),
-        caps: caps | flowkvm_protocol::caps::SWAP_ROLES,
+        caps: caps
+            | flowkvm_protocol::caps::SWAP_ROLES
+            | flowkvm_protocol::caps::DEVICE_STATUS
+            | flowkvm_protocol::caps::LOCK_SCREEN,
         detail,
     }
 }

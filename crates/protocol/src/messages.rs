@@ -262,6 +262,26 @@ pub mod caps {
     pub const LOCK_SYNC: u32 = 16;
     /// Understands [`crate::Message::SwapRoles`] (reverse the connection in one click).
     pub const SWAP_ROLES: u32 = 32;
+    /// Sends and understands [`crate::Message::DeviceStatus`].
+    pub const DEVICE_STATUS: u32 = 64;
+    /// Understands [`crate::Message::LockScreen`] (locking one PC locks the others).
+    pub const LOCK_SCREEN: u32 = 128;
+}
+
+/// Most network adapters listed in a [`DeviceStatus`].
+pub const MAX_MACS: usize = 8;
+
+/// Battery, Wi-Fi signal and network adapters of a PC.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceStatus {
+    /// Battery level 0-100; `None` without a battery.
+    pub battery: Option<u8>,
+    /// Plugged in (with a battery).
+    pub charging: bool,
+    /// Wi-Fi signal quality 0-100; `None` when not on Wi-Fi (or unknown).
+    pub wifi: Option<u8>,
+    /// Hardware addresses of its network adapters (to wake it with Wake-on-LAN).
+    pub macs: Vec<[u8; 6]>,
 }
 
 /// Sent once by each side after a protocol 2 handshake.
@@ -386,6 +406,9 @@ pub enum Message {
     ReleaseAll,
     /// Swap host and client (see [`crate::MessageType::SwapRoles`]).
     SwapRoles,
+    DeviceStatus(crate::DeviceStatus),
+    /// Lock this PC's screen (see [`crate::MessageType::LockScreen`]).
+    LockScreen,
     Disconnect(DisconnectReason),
     Error(ErrorMsg),
     ClipOffer(ClipOffer),
@@ -452,6 +475,8 @@ impl Message {
             Message::ClipboardUpdate(_) => T::ClipboardUpdate,
             Message::ReleaseAll => T::ReleaseAll,
             Message::SwapRoles => T::SwapRoles,
+            Message::DeviceStatus(_) => T::DeviceStatus,
+            Message::LockScreen => T::LockScreen,
             Message::Disconnect(_) => T::Disconnect,
             Message::Error(_) => T::Error,
             Message::ClipOffer(_) => T::ClipOffer,
@@ -497,7 +522,11 @@ impl Message {
             Message::Key(k) => Message::KeyV1(LegacyKey::from_key(&k)?),
             Message::StateSnapshot(s) => Message::StateSnapshotV1(s.to_legacy()),
             Message::MouseWheel(w) => Message::MouseWheelV1(w),
-            Message::LockState(_) | Message::PeerInfo(_) | Message::SwapRoles => return None,
+            Message::LockState(_)
+            | Message::PeerInfo(_)
+            | Message::SwapRoles
+            | Message::DeviceStatus(_)
+            | Message::LockScreen => return None,
             m => m,
         })
     }
@@ -602,7 +631,17 @@ impl Message {
                 let n = c.data.len().min(MAX_CLIPBOARD_BYTES);
                 w.bytes32(&c.data[..n]);
             }
-            Message::ReleaseAll | Message::SwapRoles => {}
+            Message::ReleaseAll | Message::SwapRoles | Message::LockScreen => {}
+            Message::DeviceStatus(d) => {
+                w.u8(d.battery.map_or(0xFF, |b| b.min(100)));
+                w.u8(d.charging as u8);
+                w.u8(d.wifi.map_or(0xFF, |q| q.min(100)));
+                let n = d.macs.len().min(crate::MAX_MACS);
+                w.u8(n as u8);
+                for m in &d.macs[..n] {
+                    w.bytes(m);
+                }
+            }
             Message::Disconnect(r) => w.u8(*r as u8),
             Message::Error(e) => {
                 w.u16(e.code);
@@ -838,6 +877,33 @@ impl Message {
             }
             MessageType::ReleaseAll => Message::ReleaseAll,
             MessageType::SwapRoles => Message::SwapRoles,
+            MessageType::LockScreen => Message::LockScreen,
+            MessageType::DeviceStatus => {
+                let pct = |v: u8| -> Result<Option<u8>> {
+                    match v {
+                        0xFF => Ok(None),
+                        0..=100 => Ok(Some(v)),
+                        _ => Err(ProtocolError::InvalidField("percentage")),
+                    }
+                };
+                let battery = pct(r.u8()?)?;
+                let charging = r.u8()? != 0;
+                let wifi = pct(r.u8()?)?;
+                let n = r.u8()? as usize;
+                if n > crate::MAX_MACS {
+                    return Err(ProtocolError::InvalidField("too many adapters"));
+                }
+                let mut macs = Vec::with_capacity(n);
+                for _ in 0..n {
+                    macs.push(r.array::<6>()?);
+                }
+                Message::DeviceStatus(crate::DeviceStatus {
+                    battery,
+                    charging,
+                    wifi,
+                    macs,
+                })
+            }
             MessageType::Disconnect => Message::Disconnect(DisconnectReason::from_u8(r.u8()?)),
             MessageType::Error => Message::Error(ErrorMsg {
                 code: r.u16()?,
