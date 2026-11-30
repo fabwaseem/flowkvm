@@ -1,0 +1,196 @@
+//! Device status shown on the other PCs (battery, Wi-Fi signal), the network adapters used to
+//! wake this PC, locking the screen, and whether a full-screen app is in front.
+
+use crate::PowerStatus;
+use std::ffi::c_void;
+use windows::Win32::Foundation::{HANDLE, HWND, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::NetworkManagement::IpHelper::{
+    GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+    IP_ADAPTER_ADDRESSES_LH,
+};
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+use windows::Win32::NetworkManagement::WiFi::{
+    wlan_interface_state_connected, wlan_intf_opcode_current_connection, WlanCloseHandle,
+    WlanEnumInterfaces, WlanFreeMemory, WlanOpenHandle, WlanQueryInterface,
+    WLAN_CONNECTION_ATTRIBUTES, WLAN_INTERFACE_INFO_LIST,
+};
+use windows::Win32::Networking::WinSock::AF_UNSPEC;
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Shutdown::LockWorkStation;
+use windows::Win32::UI::Shell::{
+    SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowRect,
+};
+
+/// Battery level and charging state; `None` without a battery.
+pub fn power_status() -> Option<PowerStatus> {
+    let mut s = SYSTEM_POWER_STATUS::default();
+    // SAFETY: valid out pointer.
+    unsafe { GetSystemPowerStatus(&mut s) }.ok()?;
+    if s.BatteryFlag & 128 != 0 || s.BatteryLifePercent > 100 {
+        return None;
+    }
+    Some(PowerStatus {
+        percent: s.BatteryLifePercent,
+        charging: s.ACLineStatus == 1,
+    })
+}
+
+/// Signal quality (0-100) of the connected Wi-Fi network; `None` when not on Wi-Fi.
+pub fn wifi_signal() -> Option<u8> {
+    let mut negotiated = 0u32;
+    let mut handle = HANDLE::default();
+    // SAFETY: out pointers are valid; WLAN memory is freed with WlanFreeMemory.
+    unsafe {
+        if WlanOpenHandle(2, None, &mut negotiated, &mut handle) != 0 {
+            return None;
+        }
+        let mut best: Option<u8> = None;
+        let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+        if WlanEnumInterfaces(handle, None, &mut list) == 0 && !list.is_null() {
+            let n = (*list).dwNumberOfItems as usize;
+            let items = std::slice::from_raw_parts((*list).InterfaceInfo.as_ptr(), n);
+            for it in items {
+                if it.isState != wlan_interface_state_connected {
+                    continue;
+                }
+                let mut size = 0u32;
+                let mut data: *mut c_void = std::ptr::null_mut();
+                if WlanQueryInterface(
+                    handle,
+                    &it.InterfaceGuid,
+                    wlan_intf_opcode_current_connection,
+                    None,
+                    &mut size,
+                    &mut data,
+                    None,
+                ) == 0
+                    && !data.is_null()
+                {
+                    let a = &*(data as *const WLAN_CONNECTION_ATTRIBUTES);
+                    let q = a.wlanAssociationAttributes.wlanSignalQuality.min(100) as u8;
+                    best = Some(best.map_or(q, |b| b.max(q)));
+                    WlanFreeMemory(data);
+                }
+            }
+            WlanFreeMemory(list as *const c_void);
+        }
+        WlanCloseHandle(handle, None);
+        best
+    }
+}
+
+/// Hardware addresses of the network adapters that are up (for Wake-on-LAN).
+pub fn mac_addresses() -> Vec<[u8; 6]> {
+    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size = 16 * 1024u32;
+    for _ in 0..3 {
+        let mut buf = vec![0u8; size as usize];
+        let p = buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
+        // SAFETY: the buffer is `size` bytes; the list lives inside it.
+        let r =
+            unsafe { GetAdaptersAddresses(AF_UNSPEC.0 as u32, flags, None, Some(p), &mut size) };
+        if r == 111 {
+            continue; // ERROR_BUFFER_OVERFLOW: `size` now holds what's needed
+        }
+        if r != 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut cur = p as *const IP_ADAPTER_ADDRESSES_LH;
+        while !cur.is_null() {
+            // SAFETY: nodes of the list returned above.
+            let a = unsafe { &*cur };
+            // 6 = Ethernet, 71 = Wi-Fi.
+            if a.PhysicalAddressLength == 6
+                && a.OperStatus == IfOperStatusUp
+                && (a.IfType == 6 || a.IfType == 71)
+            {
+                let mut mac = [0u8; 6];
+                mac.copy_from_slice(&a.PhysicalAddress[..6]);
+                if mac != [0; 6] && !out.contains(&mac) {
+                    out.push(mac);
+                }
+            }
+            cur = a.Next;
+        }
+        return out;
+    }
+    Vec::new()
+}
+
+/// Turn the display on (it may have gone to sleep while the pointer was elsewhere).
+pub fn wake_display() {
+    use windows::Win32::System::Power::{SetThreadExecutionState, ES_DISPLAY_REQUIRED};
+    // SAFETY: no pointers; a one-off request that resets the display idle timer.
+    unsafe {
+        SetThreadExecutionState(ES_DISPLAY_REQUIRED);
+    }
+}
+
+/// Lock this PC (like Win+L).
+pub fn lock_screen() -> bool {
+    // SAFETY: no arguments.
+    unsafe { LockWorkStation() }.is_ok()
+}
+
+/// A game, video or presentation fills the screen in front.
+pub fn foreground_is_fullscreen() -> bool {
+    // SAFETY: plain queries with valid out pointers.
+    unsafe {
+        if let Ok(st) = SHQueryUserNotificationState() {
+            if st == QUNS_RUNNING_D3D_FULL_SCREEN || st == QUNS_PRESENTATION_MODE {
+                return true;
+            }
+            if st != QUNS_BUSY {
+                return false;
+            }
+        }
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() || hwnd == GetDesktopWindow() || hwnd == GetShellWindow() {
+            return false;
+        }
+        if is_desktop_class(hwnd) {
+            return false;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return false;
+        }
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+            return false;
+        }
+        let m = mi.rcMonitor;
+        r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
+fn is_desktop_class(hwnd: HWND) -> bool {
+    let mut buf = [0u16; 64];
+    // SAFETY: valid buffer.
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    let class = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
+    matches!(class.as_str(), "WorkerW" | "Progman" | "Shell_TrayWnd")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn device_queries_do_not_fail() {
+        let _ = super::power_status();
+        let _ = super::wifi_signal();
+        let _ = super::foreground_is_fullscreen();
+        // Every PC that runs the tests has at least one adapter that is up.
+        let _ = super::mac_addresses();
+    }
+}

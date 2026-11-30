@@ -88,6 +88,98 @@ pub struct InputConfig {
     pub ctrl_cmd_swap: String,
     /// Briefly ring the pointer when it arrives on this PC from another one.
     pub highlight_pointer: bool,
+    /// Modifiers + 1-9 jump straight to a PC (numbered left to right as arranged). Empty: off.
+    pub switch_modifiers: String,
+    /// Turns "Stay on this PC" on and off. Empty: no hotkey.
+    pub stay_hotkey: String,
+    /// Stay on this PC while a full-screen app (a game, a video) is in front.
+    pub stay_in_fullscreen: bool,
+    /// What it takes to cross an edge onto another PC (unless a PC has its own rule).
+    pub edge: EdgeConfig,
+    /// Settings for single PCs.
+    pub per_pc: Vec<PcSettings>,
+    /// Locking one PC locks the other connected PCs too.
+    pub lock_together: bool,
+}
+
+/// What it takes to cross an edge.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct EdgeConfig {
+    /// "instant", "push" (keep pushing), "dwell" (rest against the edge) or "modifier" (hold a
+    /// key).
+    pub mode: String,
+    /// Push: how far to keep pushing, in pixels.
+    pub push_px: i32,
+    /// Dwell: how long to rest against the edge.
+    pub dwell_ms: u64,
+    /// Modifier: "ctrl", "alt", "shift" or "win".
+    pub modifier: String,
+}
+
+impl Default for EdgeConfig {
+    fn default() -> Self {
+        Self {
+            mode: "instant".into(),
+            push_px: 150,
+            dwell_ms: 300,
+            modifier: "ctrl".into(),
+        }
+    }
+}
+
+impl EdgeConfig {
+    pub fn rule(&self) -> crate::router::EdgeRule {
+        use crate::router::EdgeRule;
+        match self.mode.as_str() {
+            "push" => EdgeRule::Push(self.push_px.clamp(10, 2000)),
+            "dwell" => EdgeRule::Dwell(std::time::Duration::from_millis(
+                self.dwell_ms.clamp(50, 3000),
+            )),
+            "modifier" => crate::hotkey::ModKey::parse(&self.modifier)
+                .map(EdgeRule::Modifier)
+                .unwrap_or(EdgeRule::Instant),
+            _ => EdgeRule::Instant,
+        }
+    }
+}
+
+/// Settings for one PC (by machine id).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PcSettings {
+    pub machine_id: String,
+    /// Its own edge rule; `None` uses the general one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge: Option<EdgeConfig>,
+    /// Pointer speed on that PC (1 = unchanged).
+    pub pointer_speed: f32,
+    /// Scroll speed on that PC (1 = unchanged).
+    pub scroll_speed: f32,
+    pub invert_scroll: bool,
+}
+
+impl Default for PcSettings {
+    fn default() -> Self {
+        Self {
+            machine_id: String::new(),
+            edge: None,
+            pointer_speed: 1.0,
+            scroll_speed: 1.0,
+            invert_scroll: false,
+        }
+    }
+}
+
+impl PcSettings {
+    pub fn rule(&self, general: &EdgeConfig) -> crate::router::PcRule {
+        crate::router::PcRule {
+            edge: self.edge.as_ref().unwrap_or(general).rule(),
+            pointer_speed: self.pointer_speed.clamp(0.2, 5.0),
+            scroll_speed: self.scroll_speed.clamp(0.2, 10.0),
+            invert_scroll: self.invert_scroll,
+        }
+    }
 }
 
 impl Default for InputConfig {
@@ -102,6 +194,12 @@ impl Default for InputConfig {
             mouse_mode: MoveMode::Absolute,
             ctrl_cmd_swap: "auto".into(),
             highlight_pointer: true,
+            switch_modifiers: "Ctrl+Alt".into(),
+            stay_hotkey: "Ctrl+Alt+Shift+S".into(),
+            stay_in_fullscreen: false,
+            edge: EdgeConfig::default(),
+            per_pc: Vec::new(),
+            lock_together: false,
         }
     }
 }
@@ -267,6 +365,14 @@ impl Config {
             return Err("bind address must be an IPv4 address".into());
         }
         crate::hotkey::Hotkey::parse(&self.input.emergency_hotkey)?;
+        if !self.input.switch_modifiers.trim().is_empty() {
+            crate::hotkey::parse_modifiers(&self.input.switch_modifiers)
+                .map_err(|e| format!("PC switch keys: {e}"))?;
+        }
+        if !self.input.stay_hotkey.trim().is_empty() {
+            crate::hotkey::Hotkey::parse(&self.input.stay_hotkey)
+                .map_err(|e| format!("Stay on this PC key: {e}"))?;
+        }
         Ok(())
     }
 }

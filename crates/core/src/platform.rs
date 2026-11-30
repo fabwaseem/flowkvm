@@ -63,6 +63,20 @@ pub trait Platform: Send + Sync {
     fn wifi_low_latency(&self) -> Option<LowLatencyGuard> {
         None
     }
+    /// A full-screen app (game, video, presentation) is in front on this PC.
+    fn foreground_is_fullscreen(&self) -> bool {
+        false
+    }
+    /// Battery, Wi-Fi signal and network adapters of this PC (shown on the other PCs).
+    fn device_status(&self) -> flowkvm_protocol::DeviceStatus {
+        flowkvm_protocol::DeviceStatus::default()
+    }
+    /// Lock the screen. Returns whether it worked.
+    fn lock_screen(&self) -> bool {
+        false
+    }
+    /// Turn the display on if it went to sleep (the pointer just arrived here).
+    fn wake_display(&self) {}
     /// What this PC can do right now ([`flowkvm_protocol::caps`] bits) and, if something is
     /// missing, why (shown on the other PC). Permissions can change at runtime.
     fn capabilities(&self) -> (u32, String) {
@@ -280,6 +294,24 @@ mod native {
                 adapters: g.adapters(),
                 _inner: Box::new(g),
             })
+        }
+        fn foreground_is_fullscreen(&self) -> bool {
+            w::foreground_is_fullscreen()
+        }
+        fn device_status(&self) -> flowkvm_protocol::DeviceStatus {
+            let p = w::power_status();
+            flowkvm_protocol::DeviceStatus {
+                battery: p.map(|p| p.percent),
+                charging: p.is_some_and(|p| p.charging),
+                wifi: w::wifi_signal(),
+                macs: w::mac_addresses(),
+            }
+        }
+        fn lock_screen(&self) -> bool {
+            w::lock_screen()
+        }
+        fn wake_display(&self) {
+            w::wake_display();
         }
         fn start_system_events(&self, cb: SysEventCallback) -> Result<(), String> {
             let t = w::SysEventsThread::spawn(Box::new(cb)).map_err(|e| e.to_string())?;

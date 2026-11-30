@@ -1,5 +1,6 @@
 mod capture;
 mod clipboard;
+mod device;
 mod display;
 pub(crate) mod ffi;
 mod inject;
@@ -7,6 +8,7 @@ mod system;
 
 pub use capture::*;
 pub use clipboard::*;
+pub use device::*;
 pub use display::*;
 pub use inject::*;
 pub use system::*;

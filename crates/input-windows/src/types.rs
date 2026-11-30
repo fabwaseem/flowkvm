@@ -118,6 +118,15 @@ pub enum SysEvent {
     SessionUnlocked,
 }
 
+/// Battery level of a laptop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PowerStatus {
+    /// 0-100.
+    pub percent: u8,
+    /// Plugged in.
+    pub charging: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct MachineInfo {
     pub name: String,

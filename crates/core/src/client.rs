@@ -52,6 +52,8 @@ pub struct ClientCtx {
     pub paused: std::sync::atomic::AtomicBool,
     /// Pictures and files on the clipboard (second connection).
     pub transfers: Arc<Transfers>,
+    /// Network adapters of paired PCs, for Wake-on-LAN.
+    pub wake: Arc<crate::wake::WakeBook>,
 }
 
 impl ClientCtx {
@@ -375,8 +377,10 @@ pub async fn run_session<R, W>(
         rtt: flowkvm_diagnostics::LatencyWindow::new(16),
         client_stats: Mutex::new(Default::default()),
         peer_info: Mutex::new(None),
+        device: Mutex::new(None),
     });
-    ctx.hub.add_session(live);
+    ctx.hub.add_session(live.clone());
+    let wlive = live.clone();
     // Pictures and files travel on a second connection, opened only to hosts that know it.
     let transfer_link = peer_supports_transfer(&hs.peer_version)
         .then(|| spawn_transfer_link(ctx, peer, hs.peer.machine_id, hs.peer.name.clone()));
@@ -449,6 +453,18 @@ pub async fn run_session<R, W>(
                 Control::SwapRoles => {
                     w.push(&Message::SwapRoles);
                     w.flush().await?;
+                }
+                Control::DeviceStatus(d) => {
+                    if !wlive.peer_can(flowkvm_protocol::caps::DEVICE_STATUS) {
+                        continue;
+                    }
+                    w.push(&Message::DeviceStatus(d));
+                }
+                Control::LockScreen => {
+                    if !wlive.peer_can(flowkvm_protocol::caps::LOCK_SCREEN) {
+                        continue;
+                    }
+                    w.push(&Message::LockScreen);
                 }
             }
             hub.diag.frames_sent.inc();
@@ -533,7 +549,33 @@ pub async fn run_session<R, W>(
                         machine_id: flowkvm_security::hex(&host_id),
                     });
                 }
+                Message::DeviceStatus(d) => {
+                    rctx.wake
+                        .remember(&flowkvm_security::hex(&host_id), &d.macs);
+                    rctx.hub.set_peer_device(sid, d);
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
+                Message::LockScreen => {
+                    crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform);
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
                 Message::PeerInfo(info) => {
+                    if info.caps & flowkvm_protocol::caps::DEVICE_STATUS != 0 {
+                        let _ = ctl_tx
+                            .try_send(Control::DeviceStatus(rctx.hub.local_device.read().clone()));
+                    }
                     rctx.hub.set_peer_info(sid, info);
                     forward(
                         &rctx,
@@ -562,10 +604,13 @@ pub async fn run_session<R, W>(
                             last_abs = (m.x, m.y);
                         }
                         // Sent by the host each time the pointer comes over to this PC.
-                        Message::LockState(_) => rctx.hub.emit(EngineEvent::PointerArrived {
-                            x: last_abs.0,
-                            y: last_abs.1,
-                        }),
+                        Message::LockState(_) => {
+                            rctx.platform.wake_display();
+                            rctx.hub.emit(EngineEvent::PointerArrived {
+                                x: last_abs.0,
+                                y: last_abs.1,
+                            })
+                        }
                         _ => {}
                     }
                     forward(

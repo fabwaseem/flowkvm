@@ -75,6 +75,8 @@ pub struct SessionView {
     pub peer_detail: String,
     /// The peer can swap host and client with this PC in one click.
     pub can_swap: bool,
+    /// Battery and Wi-Fi signal the peer reported (FlowKVM 0.7+).
+    pub device: Option<flowkvm_protocol::DeviceStatus>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -106,6 +108,17 @@ pub struct LiveSession {
     pub client_stats: parking_lot::Mutex<ClientStats>,
     /// Sent by protocol 2 peers right after the handshake.
     pub peer_info: parking_lot::Mutex<Option<flowkvm_protocol::PeerInfo>>,
+    pub device: parking_lot::Mutex<Option<flowkvm_protocol::DeviceStatus>>,
+}
+
+impl LiveSession {
+    /// The peer announced capability `bit` ([`flowkvm_protocol::caps`]).
+    pub fn peer_can(&self, bit: u32) -> bool {
+        self.peer_info
+            .lock()
+            .as_ref()
+            .is_some_and(|i| i.caps & bit != 0)
+    }
 }
 
 impl LiveSession {
@@ -125,6 +138,10 @@ impl LiveSession {
                 .as_ref()
                 .is_some_and(|i| i.caps & flowkvm_protocol::caps::SWAP_ROLES != 0),
             peer_detail: info.map(|i| i.detail).unwrap_or_default(),
+            device: self.device.lock().clone().map(|mut d| {
+                d.macs.clear();
+                d
+            }),
         }
     }
 }
@@ -183,6 +200,12 @@ pub struct StatusHub {
     /// Paired PCs whose last connection was ended on purpose (Disconnect), until they
     /// connect again: shown as "Disconnected", not "Connecting…".
     pub disconnected: RwLock<std::collections::HashSet<[u8; 16]>>,
+    /// This PC's battery, Wi-Fi signal and adapters (refreshed every few seconds).
+    pub local_device: RwLock<flowkvm_protocol::DeviceStatus>,
+    /// Paired PCs that can be woken with Wake-on-LAN (hex ids).
+    pub wakeable: RwLock<Vec<String>>,
+    /// When this PC was last locked because another PC asked: that lock isn't passed on.
+    pub locked_by_peer: parking_lot::Mutex<Option<Instant>>,
 }
 
 impl StatusHub {
@@ -201,6 +224,9 @@ impl StatusHub {
             local_monitors: RwLock::new(Vec::new()),
             wifi_low_latency: RwLock::new(Vec::new()),
             disconnected: RwLock::new(std::collections::HashSet::new()),
+            local_device: RwLock::new(Default::default()),
+            wakeable: RwLock::new(Vec::new()),
+            locked_by_peer: parking_lot::Mutex::new(None),
         }
     }
 
@@ -256,6 +282,22 @@ impl StatusHub {
     }
 
     /// Store a peer's PeerInfo on its live session.
+    pub fn set_peer_device(&self, session_id: u64, d: flowkvm_protocol::DeviceStatus) {
+        if let Some(s) = self
+            .sessions
+            .read()
+            .iter()
+            .find(|s| s.session_id == session_id)
+        {
+            let mut cur = s.device.lock();
+            if cur.as_ref() == Some(&d) {
+                return;
+            }
+            *cur = Some(d);
+        }
+        self.emit(EngineEvent::Status);
+    }
+
     pub fn set_peer_info(&self, session_id: u64, info: flowkvm_protocol::PeerInfo) {
         if let Some(s) = self
             .sessions

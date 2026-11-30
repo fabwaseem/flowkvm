@@ -392,3 +392,14 @@ fn cross_gaps_never_skips_over_a_nearer_own_screen() {
         .local_edge_transition(HOST, (500, 2278), (500, 2279))
         .is_some());
 }
+
+#[test]
+fn machines_are_numbered_left_to_right_and_jumps_land_on_the_primary_center() {
+    let l = desk_and_laptop();
+    // The host's left screen starts at x=-1920, the laptop at x=2560.
+    assert_eq!(l.order_left_to_right(), vec![HOST, 1]);
+    let t = l.jump_target(1).unwrap();
+    assert_eq!((t.to_machine, t.x, t.y), (1, 960, 600));
+    assert_eq!((t.wx, t.wy), (2560 + 960, 100 + 600));
+    assert!(l.jump_target(7).is_none());
+}
