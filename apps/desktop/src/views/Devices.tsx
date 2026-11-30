@@ -1,5 +1,15 @@
-import { ArrowDataTransferHorizontalIcon, Delete02Icon, Link04Icon, MoreHorizontalIcon, RefreshIcon, Unlink04Icon } from "@hugeicons/core-free-icons";
+import {
+  ArrowDataTransferHorizontalIcon,
+  Cursor01Icon,
+  Delete02Icon,
+  Link04Icon,
+  MoreHorizontalIcon,
+  PowerSocket01Icon,
+  RefreshIcon,
+  Unlink04Icon,
+} from "@hugeicons/core-free-icons";
 import { useState } from "react";
+import { EdgeRule } from "@/views/Settings";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { NearbyList } from "@/components/NearbyList";
 import {
@@ -16,13 +26,16 @@ import {
   MenuSeparator,
   ProgressRing,
   SectionTitle,
+  NumberBox,
+  Select,
   Stack,
   SubRow,
   TextBox,
+  Toggle,
 } from "@/components/ui/fluent";
-import { api, errorText, type PairingView, type StatusSnapshot } from "@/lib/api";
-import { availableDevices, deviceLabel, deviceState, myDevices, relationText, swapLabel, type MyDevice } from "@/lib/describe";
-import type { Push } from "@/lib/hooks";
+import { api, errorText, type Config, type PairingView, type PcSettings, type StatusSnapshot } from "@/lib/api";
+import { availableDevices, deviceLabel, deviceState, deviceStatusText, myDevices, relationText, swapLabel, type MyDevice } from "@/lib/describe";
+import { useConfig, type Push } from "@/lib/hooks";
 import { fmtDuration, fmtUs } from "@/lib/utils";
 
 export function Devices({ status, refresh, push }: { status: StatusSnapshot; refresh: () => void; push: Push }) {
@@ -117,7 +130,28 @@ function DeviceCard({ d, status, refresh, push, onForget }: { d: MyDevice; statu
           <span className="flex items-center gap-2 text-caption text-fg-2">
             <Dot tone={st.tone} pulse={st.pulse} />
             {d.connected && d.rtt_us !== null ? `Connected · ${fmtUs(d.rtt_us)}` : st.text}
+            {d.status?.battery != null && ` · battery ${d.status.battery}%`}
           </span>
+          {d.connected && d.switch_number !== null && (
+            <Button
+              size="compact"
+              onClick={run(() => api.switchTo(d.machine_id))}
+              title={status.switch_order.length > 1 ? `Shortcut: number ${d.switch_number}` : undefined}
+            >
+              <Ico icon={Cursor01Icon} size={14} /> Switch here
+            </Button>
+          )}
+          {d.wakeable && (
+            <Button
+              size="compact"
+              onClick={run(async () => {
+                await api.wakePc(d.machine_id);
+                push("info", `Wake-up sent to ${d.name}. It reconnects once it's awake.`);
+              })}
+            >
+              <Ico icon={PowerSocket01Icon} size={14} /> Wake
+            </Button>
+          )}
           <Menu
             trigger={
               <Button variant="subtle" size="icon" aria-label={`More options for ${d.name}`}>
@@ -157,6 +191,7 @@ function DeviceCard({ d, status, refresh, push, onForget }: { d: MyDevice; statu
           <SubRow title="Network round trip" description="Median over recent heartbeats">
             {d.rtt_us !== null ? fmtUs(d.rtt_us) : "measuring…"}
           </SubRow>
+          {deviceStatusText(d.status).length > 0 && <SubRow title="Battery and Wi-Fi">{deviceStatusText(d.status).join(" · ")}</SubRow>}
           <SubRow title="FlowKVM version">{d.version ?? "—"}</SubRow>
         </>
       )}
@@ -164,7 +199,63 @@ function DeviceCard({ d, status, refresh, push, onForget }: { d: MyDevice; statu
         <span className="font-mono text-caption selectable">{d.fingerprint}</span>
       </SubRow>
       <SubRow title="Paired">{d.paired_at ? new Date(d.paired_at * 1000).toLocaleDateString() : "—"}</SubRow>
+      {!isClient && d.relation === "controlled" && <PcTuning id={d.machine_id} refresh={refresh} push={push} />}
     </Expander>
+  );
+}
+
+const DEFAULT_PC: Omit<PcSettings, "machine_id"> = { pointer_speed: 1, scroll_speed: 1, invert_scroll: false, edge: null };
+
+/** Pointer, scroll and edge settings for one PC this one controls. */
+function PcTuning({ id, refresh, push }: { id: string; refresh: () => void; push: Push }) {
+  const { cfg, reload } = useConfig(push);
+  if (!cfg) return null;
+  // Several PCs' cards can be open: save on top of the latest settings, not this card's copy.
+  const update = (mutate: (c: Config) => void) =>
+    api
+      .config()
+      .then(async (fresh) => {
+        mutate(fresh);
+        await api.saveConfig(fresh);
+        await reload();
+        refresh();
+      })
+      .catch((e) => push("error", errorText(e)));
+  const pc = cfg.input.per_pc.find((p) => p.machine_id === id) ?? { machine_id: id, ...DEFAULT_PC };
+  const set = (patch: Partial<PcSettings>) =>
+    update((c) => {
+      const next = { ...pc, ...patch };
+      const rest = c.input.per_pc.filter((p) => p.machine_id !== id);
+      const isDefault = next.pointer_speed === 1 && next.scroll_speed === 1 && !next.invert_scroll && !next.edge;
+      c.input.per_pc = isDefault ? rest : [...rest, next];
+    });
+  const pct = (v: number) => Math.round(v * 100);
+  return (
+    <>
+      <SubRow title="Pointer speed on this PC">
+        <NumberBox value={pct(pc.pointer_speed)} min={20} max={500} suffix="%" onCommit={(v) => set({ pointer_speed: v / 100 })} />
+      </SubRow>
+      <SubRow title="Scroll speed on this PC">
+        <NumberBox value={pct(pc.scroll_speed)} min={20} max={1000} suffix="%" onCommit={(v) => set({ scroll_speed: v / 100 })} />
+      </SubRow>
+      <SubRow title="Reverse scrolling" description="Natural scrolling, like a touchpad">
+        <Toggle checked={pc.invert_scroll} onChange={(v) => set({ invert_scroll: v })} label="Reverse scrolling" />
+      </SubRow>
+      <SubRow title="To cross onto this PC">
+        <div className="flex items-center gap-2">
+          <Select
+            className="w-[150px]"
+            value={pc.edge ? "own" : "general"}
+            onChange={(v) => set({ edge: v === "own" ? { ...cfg.input.edge } : null })}
+            options={[
+              { value: "general", label: "Same as Settings" },
+              { value: "own", label: "Its own rule" },
+            ]}
+          />
+          {pc.edge && <EdgeRule value={pc.edge} onChange={(e) => set({ edge: e })} />}
+        </div>
+      </SubRow>
+    </>
   );
 }
 

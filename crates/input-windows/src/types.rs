@@ -88,6 +88,11 @@ pub struct VirtualEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClipboardContent {
     Text(String),
+    /// Text with formatting (an HTML fragment), as copied from a browser or Word.
+    Html {
+        text: String,
+        html: String,
+    },
     /// A picture as PNG, plus any text copied with it (spreadsheets put both on the clipboard).
     Image {
         png: Vec<u8>,

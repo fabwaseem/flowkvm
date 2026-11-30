@@ -712,8 +712,12 @@ async fn run_session<R, W>(
                     hub.diag.bytes_sent.add(bytes as u64);
                 }
                 Some(c) = ctl_rx.recv() => match c {
-                    Control::Clipboard(text) => {
-                        w.push(&Message::ClipboardUpdate(ClipboardUpdate { format: 1, data: text.into_bytes() }));
+                    Control::Clipboard(text, html) => {
+                        let c = match html {
+                            Some(h) if wlive.peer_can(flowkvm_protocol::caps::RICH_TEXT) => ClipboardUpdate::rich(&text, &h),
+                            _ => ClipboardUpdate::text(text),
+                        };
+                        w.push(&Message::ClipboardUpdate(c));
                         w.flush().await?;
                         hub.diag.clipboard_sent.inc();
                     }
@@ -788,8 +792,8 @@ async fn run_session<R, W>(
                 Message::ClipboardUpdate(c) => {
                     rctx.hub.diag.clipboard_received.inc();
                     if rctx.cfg.read().clipboard.enabled {
-                        if let Ok(text) = String::from_utf8(c.data) {
-                            rctx.clipboard.apply_remote(&*rctx.platform, text);
+                        if let Some((text, html)) = c.parts() {
+                            rctx.clipboard.apply_remote(&*rctx.platform, text, html);
                         }
                     }
                 }
@@ -896,7 +900,8 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
         caps: caps
             | flowkvm_protocol::caps::SWAP_ROLES
             | flowkvm_protocol::caps::DEVICE_STATUS
-            | flowkvm_protocol::caps::LOCK_SCREEN,
+            | flowkvm_protocol::caps::LOCK_SCREEN
+            | flowkvm_protocol::caps::RICH_TEXT,
         detail,
     }
 }
@@ -972,8 +977,8 @@ pub fn wire_message(o: &crate::router::OutMsg, protocol: u8, swap: bool) -> Opti
 }
 
 /// Host-side clipboard: local change → all clients.
-pub fn on_local_clipboard(ctx: &HostCtx, text: String) {
-    ctx.broadcast(Control::Clipboard(text));
+pub fn on_local_clipboard(ctx: &HostCtx, text: String, html: Option<String>) {
+    ctx.broadcast(Control::Clipboard(text, html));
 }
 
 #[cfg(test)]

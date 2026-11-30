@@ -1,5 +1,5 @@
 // Plain-language descriptions of engine state, shared by the shell, Home and Devices.
-import type { DeviceKind, NearbyView, StatusSnapshot } from "./api";
+import type { DeviceKind, DeviceStatus, NearbyView, StatusSnapshot } from "./api";
 
 export type Tone = "success" | "warning" | "danger" | "neutral";
 
@@ -22,6 +22,21 @@ export interface MyDevice {
   fingerprint: string;
   paired_at: number;
   nearby: NearbyView | null;
+  /** Battery and Wi-Fi signal it reported (0.7+). */
+  status: DeviceStatus | null;
+  /** Its number for the PC-switch shortcuts (1-based), when it can be switched to. */
+  switch_number: number | null;
+  /** Can be woken from sleep (Wake-on-LAN). */
+  wakeable: boolean;
+}
+
+/** "Battery 76% · charging", "Wi-Fi 80%": what a PC reported about itself. */
+export function deviceStatusText(d: DeviceStatus | null): string[] {
+  if (!d) return [];
+  const out: string[] = [];
+  if (d.battery !== null) out.push(`Battery ${d.battery}%${d.charging ? " · charging" : ""}`);
+  if (d.wifi !== null) out.push(`Wi-Fi signal ${d.wifi}%`);
+  return out;
 }
 
 /** Paired PCs merged with what discovery and live sessions know about them. */
@@ -46,6 +61,9 @@ export function myDevices(s: StatusSnapshot): MyDevice[] {
         fingerprint: p.fingerprint,
         paired_at: p.paired_at,
         nearby: n,
+        status: sess?.device ?? null,
+        switch_number: s.switch_order.indexOf(p.machine_id) >= 0 ? s.switch_order.indexOf(p.machine_id) + 1 : null,
+        wakeable: !sess && !n?.online && s.wakeable.includes(p.machine_id),
       } satisfies MyDevice;
     })
     .sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name));

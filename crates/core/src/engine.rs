@@ -902,6 +902,63 @@ impl Engine {
         }
     }
 
+    /// Send files or folders to connected PCs right away (they're saved in a folder there):
+    /// one PC (hex id) or all. Blocking (walks folders).
+    pub fn send_files(
+        &self,
+        paths: Vec<std::path::PathBuf>,
+        to: Option<&str>,
+    ) -> Result<(), String> {
+        let to = match to {
+            Some(h) => Some(flowkvm_security::unhex::<16>(h).ok_or("unknown PC")?),
+            None => None,
+        };
+        let n = self.inner.transfers.send_files(paths, to)?;
+        tracing::info!(pcs = n, "sending files");
+        Ok(())
+    }
+
+    /// Collect logs, settings (no keys), paired PCs (names and fingerprints only) and
+    /// connection statistics into a zip in `dir`, for a bug report. Returns its path.
+    pub fn diagnostics_bundle(&self, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        let st = self.status();
+        let peers: String = st
+            .peers
+            .iter()
+            .map(|p| {
+                format!(
+                    "{}  {:?}  {}  {}
+",
+                    p.name, p.role, p.fingerprint, p.machine_id
+                )
+            })
+            .collect();
+        let summary = format!(
+            "FlowKVM {}
+PC: {} ({})
+Role: {:?}
+State: {:?} {}
+Last error: {}
+Uptime: {} s
+",
+            st.app_version,
+            st.machine_name,
+            st.os,
+            st.role,
+            st.state,
+            st.detail,
+            st.last_error.clone().unwrap_or_default(),
+            st.uptime_secs
+        );
+        let texts = [
+            ("summary.txt", summary),
+            ("status.txt", format!("{st:#?}")),
+            ("diagnostics.txt", format!("{:#?}", self.diagnostics())),
+            ("paired-pcs.txt", peers),
+        ];
+        crate::bundle::write(self.inner.store.dir(), dir, &texts)
+    }
+
     /// Wake a sleeping paired PC (Wake-on-LAN).
     pub fn wake_pc(&self, machine_id_hex: &str) -> Result<(), String> {
         self.inner.wake.wake(machine_id_hex).map(|n| {
@@ -1808,22 +1865,26 @@ async fn schedule_clipboard(inner: Arc<Inner>) {
         };
         // Text (also the text copied with a picture) goes over the input session: small, and
         // understood by every FlowKVM version.
-        let text = match &content {
-            ClipboardContent::Text(t) => Some(t.clone()),
-            ClipboardContent::Image { text, .. } => text.clone(),
-            ClipboardContent::Files(_) => None,
+        let rich = i2.cfg.read().clipboard.rich_text;
+        let (text, html) = match &content {
+            ClipboardContent::Text(t) => (Some(t.clone()), None),
+            ClipboardContent::Html { text, html } => {
+                (Some(text.clone()), rich.then(|| html.clone()))
+            }
+            ClipboardContent::Image { text, .. } => (text.clone(), None),
+            ClipboardContent::Files(_) => (None, None),
         };
         if let Some(t) = text {
             let svc = i2.service.lock();
             match &*svc {
                 Some(Service::Host { ctx, .. }) => {
                     if let Some(t) = ctx.clipboard.accept_local_text(t) {
-                        crate::host::on_local_clipboard(ctx, t);
+                        crate::host::on_local_clipboard(ctx, t, html);
                     }
                 }
                 Some(Service::Client { ctx, .. }) => {
                     if let Some(t) = ctx.clipboard.accept_local_text(t) {
-                        ctx.send_control(Control::Clipboard(t));
+                        ctx.send_control(Control::Clipboard(t, html));
                     }
                 }
                 None => {}
@@ -1831,7 +1892,11 @@ async fn schedule_clipboard(inner: Arc<Inner>) {
         }
         // Pictures and files: second connection (peers 0.3+). Folder walking happens here,
         // outside the service lock.
-        if !matches!(content, ClipboardContent::Text(_)) && i2.transfers.link_count() > 0 {
+        let rich_kind = matches!(
+            content,
+            ClipboardContent::Image { .. } | ClipboardContent::Files(_)
+        );
+        if rich_kind && i2.transfers.link_count() > 0 {
             i2.transfers.share_local(content);
         }
     })

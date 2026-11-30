@@ -48,6 +48,7 @@ pub fn write_clipboard(content: ClipboardContent) -> MacResult<()> {
     let mut b = board()?;
     let r = match content {
         ClipboardContent::Text(t) => b.set_text(t),
+        ClipboardContent::Html { text, html } => b.set_html(html, Some(text)),
         ClipboardContent::Image { png, .. } => match decode_png(&png) {
             Some((width, height, rgba)) => b.set_image(arboard::ImageData {
                 width,

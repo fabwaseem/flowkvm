@@ -137,7 +137,7 @@ async fn emergency_hotkey_releases_client_input() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clipboard_roundtrip_without_echo() {
     let h = Harness::start(HarnessOptions::default()).await.unwrap();
-    crate::host::on_local_clipboard(&h.host, "from host".into());
+    crate::host::on_local_clipboard(&h.host, "from host".into(), None);
     wait_until("client clipboard", T, || {
         h.client.platform.clipboard_read(1000).as_deref() == Some("from host")
     })
@@ -155,7 +155,7 @@ async fn clipboard_roundtrip_without_echo() {
         .clipboard
         .local_changed(&*h.client.platform, 1000)
         .unwrap();
-    h.client.send_control(Control::Clipboard(t));
+    h.client.send_control(Control::Clipboard(t, None));
     wait_until("host clipboard", T, || {
         h.host.platform.clipboard_read(1000).as_deref() == Some("from laptop")
     })

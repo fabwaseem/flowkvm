@@ -435,6 +435,9 @@ impl Platform for FakePlatform {
     fn clipboard_write_content(&self, content: flowkvm_input_windows::ClipboardContent) {
         match content {
             flowkvm_input_windows::ClipboardContent::Text(t) => self.clipboard_write(t),
+            flowkvm_input_windows::ClipboardContent::Html { text, .. } => {
+                self.clipboard_write(text)
+            }
             other => *self.rich.lock() = Some(other),
         }
     }
