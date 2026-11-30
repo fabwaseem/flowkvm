@@ -56,6 +56,8 @@ export interface SessionView {
   peer_os: PeerOs;
   /** Why the peer can't do something (e.g. a missing macOS permission). */
   peer_detail: string;
+  /** Can swap host and client with this PC in one click (0.5+). */
+  can_swap: boolean;
 }
 
 export type PeerOs = "unknown" | "windows" | "macos" | "linux";
@@ -161,6 +163,8 @@ export interface StatusSnapshot {
   transfers: TransferView[];
   transfer_links: number;
   received_dir: string;
+  /** Paired PCs whose connection was ended on purpose and that are not back yet. */
+  disconnected_peers: string[];
 }
 
 /** A picture or set of files moving between PCs (crates/core/src/transfer.rs). */
@@ -248,6 +252,7 @@ export interface Config {
     lock_while_button_held: boolean;
     mouse_mode: "absolute" | "relative";
     ctrl_cmd_swap: "auto" | "always" | "never";
+    highlight_pointer: boolean;
   };
   clipboard: {
     enabled: boolean;
@@ -266,6 +271,7 @@ export interface Config {
   layout: {
     machines: { machine_id: string; x: number; y: number; monitors: MonitorInfo[] }[];
     disabled_edges: DisabledEdge[];
+    cross_gaps: boolean;
   };
 }
 
@@ -275,14 +281,31 @@ export interface DisabledEdge {
   side: Side;
 }
 
+export interface WorldRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface LayoutMachine {
   id: string;
   name: string;
   is_host: boolean;
   connected: boolean;
+  /** World position of the machine's own origin. */
   x: number;
   y: number;
   monitors: MonitorInfo[];
+  /** Each monitor's rectangle in the shared arrangement (same order as `monitors`). */
+  world: WorldRect[];
+  os: "windows" | "macos" | "linux" | null;
+}
+
+export interface ScreenPlacement {
+  monitor_id: string;
+  x: number;
+  y: number;
 }
 
 /** "Add a PC" download server (src-tauri/src/share.rs). */
@@ -343,11 +366,15 @@ export const api = {
   openPermissionSettings: (id: string) => invoke<boolean>("open_permission_settings", { id }),
   unpair: (machineId: string) => invoke<void>("unpair", { machineId }),
   disconnect: () => invoke<void>("disconnect"),
+  reverseConnection: () => invoke<void>("reverse_connection"),
   reconnect: () => invoke<void>("reconnect"),
   emergencyRelease: () => invoke<void>("emergency_release"),
-  layout: () => invoke<{ machines: LayoutMachine[]; disabled_edges: DisabledEdge[] }>("get_layout"),
-  saveLayout: (placements: { id: string; x: number; y: number }[], disabledEdges: DisabledEdge[]) =>
-    invoke<void>("save_layout", { placements, disabledEdges }),
+  layout: () => invoke<{ machines: LayoutMachine[]; disabled_edges: DisabledEdge[]; cross_gaps: boolean }>("get_layout"),
+  saveLayout: (
+    placements: { id: string; x: number; y: number; screens: ScreenPlacement[] }[],
+    disabledEdges: DisabledEdge[],
+    crossGaps: boolean,
+  ) => invoke<void>("save_layout", { placements, disabledEdges, crossGaps }),
   openConfigDir: () => invoke<void>("open_config_dir"),
   openReceivedDir: () => invoke<void>("open_received_dir"),
   shareStart: () => invoke<ShareState>("share_start"),

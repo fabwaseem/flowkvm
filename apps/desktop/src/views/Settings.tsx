@@ -84,6 +84,9 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
             ]}
           />
         </SettingsCard>
+        <SettingsCard icon={Mouse01Icon} title="Highlight the pointer" description="A brief ring shows where the pointer is when it arrives on this PC from another one">
+          <Toggle checked={cfg.input.highlight_pointer} onChange={(v) => update((c) => (c.input.highlight_pointer = v))} label="Highlight the pointer" />
+        </SettingsCard>
         <Expander icon={Mouse01Icon} title="Screen edge switching" description="When the pointer crosses to another PC">
           <SubRow title="Don't switch while a mouse button is held" description="Stops drags and window moves from crossing over by accident">
             <Toggle checked={cfg.input.lock_while_button_held} onChange={(v) => update((c) => (c.input.lock_while_button_held = v))} label="Lock while button held" />

@@ -260,6 +260,8 @@ pub mod caps {
     pub const CLIPBOARD_RICH: u32 = 8;
     /// Can match Caps/Num/Scroll lock state on request.
     pub const LOCK_SYNC: u32 = 16;
+    /// Understands [`crate::Message::SwapRoles`] (reverse the connection in one click).
+    pub const SWAP_ROLES: u32 = 32;
 }
 
 /// Sent once by each side after a protocol 2 handshake.
@@ -382,6 +384,8 @@ pub enum Message {
     ScreenTopology(Vec<MonitorInfo>),
     ClipboardUpdate(ClipboardUpdate),
     ReleaseAll,
+    /// Swap host and client (see [`crate::MessageType::SwapRoles`]).
+    SwapRoles,
     Disconnect(DisconnectReason),
     Error(ErrorMsg),
     ClipOffer(ClipOffer),
@@ -432,6 +436,7 @@ impl Message {
             Message::ScreenTopology(_) => T::ScreenTopology,
             Message::ClipboardUpdate(_) => T::ClipboardUpdate,
             Message::ReleaseAll => T::ReleaseAll,
+            Message::SwapRoles => T::SwapRoles,
             Message::Disconnect(_) => T::Disconnect,
             Message::Error(_) => T::Error,
             Message::ClipOffer(_) => T::ClipOffer,
@@ -473,7 +478,7 @@ impl Message {
             Message::Key(k) => Message::KeyV1(LegacyKey::from_key(&k)?),
             Message::StateSnapshot(s) => Message::StateSnapshotV1(s.to_legacy()),
             Message::MouseWheel(w) => Message::MouseWheelV1(w),
-            Message::LockState(_) | Message::PeerInfo(_) => return None,
+            Message::LockState(_) | Message::PeerInfo(_) | Message::SwapRoles => return None,
             m => m,
         })
     }
@@ -578,7 +583,7 @@ impl Message {
                 let n = c.data.len().min(MAX_CLIPBOARD_BYTES);
                 w.bytes32(&c.data[..n]);
             }
-            Message::ReleaseAll => {}
+            Message::ReleaseAll | Message::SwapRoles => {}
             Message::Disconnect(r) => w.u8(*r as u8),
             Message::Error(e) => {
                 w.u16(e.code);
@@ -804,6 +809,7 @@ impl Message {
                 })
             }
             MessageType::ReleaseAll => Message::ReleaseAll,
+            MessageType::SwapRoles => Message::SwapRoles,
             MessageType::Disconnect => Message::Disconnect(DisconnectReason::from_u8(r.u8()?)),
             MessageType::Error => Message::Error(ErrorMsg {
                 code: r.u16()?,

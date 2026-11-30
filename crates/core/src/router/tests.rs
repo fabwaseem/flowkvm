@@ -142,14 +142,15 @@ fn edge_enters_remote_parks_cursor_and_sends_entry_position() {
             y: 600
         }))]
     );
-    assert_eq!(
-        f.events.try_recv().unwrap(),
+    match f.events.try_recv().unwrap() {
         RouterEvent::Switched {
             from: 0,
             to: 1,
-            reason: SwitchReason::Edge
-        }
-    );
+            reason: SwitchReason::Edge,
+            at,
+        } => assert_eq!(at, f.r.remote_pos()),
+        e => panic!("{e:?}"),
+    }
 }
 
 #[test]

@@ -208,6 +208,24 @@ impl Store {
         Ok(removed)
     }
 
+    /// Change a peer's role (after host and client swapped). Returns whether it changed.
+    pub fn set_peer_role(&self, machine_id: &[u8; 16], role: Role) -> Result<bool, StoreError> {
+        let changed = {
+            let mut peers = self.peers.write();
+            match peers.iter_mut().find(|p| &p.machine_id == machine_id) {
+                Some(p) if p.role != role => {
+                    p.role = role;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            self.save_peers()?;
+        }
+        Ok(changed)
+    }
+
     pub fn update_peer_name(&self, machine_id: &[u8; 16], name: &str) {
         let changed = {
             let mut peers = self.peers.write();

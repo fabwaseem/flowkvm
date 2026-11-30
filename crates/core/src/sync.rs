@@ -13,6 +13,8 @@ pub enum Control {
     /// Client: acknowledge a heartbeat carrying this timestamp.
     Ack(u64),
     Disconnect(DisconnectReason),
+    /// Ask the peer to swap host and client with this PC.
+    SwapRoles,
 }
 
 /// Prevents clipboard ping-pong: text we just received from the peer (or just sent) is not

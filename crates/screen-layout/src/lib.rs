@@ -130,6 +130,7 @@ impl MachineScreens {
 
 /// Tuning for transitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LayoutOptions {
     /// Pixels near each corner of a monitor edge where no transition fires.
     pub corner_dead_zone: i32,
@@ -137,6 +138,9 @@ pub struct LayoutOptions {
     pub adjacency_tolerance: i32,
     /// How far inside the entry edge the cursor is placed after a transition.
     pub entry_inset: i32,
+    /// Also cross to a screen that lines up across a gap (the nearest one in that direction),
+    /// not only to screens whose edges touch.
+    pub cross_gaps: bool,
 }
 
 impl Default for LayoutOptions {
@@ -145,6 +149,7 @@ impl Default for LayoutOptions {
             corner_dead_zone: 0,
             adjacency_tolerance: 8,
             entry_inset: 1,
+            cross_gaps: false,
         }
     }
 }
@@ -165,6 +170,9 @@ pub struct Transition {
     /// Entry point in the target machine's local coordinates.
     pub x: i32,
     pub y: i32,
+    /// The same point in world coordinates.
+    pub wx: i32,
+    pub wy: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,20 +181,48 @@ pub enum MoveOutcome {
     Transition(Transition),
 }
 
+/// [`Layout::move_remote_world`] result: the new position in local and world coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldMove {
+    Moved { x: i32, y: i32, wx: i32, wy: i32 },
+    Transition(Transition),
+}
+
 /// The complete arrangement used by the router.
+///
+/// Each monitor has a rectangle in world space. By default it is the monitor's local rectangle
+/// moved by its machine's offset; [`Layout::place_monitor`] can put a monitor anywhere and at
+/// another size (screens of a remote PC arranged one by one, at a common scale). The cursor of
+/// a remote machine is tracked in world coordinates and converted to that machine's local
+/// coordinates per monitor, so different scales never lose motion to rounding.
 #[derive(Debug, Clone, Default)]
 pub struct Layout {
     machines: Vec<MachineScreens>,
+    placed: Vec<Vec<Option<Rect>>>,
     disabled: Vec<(MachineIdx, usize, Side)>,
     pub options: LayoutOptions,
 }
 
 impl Layout {
     pub fn new(machines: Vec<MachineScreens>, options: LayoutOptions) -> Self {
+        let placed = machines
+            .iter()
+            .map(|m| vec![None; m.monitors.len()])
+            .collect();
         Self {
             machines,
+            placed,
             disabled: Vec::new(),
             options,
+        }
+    }
+
+    /// Place monitor `mon` of machine `m` at `world` (position and size in world units).
+    pub fn place_monitor(&mut self, m: MachineIdx, mon: usize, world: Rect) {
+        if let Some(slot) = self.placed.get_mut(m as usize).and_then(|v| v.get_mut(mon)) {
+            if world.w > 0 && world.h > 0 {
+                *slot = Some(world);
+            }
         }
     }
 
@@ -211,8 +247,46 @@ impl Layout {
     }
 
     pub fn world_rect(&self, m: MachineIdx, mon: usize) -> Rect {
+        if let Some(Some(r)) = self.placed.get(m as usize).and_then(|v| v.get(mon)) {
+            return *r;
+        }
         let ms = &self.machines[m as usize];
         ms.monitors[mon].rect.offset(ms.offset.0, ms.offset.1)
+    }
+
+    /// Bounding box of everything placed (world).
+    pub fn world_bounds(&self) -> Option<Rect> {
+        (0..self.machines.len())
+            .flat_map(|m| (0..self.machines[m].monitors.len()).map(move |i| (m as MachineIdx, i)))
+            .map(|(m, i)| self.world_rect(m, i))
+            .reduce(|a, b| a.union(&b))
+    }
+
+    /// World → local coordinates on one monitor (clamped to it).
+    pub fn to_local(&self, m: MachineIdx, mon: usize, wx: i32, wy: i32) -> (i32, i32) {
+        let l = self.machines[m as usize].monitors[mon].rect;
+        let w = self.world_rect(m, mon);
+        l.clamp(
+            scale_coord(wx, w.x, w.w, l.x, l.w),
+            scale_coord(wy, w.y, w.h, l.y, l.h),
+        )
+    }
+
+    /// Local → world coordinates on one monitor.
+    pub fn to_world(&self, m: MachineIdx, mon: usize, x: i32, y: i32) -> (i32, i32) {
+        let l = self.machines[m as usize].monitors[mon].rect;
+        let w = self.world_rect(m, mon);
+        (
+            scale_coord(x, l.x, l.w, w.x, w.w),
+            scale_coord(y, l.y, l.h, w.y, w.h),
+        )
+    }
+
+    /// World position of a local point of machine `m` (nearest monitor).
+    pub fn world_of_local(&self, m: MachineIdx, x: i32, y: i32) -> Option<(i32, i32)> {
+        let mon = self.nearest_monitor(m, x, y)?;
+        let (cx, cy) = self.machines[m as usize].monitors[mon].rect.clamp(x, y);
+        Some(self.to_world(m, mon, cx, cy))
     }
 
     /// Monitor of machine `m` containing local point (x, y).
@@ -228,6 +302,12 @@ impl Layout {
     pub fn nearest_monitor(&self, m: MachineIdx, x: i32, y: i32) -> Option<usize> {
         let ms = self.machines.get(m as usize)?;
         (0..ms.monitors.len()).min_by_key(|&i| ms.monitors[i].rect.distance_sq(x, y))
+    }
+
+    /// Monitor of machine `m` nearest to world point (x, y).
+    fn nearest_world_monitor(&self, m: MachineIdx, x: i32, y: i32) -> Option<usize> {
+        let ms = self.machines.get(m as usize)?;
+        (0..ms.monitors.len()).min_by_key(|&i| self.world_rect(m, i).distance_sq(x, y))
     }
 
     /// Clamp a local point to the nearest monitor of `m`.
@@ -262,8 +342,33 @@ impl Layout {
         along < lo + dz || along >= hi - dz
     }
 
+    fn entry(&self, ti: MachineIdx, tmi: usize, side: Side, along: i32) -> Transition {
+        let t = self.world_rect(ti, tmi);
+        let inset = self.options.entry_inset.max(0);
+        let (wx, wy) = match side {
+            Side::Right => (t.x + inset, along),
+            Side::Left => (t.right() - 1 - inset, along),
+            Side::Bottom => (along, t.y + inset),
+            Side::Top => (along, t.bottom() - 1 - inset),
+        };
+        let (wx, wy) = t.clamp(wx, wy);
+        let (x, y) = self.to_local(ti, tmi, wx, wy);
+        Transition {
+            to_machine: ti,
+            to_monitor: tmi,
+            x,
+            y,
+            wx,
+            wy,
+        }
+    }
+
     /// Find what lies across `side` of monitor `mon` of machine `m` at world coordinate `along`
     /// (y for left/right, x for top/bottom). Returns the target in its local coordinates.
+    ///
+    /// Targets are other machines' monitors and, for a remote machine, its own other monitors
+    /// (they may be arranged apart from each other). The host's own monitors are left to the
+    /// operating system.
     pub fn link_at(&self, m: MachineIdx, mon: usize, side: Side, along: i32) -> Option<Transition> {
         if self.is_disabled(m, mon, side) {
             return None;
@@ -273,32 +378,15 @@ impl Layout {
             return None;
         }
         let tol = self.options.adjacency_tolerance.max(0);
-        let inset = self.options.entry_inset.max(0);
+        // Nearest monitor across this edge whose span contains `along`.
+        let mut best: Option<(i32, MachineIdx, usize)> = None;
         for (ti, tm) in self.machines.iter().enumerate() {
             let ti = ti as MachineIdx;
-            if ti == m {
-                continue;
-            }
-            for (tmi, tmon) in tm.monitors.iter().enumerate() {
-                if self.is_disabled(ti, tmi, side.opposite()) {
+            for tmi in 0..tm.monitors.len() {
+                if ti == m && tmi == mon {
                     continue;
                 }
-                let t = tmon.rect.offset(tm.offset.0, tm.offset.1);
-                let touching = match side {
-                    Side::Right => (t.x - src.right()).abs() <= tol,
-                    Side::Left => (src.x - t.right()).abs() <= tol,
-                    Side::Bottom => (t.y - src.bottom()).abs() <= tol,
-                    Side::Top => (src.y - t.bottom()).abs() <= tol,
-                };
-                if !touching {
-                    continue;
-                }
-                let (wx, wy) = match side {
-                    Side::Right => (t.x + inset, along),
-                    Side::Left => (t.right() - 1 - inset, along),
-                    Side::Bottom => (along, t.y + inset),
-                    Side::Top => (along, t.bottom() - 1 - inset),
-                };
+                let t = self.world_rect(ti, tmi);
                 let within = match side {
                     Side::Left | Side::Right => along >= t.y && along < t.bottom(),
                     Side::Top | Side::Bottom => along >= t.x && along < t.right(),
@@ -306,16 +394,32 @@ impl Layout {
                 if !within {
                     continue;
                 }
-                let (cx, cy) = t.clamp(wx, wy);
-                return Some(Transition {
-                    to_machine: ti,
-                    to_monitor: tmi,
-                    x: cx - tm.offset.0,
-                    y: cy - tm.offset.1,
-                });
+                // Signed gap between the two edges (negative: they overlap slightly).
+                let gap = match side {
+                    Side::Right => t.x - src.right(),
+                    Side::Left => src.x - t.right(),
+                    Side::Bottom => t.y - src.bottom(),
+                    Side::Top => src.y - t.bottom(),
+                };
+                if gap < -tol {
+                    continue; // behind or overlapping this edge
+                }
+                if gap > tol && !self.options.cross_gaps {
+                    continue;
+                }
+                if best.is_none_or(|(g, _, _)| gap < g) {
+                    best = Some((gap, ti, tmi));
+                }
             }
         }
-        None
+        let (_, ti, tmi) = best?;
+        if ti == m && m == HOST {
+            return None; // the host's own screen is nearer: the OS handles that
+        }
+        if self.is_disabled(ti, tmi, side.opposite()) {
+            return None;
+        }
+        Some(self.entry(ti, tmi, side, along))
     }
 
     /// Host-local edge check. Windows clamps the real cursor, so a transition fires when `pt`
@@ -327,8 +431,7 @@ impl Layout {
         pt: (i32, i32),
     ) -> Option<Transition> {
         let mon = self.monitor_at(m, pt.0, pt.1)?;
-        let ms = &self.machines[m as usize];
-        let r = ms.monitors[mon].rect;
+        let r = self.machines[m as usize].monitors[mon].rect;
         let (x, y) = pt;
         for side in Side::ALL {
             let (on_edge, toward, beyond) = match side {
@@ -340,13 +443,14 @@ impl Layout {
             if !on_edge || !toward {
                 continue;
             }
-            // Another local monitor continues past this edge: Windows will move there itself.
+            // Another local monitor continues past this edge: the OS will move there itself.
             if self.monitor_at(m, beyond.0, beyond.1).is_some() {
                 continue;
             }
+            let (wx, wy) = self.to_world(m, mon, x, y);
             let along = match side {
-                Side::Left | Side::Right => y + ms.offset.1,
-                Side::Top | Side::Bottom => x + ms.offset.0,
+                Side::Left | Side::Right => wy,
+                Side::Top | Side::Bottom => wx,
             };
             if let Some(t) = self.link_at(m, mon, side, along) {
                 return Some(t);
@@ -355,67 +459,95 @@ impl Layout {
         None
     }
 
-    /// Advance the (unclamped) cursor model of machine `m` by a delta. Motion is applied per
-    /// axis (x first) so that diagonal motion along an edge behaves predictably.
+    /// Advance the cursor of machine `m` (local coordinates) by a world-space delta.
     pub fn move_remote(&self, m: MachineIdx, pos: (i32, i32), delta: (i32, i32)) -> MoveOutcome {
-        let mut p = self.clamp_to_machine(m, pos.0, pos.1);
+        let Some(w) = self.world_of_local(m, pos.0, pos.1) else {
+            return MoveOutcome::Moved { x: pos.0, y: pos.1 };
+        };
+        match self.move_remote_world(m, w, delta) {
+            WorldMove::Moved { x, y, .. } => MoveOutcome::Moved { x, y },
+            WorldMove::Transition(t) => MoveOutcome::Transition(t),
+        }
+    }
+
+    /// Advance the cursor of machine `m`, tracked in world coordinates, by a delta. Motion is
+    /// applied per axis (x first) so that diagonal motion along an edge behaves predictably.
+    pub fn move_remote_world(
+        &self,
+        m: MachineIdx,
+        pos: (i32, i32),
+        delta: (i32, i32),
+    ) -> WorldMove {
+        let Some(mut mon) = self.nearest_world_monitor(m, pos.0, pos.1) else {
+            return WorldMove::Moved {
+                x: pos.0,
+                y: pos.1,
+                wx: pos.0,
+                wy: pos.1,
+            };
+        };
+        let mut p = self.world_rect(m, mon).clamp(pos.0, pos.1);
         for axis in 0..2 {
             let d = if axis == 0 { delta.0 } else { delta.1 };
             if d == 0 {
                 continue;
             }
-            match self.step_axis(m, p, d, axis == 0) {
-                Ok(np) => p = np,
-                Err(t) => return MoveOutcome::Transition(t),
+            match self.step_axis(m, mon, p, d, axis == 0) {
+                Ok((np, nm)) => {
+                    p = np;
+                    mon = nm;
+                }
+                Err(t) => return WorldMove::Transition(t),
             }
         }
-        MoveOutcome::Moved { x: p.0, y: p.1 }
+        let (x, y) = self.to_local(m, mon, p.0, p.1);
+        WorldMove::Moved {
+            x,
+            y,
+            wx: p.0,
+            wy: p.1,
+        }
     }
 
     fn step_axis(
         &self,
         m: MachineIdx,
+        mon: usize,
         p: (i32, i32),
         d: i32,
         horizontal: bool,
-    ) -> Result<(i32, i32), Transition> {
+    ) -> Result<((i32, i32), usize), Transition> {
+        let r = self.world_rect(m, mon);
         let q = if horizontal {
             (p.0.saturating_add(d), p.1)
         } else {
             (p.0, p.1.saturating_add(d))
         };
-        if self.monitor_at(m, q.0, q.1).is_some() {
-            return Ok(q);
+        if r.contains(q.0, q.1) {
+            return Ok((q, mon));
         }
-        let Some(mon) = self.monitor_at(m, p.0, p.1) else {
-            return Ok(self.clamp_to_machine(m, q.0, q.1));
-        };
-        let ms = &self.machines[m as usize];
-        let r = ms.monitors[mon].rect;
         let side = match (horizontal, d > 0) {
             (true, true) => Side::Right,
             (true, false) => Side::Left,
             (false, true) => Side::Bottom,
             (false, false) => Side::Top,
         };
-        let along = if horizontal {
-            p.1 + ms.offset.1
-        } else {
-            p.0 + ms.offset.0
-        };
-        // Only a crossing of the monitor's own boundary can transition.
-        let crosses = match side {
-            Side::Right => q.0 >= r.right(),
-            Side::Left => q.0 < r.x,
-            Side::Bottom => q.1 >= r.bottom(),
-            Side::Top => q.1 < r.y,
-        };
-        if crosses {
-            if let Some(t) = self.link_at(m, mon, side, along) {
-                return Err(t);
+        let along = if horizontal { p.1 } else { p.0 };
+        if let Some(t) = self.link_at(m, mon, side, along) {
+            if t.to_machine == m {
+                // Onto another screen of the same machine: keep the rest of the motion.
+                let tr = self.world_rect(m, t.to_monitor);
+                let np = match side {
+                    Side::Right => (tr.x + (q.0 - r.right()), along),
+                    Side::Left => (tr.right() - 1 - (r.x - 1 - q.0), along),
+                    Side::Bottom => (along, tr.y + (q.1 - r.bottom())),
+                    Side::Top => (along, tr.bottom() - 1 - (r.y - 1 - q.1)),
+                };
+                return Ok((tr.clamp(np.0, np.1), t.to_monitor));
             }
+            return Err(t);
         }
-        Ok(r.clamp(q.0, q.1))
+        Ok((r.clamp(q.0, q.1), mon))
     }
 
     /// Default world offset for a machine that has no saved placement: to the right of
@@ -438,6 +570,14 @@ impl Layout {
         let top = screens.primary().map(|p| p.rect.y).unwrap_or(b.y);
         (world_right - b.x, host_top - top)
     }
+}
+
+/// Map `v` from the span (from0, from_len) to the span (to0, to_len), rounding down.
+fn scale_coord(v: i32, from0: i32, from_len: i32, to0: i32, to_len: i32) -> i32 {
+    if from_len == to_len || from_len <= 0 {
+        return to0 + (v - from0);
+    }
+    to0 + ((v - from0) as i64 * to_len as i64).div_euclid(from_len as i64) as i32
 }
 
 #[cfg(test)]

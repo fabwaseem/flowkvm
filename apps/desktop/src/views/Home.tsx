@@ -1,4 +1,4 @@
-import { ArrowRight01Icon, Copy01Icon, Mouse01Icon, PlusSignIcon, Wifi01Icon } from "@hugeicons/core-free-icons";
+import { ArrowDataTransferHorizontalIcon, ArrowRight01Icon, Copy01Icon, Mouse01Icon, PlusSignIcon, Wifi01Icon } from "@hugeicons/core-free-icons";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { useAddPc } from "@/components/AddPc";
 import { NearbyList } from "@/components/NearbyList";
@@ -6,7 +6,7 @@ import { PermissionsCard } from "@/components/Permissions";
 import { Button, Dot, Ico, SectionTitle, SettingsCard, Stack, Toggle } from "@/components/ui/fluent";
 import type { View } from "@/App";
 import { api, errorText, type DeviceKind, type StatusSnapshot } from "@/lib/api";
-import { availableDevices, headline, myDevices, type MyDevice } from "@/lib/describe";
+import { availableDevices, deviceState, headline, myDevices, swapLabel, type MyDevice } from "@/lib/describe";
 import { useConfig, type Push } from "@/lib/hooks";
 import { cn, fmtUs } from "@/lib/utils";
 
@@ -95,7 +95,7 @@ export function Home({
           <SectionTitle action={<Button variant="subtle" size="compact" onClick={() => onNavigate("devices")}>Manage</Button>}>Your PCs</SectionTitle>
           <Stack>
             {devices.map((d) => (
-              <DeviceRow key={d.machine_id} d={d} />
+              <DeviceRow key={d.machine_id} d={d} push={push} refresh={refresh} />
             ))}
           </Stack>
         </>
@@ -109,7 +109,17 @@ export function Home({
   );
 }
 
-function DeviceRow({ d }: { d: MyDevice }) {
+function DeviceRow({ d, push, refresh }: { d: MyDevice; push: Push; refresh: () => void }) {
+  const st = deviceState(d);
+  const swap = async () => {
+    try {
+      await api.reverseConnection();
+      push("info", "Swapping… both PCs reconnect in a moment.");
+      refresh();
+    } catch (e) {
+      push("error", errorText(e));
+    }
+  };
   return (
     <SettingsCard
       icon={<DeviceGlyph kind={d.device} size={22} active={d.connected} offline={!d.online} />}
@@ -119,17 +129,24 @@ function DeviceRow({ d }: { d: MyDevice }) {
           ? d.relation === "controlled"
             ? "Connected · uses this PC's keyboard and mouse"
             : "Connected · its keyboard and mouse control this PC"
-          : d.online
-            ? "Online · connecting…"
-            : "Offline · connects automatically when FlowKVM opens there"
+          : d.disconnected
+            ? "Disconnected · reconnect from either PC's Devices page"
+            : d.online
+              ? "Online · connecting…"
+              : "Offline · connects automatically when FlowKVM opens there"
       }
     >
+      {d.connected && d.can_swap && (
+        <Button size="compact" onClick={swap} title={swapLabel(d)}>
+          <Ico icon={ArrowDataTransferHorizontalIcon} size={16} /> Swap
+        </Button>
+      )}
       {d.connected && d.rtt_us !== null && (
         <span className="text-caption text-fg-2 tabular" title="Network round trip (median)">
           {fmtUs(d.rtt_us)}
         </span>
       )}
-      <Dot tone={d.connected ? "success" : d.online ? "warning" : "neutral"} pulse={!d.connected && d.online} />
+      <Dot tone={st.tone} pulse={st.pulse} />
     </SettingsCard>
   );
 }

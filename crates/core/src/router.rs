@@ -11,7 +11,7 @@ use flowkvm_protocol::{
     InputEvent, KeyCode, KeyEvent, Message, MouseButtonEvent, MouseMove, MouseWheel, MoveMode,
     StateSnapshot,
 };
-use flowkvm_screen_layout::{Layout, MachineIdx, MoveOutcome, Transition, HOST};
+use flowkvm_screen_layout::{Layout, MachineIdx, Transition, WorldMove, HOST};
 use flowkvm_state::{OwnershipTracker, LOCAL_OWNER};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 use std::sync::Arc;
@@ -107,6 +107,8 @@ pub enum RouterEvent {
         from: MachineIdx,
         to: MachineIdx,
         reason: SwitchReason,
+        /// Where the pointer is now, in the new owner's local coordinates.
+        at: (i32, i32),
     },
 }
 
@@ -144,6 +146,8 @@ pub struct Router<IO: RouterIo> {
     targets: Vec<Option<(u64, TargetTx)>>,
     owner: MachineIdx,
     remote_pos: (i32, i32),
+    /// The remote cursor in world coordinates (what motion is applied to).
+    remote_world: (i32, i32),
     park: (i32, i32),
     last_local: (i32, i32),
     last_switch: Option<Instant>,
@@ -171,6 +175,7 @@ impl<IO: RouterIo> Router<IO> {
             targets: (0..MAX_TARGETS).map(|_| None).collect(),
             owner: LOCAL_OWNER,
             remote_pos: (0, 0),
+            remote_world: (0, 0),
             park: (0, 0),
             last_local: (0, 0),
             last_switch: None,
@@ -224,7 +229,17 @@ impl<IO: RouterIo> Router<IO> {
         self.shared.owner.store(to, Relaxed);
         self.shared.switches.inc();
         if let Some(tx) = &self.events {
-            let _ = tx.send(RouterEvent::Switched { from, to, reason });
+            let at = if to == LOCAL_OWNER {
+                self.last_local
+            } else {
+                self.remote_pos
+            };
+            let _ = tx.send(RouterEvent::Switched {
+                from,
+                to,
+                reason,
+                at,
+            });
         }
     }
 
@@ -236,6 +251,7 @@ impl<IO: RouterIo> Router<IO> {
         }
         self.owner = t.to_machine;
         self.remote_pos = (t.x, t.y);
+        self.remote_world = (t.wx, t.wy);
         self.last_switch = Some(now);
         // Entry position is always absolute so the client cursor lands exactly on the edge.
         let ok = self.send(
@@ -377,11 +393,17 @@ impl<IO: RouterIo> Router<IO> {
         }
         match self
             .layout
-            .move_remote(self.owner, self.remote_pos, (dx, dy))
+            .move_remote_world(self.owner, self.remote_world, (dx, dy))
         {
-            MoveOutcome::Moved { x: nx, y: ny } => {
+            WorldMove::Moved {
+                x: nx,
+                y: ny,
+                wx,
+                wy,
+            } => {
+                self.remote_world = (wx, wy);
                 if (nx, ny) == self.remote_pos && self.opts.mouse_mode == MoveMode::Absolute {
-                    return true; // pinned against a wall: nothing to send
+                    return true; // pinned against a wall, or a sub-pixel step: nothing to send
                 }
                 self.remote_pos = (nx, ny);
                 let mv = match self.opts.mouse_mode {
@@ -402,7 +424,7 @@ impl<IO: RouterIo> Router<IO> {
                     self.shared.dropped_moves.inc();
                 }
             }
-            MoveOutcome::Transition(t) => {
+            WorldMove::Transition(t) => {
                 if button_lock || self.in_cooldown(now) {
                     return true;
                 }
@@ -496,6 +518,13 @@ impl<IO: RouterIo> Router<IO> {
                             self.remote_pos.0,
                             self.remote_pos.1,
                         );
+                        if let Some(w) = self.layout.world_of_local(
+                            self.owner,
+                            self.remote_pos.0,
+                            self.remote_pos.1,
+                        ) {
+                            self.remote_world = w;
+                        }
                         if let Some(p) = self.layout.primary_center(HOST) {
                             self.park = p;
                             self.io.set_cursor(p.0, p.1);
