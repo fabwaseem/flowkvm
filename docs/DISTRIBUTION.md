@@ -26,7 +26,7 @@ code is not.
 | Secret | What it is |
 |---|---|
 | `SOURCE_TOKEN` | [Fine-grained token](https://github.com/settings/personal-access-tokens/new): *Repository access* only `fabwaseem/flowkvm-src`, *Contents: Read-only* |
-| `TAURI_SIGNING_PRIVATE_KEY` | Contents of `%USERPROFILE%\.taurilowkvm.key` (signs updates; installed copies only accept updates signed with it) |
+| `TAURI_SIGNING_PRIVATE_KEY` | Contents of `%USERPROFILE%\.tauri\flowkvm.key` (signs updates; installed copies only accept updates signed with it) |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Its password |
 | `WINGET_TOKEN`, `CHOCO_API_KEY` | As below (optional channels) |
 | `APPLE_*` | macOS signing, as below (optional) |
