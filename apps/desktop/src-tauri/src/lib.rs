@@ -288,18 +288,69 @@ fn apply_backdrop(app: &AppHandle) -> bool {
 
 /// The engine could not start: show why, then quit.
 fn startup_failed(app: &AppHandle, error: &str) {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-    eprintln!("FlowKVM could not start: {error}");
-    let home = flowkvm_core::config::default_home();
-    let app2 = app.clone();
-    app.dialog()
-        .message(format!(
-            "FlowKVM could not start.\n\n{error}\n\nData folder: {}",
-            home.display()
-        ))
-        .title("FlowKVM")
-        .kind(MessageDialogKind::Error)
-        .show(move |_| app2.exit(1));
+    let message = format!(
+        "{error}\n\nData folder: {}",
+        flowkvm_core::config::default_home().display()
+    );
+    eprintln!("FlowKVM could not start: {message}");
+    let app = app.clone();
+    // The system's own alert, shown from a helper process so the event loop keeps running;
+    // the message travels as an argument or environment variable, never inside a script.
+    std::thread::spawn(move || {
+        native_alert("FlowKVM could not start", &message);
+        app.exit(1);
+    });
+}
+
+fn native_alert(title: &str, message: &str) {
+    use std::process::Command;
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("osascript")
+        .args([
+            "-e",
+            "on run argv",
+            "-e",
+            "display alert (item 1 of argv) message (item 2 of argv) as critical",
+            "-e",
+            "end run",
+            title,
+            message,
+        ])
+        .status();
+    #[cfg(target_os = "linux")]
+    {
+        let zenity = Command::new("zenity")
+            .args([
+                "--error",
+                "--no-markup",
+                "--title",
+                title,
+                "--text",
+                message,
+            ])
+            .status();
+        if zenity.is_err() {
+            let _ = Command::new("kdialog")
+                .args(["--title", title, "--error", message])
+                .status();
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Add-Type -AssemblyName PresentationFramework; \
+                 [System.Windows.MessageBox]::Show($env:FLOWKVM_MSG, $env:FLOWKVM_TITLE, 'OK', 'Error') | Out-Null",
+            ])
+            .env("FLOWKVM_MSG", message)
+            .env("FLOWKVM_TITLE", title)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
 }
 
 fn show_main(app: &AppHandle) {
@@ -345,7 +396,6 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
