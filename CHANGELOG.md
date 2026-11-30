@@ -6,6 +6,34 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
+### Added
+- **Arrange each screen on its own.** In Screen layout, drag one screen of another PC to put it
+  anywhere (for example a Mac's two screens on both sides of this PC), or drag the PC's name to
+  move all its screens. The pointer moves between that PC's screens the way they are arranged.
+- Screens are shown and crossed in real pixels, so a Mac's Retina screen has its true size next
+  to a Windows screen and the pointer keeps the same speed on every screen.
+- **Reach screens across gaps** (Screen layout): moving off an edge also reaches the nearest
+  screen that lines up with it further away, such as a laptop below two monitors that only
+  touches one of them.
+- **Pointer highlight**: a brief ring shows where the pointer is when it arrives on a PC
+  (Settings → Keyboard and mouse → Highlight the pointer).
+- **Swap** (Home, or the PC's menu in Devices): reverse who controls whom in one click. Both PCs
+  switch roles and reconnect; the pairing stays. Needs 0.5 on both PCs.
+
+### Changed
+- Lower and steadier latency over Wi-Fi: FlowKVM's packets are marked as interactive (sent from
+  Wi-Fi's priority queue), a PC being controlled keeps its Wi-Fi radio awake while in use, and
+  after a network hiccup the pointer jumps to where it should be instead of replaying old moves.
+
+### Fixed
+- With a Mac sharing its keyboard and mouse, the pointer could bounce straight back from the
+  other PC. The Mac now reads mouse movement directly while another PC has control.
+- After a disconnect on one PC, the other no longer shows "Connecting…" forever; it shows
+  "Disconnected". Disconnecting on the PC that shares its keyboard also keeps the other one
+  disconnected instead of reconnecting at once.
+
 ## [0.4.1] - 2026-11-30
 
 ### Fixed

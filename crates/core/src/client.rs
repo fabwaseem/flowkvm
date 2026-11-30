@@ -366,13 +366,37 @@ pub async fn run_session<R, W>(
     let hub = ctx.hub.clone();
     let my_info = crate::host::local_peer_info(&*ctx.platform, false);
     let protocol = hs.protocol;
+    // When input last arrived (ms since `t0`), shared by the reader and the writer.
+    let t0 = Instant::now();
+    let last_input = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let w_last_input = last_input.clone();
     let writer = async move {
         if protocol >= flowkvm_protocol::PROTOCOL_HID {
             w.push(&Message::PeerInfo(my_info));
         }
         w.push(&Message::ScreenTopology(monitors));
         w.flush().await?;
-        while let Some(c) = ctl_rx.recv().await {
+        // While this PC is being used, send a tiny frame every 40 ms. A Wi-Fi radio that has
+        // just transmitted stays awake, so input from the host is delivered at once instead
+        // of waiting for the next power-save wake-up (often ~100 ms on laptops and Macs).
+        let mut awake = tokio::time::interval(Duration::from_millis(40));
+        awake.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let c = tokio::select! {
+                c = ctl_rx.recv() => match c {
+                    Some(c) => c,
+                    None => break,
+                },
+                _ = awake.tick() => {
+                    let last = w_last_input.load(std::sync::atomic::Ordering::Relaxed);
+                    let now = t0.elapsed().as_millis() as u64;
+                    if last != 0 && now.saturating_sub(last) < 1500 {
+                        w.push(&Message::Heartbeat { t_us: now * 1000 });
+                        w.flush().await?;
+                    }
+                    continue;
+                }
+            };
             match c {
                 Control::Ack(t_us) => {
                     w.push(&Message::HeartbeatAck {
@@ -395,6 +419,10 @@ pub async fn run_session<R, W>(
                     let _ = w.flush().await;
                     return Ok::<(), NetError>(());
                 }
+                Control::SwapRoles => {
+                    w.push(&Message::SwapRoles);
+                    w.flush().await?;
+                }
             }
             hub.diag.frames_sent.inc();
             w.flush().await?;
@@ -405,6 +433,8 @@ pub async fn run_session<R, W>(
     let host_id = hs.peer.machine_id;
     let host_name = hs.peer.name.clone();
     let reader = async move {
+        // Last absolute pointer position from the host: where the pointer arrives.
+        let mut last_abs = (0, 0);
         loop {
             let f = match tokio::time::timeout(Duration::from_millis(timeout_ms), r.read_frame())
                 .await
@@ -448,6 +478,13 @@ pub async fn run_session<R, W>(
                     }
                 }
                 Message::Disconnect(reason) => {
+                    if reason == DisconnectReason::UserRequested {
+                        // Disconnected on the host: stay disconnected until asked to reconnect,
+                        // instead of reconnecting straight away.
+                        rctx.paused
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                        rctx.hub.mark_disconnected(host_id);
+                    }
                     if reason == DisconnectReason::Unpaired {
                         let _ = rctx.store.remove_peer(&host_id);
                         rctx.hub.emit(EngineEvent::Notice {
@@ -464,6 +501,11 @@ pub async fn run_session<R, W>(
                     return Ok(());
                 }
                 Message::Error(e) => return Err(NetError::Other(e.message)),
+                Message::SwapRoles => {
+                    rctx.hub.emit(EngineEvent::SwapRequested {
+                        machine_id: flowkvm_security::hex(&host_id),
+                    });
+                }
                 Message::PeerInfo(info) => {
                     rctx.hub.set_peer_info(sid, info);
                     forward(
@@ -484,6 +526,21 @@ pub async fn run_session<R, W>(
                 | Message::StateSnapshot(_)
                 | Message::StateSnapshotV1(_)
                 | Message::LockState(_)) => {
+                    last_input.store(
+                        (t0.elapsed().as_millis() as u64).max(1),
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
+                    match &msg {
+                        Message::MouseMove(m) if m.mode == flowkvm_protocol::MoveMode::Absolute => {
+                            last_abs = (m.x, m.y);
+                        }
+                        // Sent by the host each time the pointer comes over to this PC.
+                        Message::LockState(_) => rctx.hub.emit(EngineEvent::PointerArrived {
+                            x: last_abs.0,
+                            y: last_abs.1,
+                        }),
+                        _ => {}
+                    }
                     forward(
                         &rctx,
                         InjectCmd::Frame {

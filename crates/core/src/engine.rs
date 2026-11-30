@@ -2,7 +2,7 @@
 //! to it only through [`Engine`] methods and [`EngineEvent`]s; closing the UI never stops it.
 
 use crate::client::{run_client, ClientCtx, PendingPair};
-use crate::config::{Config, DisabledEdge, MachinePlacement};
+use crate::config::{Config, DisabledEdge, MachinePlacement, ScreenPlacement};
 use crate::host::{run_host, HostCtx, LayoutMachineView};
 use crate::hotkey::Hotkey;
 use crate::injector::{InjectCmd, InjectorThread};
@@ -144,6 +144,9 @@ pub struct StatusSnapshot {
     pub transfer_links: usize,
     /// Where pictures and files received from other PCs are kept.
     pub received_dir: String,
+    /// Paired PCs (hex ids) whose connection was ended on purpose and that are not
+    /// connected again yet.
+    pub disconnected_peers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
@@ -198,6 +201,9 @@ pub struct PlacementUpdate {
     pub id: String,
     pub x: i32,
     pub y: i32,
+    /// World position of each screen, when they were arranged one by one.
+    #[serde(default)]
+    pub screens: Vec<ScreenPlacement>,
 }
 
 fn router_options(cfg: &Config) -> RouterOptions {
@@ -498,6 +504,66 @@ impl Engine {
         }
     }
 
+    /// Swap host and client with the one connected PC: if this PC shares its keyboard and
+    /// mouse, it starts using the other PC's instead, and the other way round. Both PCs switch
+    /// roles and reconnect by themselves; the pairing stays.
+    pub fn reverse_connection(&self) -> Result<(), String> {
+        let sessions = self.inner.hub.sessions.read().clone();
+        let s = match sessions.as_slice() {
+            [] => return Err("Not connected to another PC.".into()),
+            [s] => s.clone(),
+            _ => return Err(
+                "Several PCs are connected. Disconnect the others first: only two PCs can swap."
+                    .into(),
+            ),
+        };
+        let can = s
+            .peer_info
+            .lock()
+            .as_ref()
+            .is_some_and(|p| p.caps & flowkvm_protocol::caps::SWAP_ROLES != 0);
+        if !can {
+            return Err(format!(
+                "Update FlowKVM on {} to swap with one click.",
+                s.name
+            ));
+        }
+        let peer = s.machine_id;
+        match &*self.inner.service.lock() {
+            Some(Service::Host { ctx, .. }) => {
+                ctx.router.send(RouterCommand::ForceLocal);
+                if let Some((_, tx)) = ctx.controls.lock().get(&peer) {
+                    tx.try_send(Control::SwapRoles)
+                        .map_err(|_| "The connection is busy. Try again.".to_string())?;
+                }
+            }
+            Some(Service::Client { ctx, .. }) => {
+                // The host must not be sharing with anyone else.
+                let others = self
+                    .inner
+                    .discovered
+                    .lock()
+                    .get(&peer)
+                    .is_some_and(|d| d.beacon.sessions > 1);
+                if others {
+                    return Err(format!(
+                        "{} also shares its keyboard and mouse with other PCs.",
+                        s.name
+                    ));
+                }
+                ctx.send_control(Control::SwapRoles);
+            }
+            None => return Err("FlowKVM is not running.".into()),
+        }
+        let inner = self.inner.clone();
+        std::thread::spawn(move || {
+            // Let the request reach the other PC before this one restarts its connection.
+            std::thread::sleep(Duration::from_millis(400));
+            inner.swap_roles_with(peer);
+        });
+        Ok(())
+    }
+
     pub fn reconnect(&self) {
         if let Some(Service::Client { ctx, .. }) = &*self.inner.service.lock() {
             ctx.paused.store(false, Relaxed);
@@ -602,15 +668,28 @@ impl Engine {
     pub fn layout(&self) -> Vec<LayoutMachineView> {
         match &*self.inner.service.lock() {
             Some(Service::Host { ctx, .. }) => ctx.layout_view(),
-            _ => vec![LayoutMachineView {
-                id: "host".into(),
-                name: self.inner.name(),
-                is_host: true,
-                connected: true,
-                x: 0,
-                y: 0,
-                monitors: self.inner.platform.monitors(),
-            }],
+            _ => {
+                let monitors = self.inner.platform.monitors();
+                vec![LayoutMachineView {
+                    id: "host".into(),
+                    name: self.inner.name(),
+                    is_host: true,
+                    connected: true,
+                    x: 0,
+                    y: 0,
+                    world: monitors
+                        .iter()
+                        .map(|m| crate::host::WorldRect {
+                            x: m.x,
+                            y: m.y,
+                            w: m.width as i32,
+                            h: m.height as i32,
+                        })
+                        .collect(),
+                    monitors,
+                    os: crate::config::os_name(flowkvm_protocol::Os::current()),
+                }]
+            }
         }
     }
 
@@ -618,13 +697,22 @@ impl Engine {
         self.inner.cfg.read().layout.disabled_edges.clone()
     }
 
+    /// Whether the pointer crosses to screens that line up across a gap.
+    pub fn cross_gaps(&self) -> bool {
+        self.inner.cfg.read().layout.cross_gaps
+    }
+
     /// Host: save machine placements (world offsets) and disabled edges.
     pub fn save_layout(
         &self,
         placements: Vec<PlacementUpdate>,
         disabled_edges: Vec<DisabledEdge>,
+        cross_gaps: Option<bool>,
     ) -> Result<(), String> {
         let mut cfg = self.config();
+        if let Some(c) = cross_gaps {
+            cfg.layout.cross_gaps = c;
+        }
         for p in placements {
             if p.id == "host" {
                 continue;
@@ -638,12 +726,15 @@ impl Engine {
                 Some(m) => {
                     m.x = p.x;
                     m.y = p.y;
+                    m.screens = p.screens;
                 }
                 None => cfg.layout.machines.push(MachinePlacement {
                     machine_id: p.id,
                     x: p.x,
                     y: p.y,
                     monitors: Vec::new(),
+                    os: None,
+                    screens: p.screens,
                 }),
             }
         }
@@ -722,6 +813,13 @@ impl Engine {
             transfers: i.transfers.views(),
             transfer_links: i.transfers.link_count(),
             received_dir: i.transfers.inbox().display().to_string(),
+            disconnected_peers: i
+                .hub
+                .disconnected
+                .read()
+                .iter()
+                .map(|id| flowkvm_security::hex(id))
+                .collect(),
         }
     }
 
@@ -968,6 +1066,41 @@ impl Inner {
     }
 
     /// Switch this PC's role (persisted). Restarts the role service; no-op if unchanged.
+    /// Take the other role with `peer` (see [`Engine::reverse_connection`]).
+    fn swap_roles_with(self: &Arc<Self>, peer: [u8; 16]) {
+        let me = self.cfg.read().role;
+        let (new_role, peer_role) = match me {
+            Role::Host => (Role::Client, Role::Host),
+            Role::Client => (Role::Host, Role::Client),
+        };
+        let Some(p) = self.store.find_by_machine(&peer) else {
+            return;
+        };
+        if let Err(e) = self.store.set_peer_role(&peer, peer_role) {
+            self.hub
+                .set_error(format!("Could not swap with {}: {e}", p.name));
+            return;
+        }
+        if let Err(e) = self.ensure_role(new_role) {
+            self.hub
+                .set_error(format!("Could not swap with {}: {e}", p.name));
+            return;
+        }
+        tracing::info!(peer = %p.name, ?new_role, "connection reversed");
+        self.hub.emit(EngineEvent::Notice {
+            message: match new_role {
+                Role::Host => format!(
+                    "Swapped: this PC's keyboard and mouse now control {}.",
+                    p.name
+                ),
+                Role::Client => format!(
+                    "Swapped: {}'s keyboard and mouse now control this PC.",
+                    p.name
+                ),
+            },
+        });
+    }
+
     fn ensure_role(self: &Arc<Self>, role: Role) -> Result<(), String> {
         if self.cfg.read().role == role {
             return Ok(());
@@ -1162,6 +1295,13 @@ impl Inner {
         let task = self.rt.spawn(async move {
             loop {
                 match rx.recv().await {
+                    Ok(EngineEvent::SwapRequested { machine_id }) => {
+                        let Some(i) = weak.upgrade() else { break };
+                        if let Some(id) = flowkvm_security::unhex::<16>(&machine_id) {
+                            // Restarting the service waits for its tasks: not on the runtime.
+                            std::thread::spawn(move || i.swap_roles_with(id));
+                        }
+                    }
                     Ok(EngineEvent::Paired { .. }) => {
                         let Some(i) = weak.upgrade() else { break };
                         i.invites.lock().outgoing = None;
@@ -1232,7 +1372,10 @@ impl Inner {
         let c = ctx.clone();
         let hub = self.hub.clone();
         tasks.push(self.rt.spawn(async move {
-            while let Some(RouterEvent::Switched { to, reason, .. }) = ev_rx.recv().await {
+            while let Some(RouterEvent::Switched { to, reason, at, .. }) = ev_rx.recv().await {
+                if to == flowkvm_state::LOCAL_OWNER && reason == SwitchReason::Edge {
+                    hub.emit(EngineEvent::PointerArrived { x: at.0, y: at.1 });
+                }
                 let owner = c.machines.lock().name_of(to, &c.name);
                 tracing::info!(%owner, ?reason, "control switched");
                 hub.emit(EngineEvent::ControlChanged {

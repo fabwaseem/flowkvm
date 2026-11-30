@@ -5,13 +5,13 @@
 //! callback and a 100 ms tick both re-enable it. Our own injected events (tagged with
 //! [`FLOWKVM_USER_DATA`]) always pass through untouched.
 //!
-//! While another PC has control the router swallows pointer motion; macOS has already moved
-//! the cursor by then, so it is warped back to the last position the router set (the parking
-//! spot). Each event's location is then "parking spot + this movement", exactly what the
-//! router expects.
+//! While another PC has control the cursor is detached from the mouse and stays parked; each
+//! event's movement (kCGMouseEventDeltaX/Y) is reported as "parking spot + this movement",
+//! exactly what the router expects. Reading the event's location instead would race with
+//! events already in flight when the cursor was parked, and throw the pointer back.
 #![allow(non_upper_case_globals)] // Apple's kCG* names are matched in patterns
 
-use super::display::warp_back;
+use super::display::{is_detached, park, set_detached, warp_back};
 use super::ffi::*;
 use super::FLOWKVM_USER_DATA;
 use crate::{HookHandler, HookStats, MacError, MacResult, RawMouse};
@@ -275,6 +275,12 @@ fn with_handler<R: Default>(f: impl FnOnce(&mut dyn HookHandler, &SharedHookStat
 
 unsafe extern "C" fn on_wake(_info: *mut c_void) {
     with_handler(|h, _| h.on_wake());
+    follow_owner();
+}
+
+/// Detach the cursor while another PC has control, reattach when it comes back.
+fn follow_owner() {
+    set_detached(with_handler(|h, _| h.is_remote()));
 }
 
 unsafe extern "C" fn on_timer(_t: CFRunLoopTimerRef, _info: *mut c_void) {
@@ -291,6 +297,7 @@ unsafe extern "C" fn on_timer(_t: CFRunLoopTimerRef, _info: *mut c_void) {
         }
     });
     with_handler(|h, _| h.on_tick());
+    follow_owner();
 }
 
 /// Device-dependent flag that tells whether a modifier key (by kVK) is now down.
@@ -366,12 +373,23 @@ unsafe fn handle(ty: u32, event: CGEventRef) -> bool {
         | kCGEventLeftMouseDragged
         | kCGEventRightMouseDragged
         | kCGEventOtherMouseDragged => {
+            let (x, y) = if is_detached() {
+                let (px, py) = park();
+                (
+                    px + CGEventGetIntegerValueField(event, kCGMouseEventDeltaX) as i32,
+                    py + CGEventGetIntegerValueField(event, kCGMouseEventDeltaY) as i32,
+                )
+            } else {
+                (x, y)
+            };
             let swallowed = with_handler(|h, st| {
                 st.mouse_events.fetch_add(1, Relaxed);
                 h.on_mouse(RawMouse::Move { x, y })
             });
-            if swallowed {
-                // Keep the cursor parked while another PC has control.
+            let was_detached = is_detached();
+            follow_owner();
+            if swallowed && !was_detached && !is_detached() {
+                // Control did not move but the event was swallowed: keep the cursor put.
                 warp_back();
             }
             swallowed

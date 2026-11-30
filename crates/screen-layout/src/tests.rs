@@ -267,3 +267,128 @@ fn huge_deltas_do_not_overflow_or_escape() {
         MoveOutcome::Moved { .. } | MoveOutcome::Transition(_)
     ));
 }
+
+/// The Mac case: a remote PC's two screens placed on both sides of the host, each converted
+/// to the host's pixels (×1.5 here, as the host builder does for a Mac screen at 150 %).
+fn split_mac() -> Layout {
+    let host = MachineScreens {
+        monitors: vec![mon("W", 0, 0, 3840, 2160, true)],
+        offset: (0, 0),
+    };
+    let mac = MachineScreens {
+        monitors: vec![
+            mon("M1", 0, 0, 1920, 1080, true),    // external, points
+            mon("M2", 1920, 0, 1470, 956, false), // built-in, points
+        ],
+        offset: (0, 0),
+    };
+    let mut l = Layout::new(vec![host, mac], LayoutOptions::default());
+    // M2 on the left of the host, M1 on the right; sizes ×1.5.
+    l.place_monitor(1, 1, Rect::new(-2205, 300, 2205, 1434));
+    l.place_monitor(1, 0, Rect::new(3840, 0, 2880, 1620));
+    l
+}
+
+#[test]
+fn remote_screens_split_around_the_host() {
+    let l = split_mac();
+    // Host right edge → M1 (local x 0), y scaled by 1/1.5.
+    let t = l
+        .local_edge_transition(HOST, (3838, 900), (3839, 900))
+        .unwrap();
+    assert_eq!((t.to_machine, t.to_monitor), (1, 0));
+    assert_eq!((t.x, t.y), (0, 600));
+    // Host left edge → M2, whose local rect starts at x 1920.
+    let t = l.local_edge_transition(HOST, (1, 900), (0, 900)).unwrap();
+    assert_eq!((t.to_machine, t.to_monitor), (1, 1));
+    assert_eq!(t.y, 400); // (900 - 300) / 1.5
+    assert!(t.x >= 1920 + 1468 - 1 && t.x <= 1920 + 1469);
+    // Moving right on M2 returns to the host, not into M1 (they are apart in the world).
+    match l.move_remote_world(1, (t.wx, t.wy), (5, 0)) {
+        WorldMove::Transition(b) => assert_eq!(b.to_machine, HOST),
+        o => panic!("{o:?}"),
+    }
+}
+
+#[test]
+fn scaled_motion_is_not_lost_to_rounding() {
+    let l = split_mac();
+    let mut w = (3840 + 300, 300);
+    // 300 single-unit steps in world = 200 Mac points.
+    for _ in 0..300 {
+        match l.move_remote_world(1, w, (1, 0)) {
+            WorldMove::Moved { wx, wy, .. } => w = (wx, wy),
+            o => panic!("{o:?}"),
+        }
+    }
+    match l.move_remote_world(1, w, (0, 0)) {
+        WorldMove::Moved { x, .. } => assert_eq!(x, 400),
+        o => panic!("{o:?}"),
+    }
+}
+
+/// Second screenshot: a laptop under the host's left and centre screens, touching only the
+/// centre one. With `cross_gaps` the left screen reaches it too.
+#[test]
+fn cross_gaps_reaches_screens_that_line_up() {
+    let host = MachineScreens {
+        monitors: vec![
+            mon("C", 0, 0, 3840, 2160, true),
+            mon("L", -1920, 400, 1920, 1080, false),
+        ],
+        offset: (0, 0),
+    };
+    let laptop = MachineScreens {
+        monitors: vec![mon("P", 0, 0, 1920, 1200, true)],
+        offset: (-1000, 2160),
+    };
+    let mut l = Layout::new(vec![host, laptop], LayoutOptions::default());
+    // Off: the left screen's bottom edge is a wall.
+    assert!(l
+        .local_edge_transition(HOST, (-500, 1478), (-500, 1479))
+        .is_none());
+    l.options.cross_gaps = true;
+    let t = l
+        .local_edge_transition(HOST, (-500, 1478), (-500, 1479))
+        .unwrap();
+    assert_eq!((t.to_machine, t.x, t.y), (1, 500, 1));
+    // And back up from under the left screen lands on it.
+    match l.move_remote(1, (500, 1), (0, -5)) {
+        MoveOutcome::Transition(b) => {
+            assert_eq!(b.to_machine, HOST);
+            assert_eq!(b.to_monitor, 1);
+            assert_eq!((b.x, b.y), (-500, 1478));
+        }
+        o => panic!("{o:?}"),
+    }
+    // Under the centre screen it still goes to the centre screen.
+    match l.move_remote(1, (1500, 1), (0, -5)) {
+        MoveOutcome::Transition(b) => assert_eq!(b.to_monitor, 0),
+        o => panic!("{o:?}"),
+    }
+}
+
+#[test]
+fn cross_gaps_never_skips_over_a_nearer_own_screen() {
+    // Host screens stacked with a gap; a remote below both: from the top screen, the lower
+    // host screen is nearer, so the OS keeps the pointer (no jump past it).
+    let host = MachineScreens {
+        monitors: vec![
+            mon("A", 0, 0, 1920, 1080, true),
+            mon("B", 0, 1200, 1920, 1080, false),
+        ],
+        offset: (0, 0),
+    };
+    let remote = MachineScreens {
+        monitors: vec![mon("R", 0, 0, 1920, 1080, true)],
+        offset: (0, 2280),
+    };
+    let mut l = Layout::new(vec![host, remote], LayoutOptions::default());
+    l.options.cross_gaps = true;
+    assert!(l
+        .local_edge_transition(HOST, (500, 1078), (500, 1079))
+        .is_none());
+    assert!(l
+        .local_edge_transition(HOST, (500, 2278), (500, 2279))
+        .is_some());
+}

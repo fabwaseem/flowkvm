@@ -11,6 +11,10 @@ export interface MyDevice {
   relation: "controls" | "controlled";
   connected: boolean;
   online: boolean;
+  /** The connection was ended on purpose (on either PC); it won't reconnect by itself. */
+  disconnected: boolean;
+  /** Can swap who controls whom in one click. */
+  can_swap: boolean;
   rtt_us: number | null;
   address: string | null;
   version: string | null;
@@ -33,6 +37,8 @@ export function myDevices(s: StatusSnapshot): MyDevice[] {
         relation: p.role === "host" ? "controls" : "controlled",
         connected: !!sess,
         online: !!sess || !!n?.online,
+        disconnected: !sess && s.disconnected_peers.includes(p.machine_id),
+        can_swap: !!sess?.can_swap && s.sessions.length === 1,
         rtt_us: sess && sess.rtt.samples > 0 ? sess.rtt.p50_us : null,
         address: sess?.peer_address.replace(/:\d+$/, "") ?? n?.address ?? null,
         version: sess?.peer_version ?? null,
@@ -78,4 +84,17 @@ export function deviceLabel(d: DeviceKind) {
 
 export function relationText(d: MyDevice) {
   return d.relation === "controlled" ? "Uses this PC's keyboard and mouse" : "Its keyboard and mouse control this PC";
+}
+
+/** Short connection state for a paired PC. */
+export function deviceState(d: MyDevice): { text: string; tone: Tone; pulse: boolean } {
+  if (d.connected) return { text: "Connected", tone: "success", pulse: false };
+  if (d.disconnected) return { text: "Disconnected", tone: "neutral", pulse: false };
+  if (d.online) return { text: "Connecting…", tone: "warning", pulse: true };
+  return { text: "Offline", tone: "neutral", pulse: false };
+}
+
+/** Label of the one-click reverse action for a connected PC. */
+export function swapLabel(d: MyDevice) {
+  return d.relation === "controlled" ? `Use ${d.name}'s keyboard and mouse instead` : "Use this PC's keyboard and mouse instead";
 }

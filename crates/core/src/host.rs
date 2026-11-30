@@ -1,6 +1,6 @@
 //! Host (director) networking: accept, handshake, per-session writer/reader, layout table.
 
-use crate::config::{Config, MachinePlacement};
+use crate::config::{os_from_name, os_name, Config, MachinePlacement};
 use crate::platform::{Platform, RouterSink};
 use crate::router::{Outgoing, RouterCommand, SESSION_QUEUE};
 use crate::session::{host_handshake, HandshakeError, PairingWindow};
@@ -15,7 +15,7 @@ use flowkvm_protocol::{
     PeerInfo, StateSnapshot, PROTOCOL_HID,
 };
 use flowkvm_screen_layout::{
-    EdgeRef, Layout, LayoutOptions, MachineIdx, MachineScreens, Monitor, HOST,
+    EdgeRef, Layout, LayoutOptions, MachineIdx, MachineScreens, Monitor, Rect, HOST,
 };
 use flowkvm_security::hex;
 use flowkvm_state::{SeqVerdict, SequenceValidator};
@@ -36,6 +36,19 @@ pub struct MachineEntry {
     pub name: String,
     pub monitors: Vec<MonitorInfo>,
     pub connected: bool,
+    /// Its operating system, once it told us (PeerInfo).
+    pub os: Option<Os>,
+}
+
+/// Physical pixels per coordinate unit on a monitor. Windows and Linux report physical
+/// pixels (and move the pointer in them on every screen, whatever its scale); macOS reports
+/// points, which are `backing scale` pixels each (2 on a Retina screen).
+pub fn pixels_per_unit(os: Option<Os>, dpi: u16) -> f64 {
+    if os == Some(Os::Macos) {
+        (dpi.max(48) as f64) / 96.0
+    } else {
+        1.0
+    }
 }
 
 /// Index 0 is the host; entry `i` has machine index `i + 1`.
@@ -63,6 +76,7 @@ impl MachineTable {
             name: name.to_string(),
             monitors: Vec::new(),
             connected: false,
+            os: None,
         });
         self.entries.len() as MachineIdx
     }
@@ -92,18 +106,38 @@ impl MachineTable {
             corner_dead_zone: cfg.input.corner_dead_zone_px.max(0),
             adjacency_tolerance: cfg.input.adjacency_tolerance_px.max(0),
             entry_inset: 1,
+            cross_gaps: cfg.layout.cross_gaps,
         };
-        let mut layout = Layout::new(
-            vec![MachineScreens {
-                monitors: Self::to_screens(&self.host_monitors),
-                offset: (0, 0),
-            }],
-            opts,
-        );
+        // World units are the host's own coordinate units. A remote monitor is shown (and
+        // moved across) at its size in physical pixels expressed in those units, so the
+        // pointer moves pixel for pixel as it does between the host's own screens; a Mac's
+        // points are converted to pixels (and back) on the way.
+        let host_os = Some(Os::current());
+        let host_unit = self
+            .host_monitors
+            .iter()
+            .find(|m| m.primary)
+            .or(self.host_monitors.first())
+            .map(|m| pixels_per_unit(host_os, m.dpi))
+            .unwrap_or(1.0);
         let mut machines = vec![MachineScreens {
             monitors: Self::to_screens(&self.host_monitors),
             offset: (0, 0),
         }];
+        // World rects per remote machine, applied after all machines exist.
+        let mut placed: Vec<Vec<Rect>> = vec![Vec::new()];
+        let mut world_right = self
+            .host_monitors
+            .iter()
+            .map(|m| m.x + m.width as i32)
+            .max()
+            .unwrap_or(0);
+        let host_top = self
+            .host_monitors
+            .iter()
+            .find(|m| m.primary)
+            .map(|m| m.y)
+            .unwrap_or(0);
         for e in &self.entries {
             let id = hex(&e.machine_id);
             let placement = cfg.layout.machines.iter().find(|p| p.machine_id == id);
@@ -112,16 +146,44 @@ impl MachineTable {
             } else {
                 e.monitors.clone()
             };
-            let mut screens = MachineScreens {
+            let os = e.os.or_else(|| {
+                placement
+                    .and_then(|p| p.os.as_deref())
+                    .and_then(os_from_name)
+            });
+            let k = |m: &MonitorInfo| pixels_per_unit(os, m.dpi) / host_unit;
+            let sc = |v: i32, k: f64| (v as f64 * k).round() as i32;
+            let screens = MachineScreens {
                 monitors: Self::to_screens(&monitors),
                 offset: (0, 0),
             };
-            screens.offset = match placement {
+            // Where the machine's local origin sits in the world.
+            let origin = match placement {
                 Some(p) => (p.x, p.y),
-                None => layout.default_offset(&screens),
+                None => {
+                    let b = screens.bounds().unwrap_or(Rect::new(0, 0, 0, 0));
+                    let top = screens.primary().map(|p| p.rect.y).unwrap_or(b.y);
+                    let k0 = monitors.first().map(k).unwrap_or(1.0);
+                    (world_right - sc(b.x, k0), host_top - sc(top, k0))
+                }
             };
+            let rects: Vec<Rect> = monitors
+                .iter()
+                .map(|m| {
+                    let k = k(m);
+                    let size = (sc(m.width as i32, k).max(1), sc(m.height as i32, k).max(1));
+                    let pos = placement
+                        .and_then(|p| p.screens.iter().find(|s| s.monitor_id == m.id))
+                        .map(|s| (s.x, s.y))
+                        .unwrap_or((origin.0 + sc(m.x, k), origin.1 + sc(m.y, k)));
+                    Rect::new(pos.0, pos.1, size.0, size.1)
+                })
+                .collect();
+            if let Some(r) = rects.iter().map(|r| r.right()).max() {
+                world_right = world_right.max(r);
+            }
             machines.push(screens);
-            layout = Layout::new(machines.clone(), opts);
+            placed.push(rects);
         }
         let edges: Vec<EdgeRef> = cfg
             .layout
@@ -143,7 +205,13 @@ impl MachineTable {
                 })
             })
             .collect();
-        Layout::new(machines, opts).with_disabled_edges(&edges)
+        let mut layout = Layout::new(machines, opts);
+        for (m, rects) in placed.iter().enumerate() {
+            for (i, r) in rects.iter().enumerate() {
+                layout.place_monitor(m as MachineIdx, i, *r);
+            }
+        }
+        layout.with_disabled_edges(&edges)
     }
 }
 
@@ -158,6 +226,46 @@ pub struct LayoutMachineView {
     pub x: i32,
     pub y: i32,
     pub monitors: Vec<MonitorInfo>,
+    /// Each monitor's rectangle in the world (same order as `monitors`).
+    pub world: Vec<WorldRect>,
+    /// "windows", "macos", "linux" when known.
+    pub os: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct WorldRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// World position of machine `m`'s local origin (derived from its first monitor).
+fn machine_origin(layout: &Layout, m: MachineIdx) -> Option<(i32, i32)> {
+    let ms = layout.machine(m)?;
+    let first = ms.monitors.first()?;
+    let w = layout.world_rect(m, 0);
+    let kx = w.w as f64 / first.rect.w.max(1) as f64;
+    let ky = w.h as f64 / first.rect.h.max(1) as f64;
+    Some((
+        w.x - (first.rect.x as f64 * kx).round() as i32,
+        w.y - (first.rect.y as f64 * ky).round() as i32,
+    ))
+}
+
+fn world_rects(layout: &Layout, m: MachineIdx, n: usize) -> Vec<WorldRect> {
+    (0..n)
+        .filter(|_| layout.machine(m).is_some_and(|ms| ms.monitors.len() == n))
+        .map(|i| {
+            let r = layout.world_rect(m, i);
+            WorldRect {
+                x: r.x,
+                y: r.y,
+                w: r.w,
+                h: r.h,
+            }
+        })
+        .collect()
 }
 
 /// Machine id → (session id, control channel) of its current session.
@@ -231,10 +339,19 @@ impl HostCtx {
             connected: true,
             x: 0,
             y: 0,
+            world: world_rects(&layout, HOST, t.host_monitors.len()),
             monitors: t.host_monitors.clone(),
+            os: os_name(Os::current()),
         }];
         for (i, e) in t.entries.iter().enumerate() {
-            let ms = layout.machine((i + 1) as MachineIdx);
+            let origin = machine_origin(&layout, (i + 1) as MachineIdx).unwrap_or_else(|| {
+                cfg.layout
+                    .machines
+                    .iter()
+                    .find(|p| p.machine_id == hex(&e.machine_id))
+                    .map(|p| (p.x, p.y))
+                    .unwrap_or((0, 0))
+            });
             let id = hex(&e.machine_id);
             let monitors = if e.monitors.is_empty() {
                 cfg.layout
@@ -246,14 +363,24 @@ impl HostCtx {
             } else {
                 e.monitors.clone()
             };
+            let os = e.os.and_then(os_name).or_else(|| {
+                cfg.layout
+                    .machines
+                    .iter()
+                    .find(|p| p.machine_id == id)
+                    .and_then(|p| p.os.as_deref())
+                    .and_then(|s| os_from_name(s).and_then(os_name))
+            });
             out.push(LayoutMachineView {
+                world: world_rects(&layout, (i + 1) as MachineIdx, monitors.len()),
                 id,
                 name: e.name.clone(),
                 is_host: false,
                 connected: e.connected,
-                x: ms.map(|m| m.offset.0).unwrap_or(0),
-                y: ms.map(|m| m.offset.1).unwrap_or(0),
+                x: origin.0,
+                y: origin.1,
                 monitors,
+                os,
             });
         }
         out
@@ -262,6 +389,21 @@ impl HostCtx {
     pub fn broadcast(&self, c: Control) {
         for (_, tx) in self.controls.lock().values() {
             let _ = tx.try_send(c.clone());
+        }
+    }
+
+    /// Remember a machine's OS so its screens keep their size while it is offline.
+    fn persist_os(&self, id: [u8; 16], os: Option<Os>) {
+        let name = os.and_then(os_name).map(str::to_string);
+        let hid = hex(&id);
+        let mut cfg = self.cfg.write();
+        if let Some(p) = cfg.layout.machines.iter_mut().find(|p| p.machine_id == hid) {
+            if p.os != name {
+                p.os = name;
+                if let Err(e) = cfg.save(&self.config_path) {
+                    tracing::warn!(error = %e, "failed to save layout");
+                }
+            }
         }
     }
 
@@ -283,11 +425,24 @@ impl HostCtx {
                     .and_then(|i| layout.machine(i))
                     .map(|m| m.offset)
                     .unwrap_or((0, 0));
+                let os = t
+                    .index_of(&id)
+                    .and_then(|i| t.entries.get(i as usize - 1))
+                    .and_then(|e| e.os)
+                    .and_then(os_name)
+                    .map(str::to_string);
+                // The world position of the machine's local origin.
+                let origin = t
+                    .index_of(&id)
+                    .and_then(|i| machine_origin(&layout, i))
+                    .unwrap_or(off);
                 cfg.layout.machines.push(MachinePlacement {
                     machine_id: hid,
-                    x: off.0,
-                    y: off.1,
+                    x: origin.0,
+                    y: origin.1,
                     monitors: monitors.to_vec(),
+                    os,
+                    screens: Vec::new(),
                 });
                 true
             }
@@ -492,6 +647,7 @@ async fn run_session<R, W>(
         let mut hb = tokio::time::interval(Duration::from_millis(hb_ms));
         hb.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut stamps: Vec<Instant> = Vec::with_capacity(256);
+        let mut batch: Vec<crate::router::OutMsg> = Vec::with_capacity(256);
         loop {
             tokio::select! {
                 biased;
@@ -499,17 +655,23 @@ async fn run_session<R, W>(
                     // Drain everything already queued and send it as one batch: no added
                     // delay for a single event, fewer syscalls under 1-8 kHz polling.
                     stamps.clear();
+                    batch.clear();
                     let swap = wswap.load(Relaxed);
-                    if let Some(m) = wire_message(&first.msg, protocol, swap) {
-                        w.push(&m);
-                    }
+                    batch.push(first.msg);
                     stamps.push(first.captured);
                     while let Ok(o) = out_rx.try_recv() {
-                        if let Some(m) = wire_message(&o.msg, protocol, swap) {
-                            w.push(&m);
-                        }
+                        batch.push(o.msg);
                         stamps.push(o.captured);
                         if stamps.len() >= 512 { break; }
+                    }
+                    // A backlog (after a Wi-Fi hiccup) holds positions that are already out
+                    // of date: send only the newest of consecutive absolute moves, so the
+                    // pointer jumps to where it should be instead of replaying the way there.
+                    collapse_moves(&mut batch);
+                    for o in &batch {
+                        if let Some(m) = wire_message(o, protocol, swap) {
+                            w.push(&m);
+                        }
                     }
                     let bytes = w.buffered_bytes();
                     let n = w.flush().await?;
@@ -529,6 +691,10 @@ async fn run_session<R, W>(
                         w.push(&Message::Disconnect(reason));
                         let _ = w.flush().await;
                         return Ok::<(), NetError>(());
+                    }
+                    Control::SwapRoles => {
+                        w.push(&Message::SwapRoles);
+                        w.flush().await?;
                     }
                     Control::Topology(_) | Control::Ack(_) => {}
                 },
@@ -586,6 +752,10 @@ async fn run_session<R, W>(
                     }
                 }
                 Message::Disconnect(reason) => {
+                    if reason == DisconnectReason::UserRequested {
+                        // Disconnected on that PC: it won't come back by itself.
+                        rctx.hub.mark_disconnected(client_id);
+                    }
                     if reason == DisconnectReason::Unpaired {
                         // The client forgot this PC: forget it here too.
                         let _ = rctx.store.remove_peer(&client_id);
@@ -595,9 +765,26 @@ async fn run_session<R, W>(
                     }
                     return Ok(());
                 }
+                Message::SwapRoles => {
+                    rctx.hub.emit(EngineEvent::SwapRequested {
+                        machine_id: hex(&client_id),
+                    });
+                }
                 Message::PeerInfo(info) => {
                     swap.store(should_swap_ctrl_cmd(&swap_mode, Some(info.os)), Relaxed);
+                    let os = (info.os != Os::Unknown).then_some(info.os);
                     rctx.hub.set_peer_info(sid, info);
+                    let changed = match rctx.machines.lock().entry_mut(idx) {
+                        Some(e) if e.os != os => {
+                            e.os = os;
+                            true
+                        }
+                        _ => false,
+                    };
+                    if changed {
+                        rctx.persist_os(mid, os);
+                        rctx.rebuild_layout();
+                    }
                 }
                 Message::Error(e) => return Err(NetError::Other(e.message)),
                 _ => {}
@@ -653,9 +840,26 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
     let (caps, detail) = platform.capabilities();
     PeerInfo {
         os: Os::current(),
-        caps,
+        caps: caps | flowkvm_protocol::caps::SWAP_ROLES,
         detail,
     }
+}
+
+/// Keep only the last of each run of consecutive absolute pointer moves.
+pub fn collapse_moves(batch: &mut Vec<crate::router::OutMsg>) {
+    use crate::router::OutMsg;
+    use flowkvm_protocol::MoveMode;
+    let is_abs = |o: &OutMsg| matches!(o, OutMsg::Input(InputEvent::Move(m)) if m.mode == MoveMode::Absolute);
+    let mut out = 0;
+    for i in 0..batch.len() {
+        if out > 0 && is_abs(&batch[i]) && is_abs(&batch[out - 1]) {
+            batch[out - 1] = batch[i];
+        } else {
+            batch[out] = batch[i];
+            out += 1;
+        }
+    }
+    batch.truncate(out);
 }
 
 /// Whether keys sent to a peer running `peer_os` swap Ctrl with Cmd/Windows. In "auto" mode
@@ -744,7 +948,7 @@ mod tests {
         t.entry_mut(a).unwrap().monitors = vec![mon("L", 0, 1920)];
         let cfg = Config::default();
         let l = t.build_layout(&cfg);
-        assert_eq!(l.machine(1).unwrap().offset, (3840, 0));
+        assert_eq!(l.world_rect(1, 0), Rect::new(3840, 0, 1920, 1080));
 
         let mut cfg = Config::default();
         cfg.layout.machines.push(MachinePlacement {
@@ -752,6 +956,8 @@ mod tests {
             x: -1920,
             y: 0,
             monitors: vec![],
+            os: None,
+            screens: vec![],
         });
         cfg.layout.disabled_edges.push(crate::config::DisabledEdge {
             machine_id: "host".into(),
@@ -759,7 +965,7 @@ mod tests {
             side: flowkvm_screen_layout::Side::Left,
         });
         let l = t.build_layout(&cfg);
-        assert_eq!(l.machine(1).unwrap().offset, (-1920, 0));
+        assert_eq!(l.world_rect(1, 0), Rect::new(-1920, 0, 1920, 1080));
         // left edge of H1 disabled → no transition there
         assert!(l.local_edge_transition(HOST, (1, 500), (0, 500)).is_none());
     }
@@ -810,6 +1016,26 @@ mod wire_tests {
     }
 
     #[test]
+    fn backlog_keeps_only_the_newest_position() {
+        use flowkvm_protocol::{MouseButton, MouseButtonEvent, MouseMove, MoveMode};
+        let mv = |x| {
+            OutMsg::Input(InputEvent::Move(MouseMove {
+                mode: MoveMode::Absolute,
+                x,
+                y: 0,
+            }))
+        };
+        let click = OutMsg::Input(InputEvent::Button(MouseButtonEvent {
+            button: MouseButton::Left,
+            down: true,
+        }));
+        let mut b = vec![mv(1), mv(2), mv(3), click, mv(4), mv(5)];
+        collapse_moves(&mut b);
+        // The click still happens at 3, then the pointer goes to 5.
+        assert_eq!(b, vec![mv(3), click, mv(5)]);
+    }
+
+    #[test]
     fn auto_swap_only_between_mac_and_non_mac() {
         let here = Os::current();
         let other_mac = here != Os::Macos;
@@ -818,5 +1044,59 @@ mod wire_tests {
         assert!(!should_swap_ctrl_cmd("auto", None), "unknown peer: no swap");
         assert!(should_swap_ctrl_cmd("always", None));
         assert!(!should_swap_ctrl_cmd("never", Some(Os::Macos)));
+    }
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+
+    fn mon(id: &str, x: i32, w: u32, h: u32, dpi: u16, primary: bool) -> MonitorInfo {
+        MonitorInfo {
+            id: id.into(),
+            x,
+            y: 0,
+            width: w,
+            height: h,
+            dpi,
+            primary,
+        }
+    }
+
+    /// Screens are compared in physical pixels: a Mac's Retina screen (points) doubles, a
+    /// Windows screen keeps its pixels whatever its scale setting.
+    #[test]
+    fn remote_screens_are_sized_in_physical_pixels() {
+        let mut t = MachineTable {
+            host_monitors: vec![mon("H", 0, 3840, 2160, 144, true)],
+            entries: vec![],
+        };
+        let mac = t.register([2; 16], "mac");
+        let e = t.entry_mut(mac).unwrap();
+        e.monitors = vec![
+            mon("ext", 0, 1920, 1080, 96, true),
+            mon("retina", 1920, 1470, 956, 192, false),
+        ];
+        e.os = Some(Os::Macos);
+        let win = t.register([3; 16], "pc");
+        let e = t.entry_mut(win).unwrap();
+        e.monitors = vec![mon("W", 0, 1920, 1080, 96, true)];
+        e.os = Some(Os::Windows);
+        let l = t.build_layout(&Config::default());
+        if Os::current() == Os::Macos {
+            return; // the host's own units differ there; covered on Windows and Linux
+        }
+        assert_eq!(
+            (l.world_rect(mac, 0).w, l.world_rect(mac, 0).h),
+            (1920, 1080)
+        );
+        assert_eq!(
+            (l.world_rect(mac, 1).w, l.world_rect(mac, 1).h),
+            (2940, 1912)
+        );
+        assert_eq!(
+            (l.world_rect(win, 0).w, l.world_rect(win, 0).h),
+            (1920, 1080)
+        );
     }
 }
