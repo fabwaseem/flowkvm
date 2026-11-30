@@ -24,6 +24,10 @@ on:
 permissions:
   contents: write
 
+env:
+  # Releases live in the public repository (the source repository is private).
+  RELEASE_REPO: ${{ vars.RELEASE_REPO || 'fabwaseem/flowkvm' }}
+
 concurrency:
   group: publish-${{ inputs.version }}
   cancel-in-progress: false
@@ -45,6 +49,7 @@ jobs:
           identifier: AnjumLabs.FlowKVM
           version: ${{ inputs.version }}
           release-tag: v${{ inputs.version }}
+          release-repository: flowkvm
           installers-regex: '_x64-setup\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}
       - name: Skipped
@@ -55,15 +60,18 @@ jobs:
     name: Scoop bucket
     runs-on: ubuntu-latest
     steps:
+      # The Scoop bucket lives in the public repository, next to the releases.
       - uses: actions/checkout@v7
         with:
+          repository: ${{ env.RELEASE_REPO }}
           ref: main
+          token: ${{ secrets.RELEASE_TOKEN }}
       - name: Update bucket/flowkvm.json
         env:
           V: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${V}/FlowKVM_${V}_x64-setup.exe"
+          url="https://github.com/${RELEASE_REPO}/releases/download/v${V}/FlowKVM_${V}_x64-setup.exe"
           curl -fsSL --retry 5 -o setup.exe "$url"
           hash=$(sha256sum setup.exe | cut -d' ' -f1)
           python3 - "$V" "$url" "$hash" <<'PY'
@@ -80,7 +88,7 @@ jobs:
           if git diff --quiet; then echo "Bucket already at $V"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "Scoop: FlowKVM ${V} [skip release]"
+          git commit -am "Scoop: FlowKVM ${V}"
           for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
 
   chocolatey:
@@ -99,7 +107,7 @@ jobs:
             "::notice title=Chocolatey skipped::Add the CHOCO_API_KEY secret to publish to Chocolatey (docs/DISTRIBUTION.md)."
             exit 0
           }
-          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:V/FlowKVM_$($env:V)_x64-setup.exe"
+          $url = "https://github.com/$env:RELEASE_REPO/releases/download/v$env:V/FlowKVM_$($env:V)_x64-setup.exe"
           Invoke-WebRequest $url -OutFile setup.exe
           $hash = (Get-FileHash setup.exe -Algorithm SHA256).Hash
           Remove-Item setup.exe

@@ -1,5 +1,23 @@
 # Distribution: where FlowKVM is published
 
+## Repositories
+
+| Repository | Visibility | Holds |
+|---|---|---|
+| `fabwaseem/flowkvm-src` | private | All source code, CI, the release pipeline |
+| [`fabwaseem/flowkvm`](https://github.com/fabwaseem/flowkvm) | public | Releases (installers, update manifest `latest.json`), the user README, the website (`site/`, GitHub Pages) and the Scoop bucket (`bucket/`) |
+
+Installed copies, the website, Scoop, winget and Chocolatey all download from the public
+repository, so its name must stay `fabwaseem/flowkvm`. The release workflow here builds and
+publishes into it. That needs one secret in this (private) repository:
+
+- **`RELEASE_TOKEN`**: a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
+  with *Repository access: only `fabwaseem/flowkvm`* and *Permissions → Contents: Read and
+  write*. Add it under Settings → Secrets and variables → Actions. Without it, releases stop
+  with a clear error and nothing is published.
+
+To edit the website, change `site/` in the public repository; its own workflow deploys it.
+
 The full checklist of platforms, with what is done and what is left, is in
 [PLATFORMS.md](PLATFORMS.md).
 
@@ -13,8 +31,8 @@ one at a time.
 |---|---|---|---|
 | GitHub Releases | Live | Yes (CI) | Nothing |
 | In-app updates | Live | Yes | Nothing |
-| Website: https://fabwaseem.github.io/flowkvm/ | Live | Yes (`pages.yml` on changes to `site/`; always shows the newest release) | Nothing |
-| Scoop (bucket in this repo) | Live | Yes (CI updates `bucket/flowkvm.json`) | Nothing |
+| Website: https://fabwaseem.github.io/flowkvm/ | Live | Yes (`pages.yml` in the public repository; always shows the newest release) | Nothing |
+| Scoop (bucket in the public repo) | Live | Yes (CI updates `bucket/flowkvm.json` there) | Nothing |
 | winget | First version submitted: [microsoft/winget-pkgs#492506](https://github.com/microsoft/winget-pkgs/pull/492506) | Yes, with `WINGET_TOKEN` | Accept the CLA on that PR; add the token |
 | Chocolatey | 0.3.1 in moderation; 0.4.0 waits for it | Yes (`CHOCO_API_KEY` is set) | Once 0.3.1 is approved, run **Actions → Publish** for the newest version |
 | SourceForge: https://sourceforge.net/projects/flowkvm/ | Live | Yes (SourceForge's own GitHub sync) | Done |
@@ -42,8 +60,7 @@ The in-app updater keeps working for winget installs, because winget runs the sa
 
 ## Scoop
 
-Nothing to do. CI updates `bucket/flowkvm.json` after each release, in a commit marked
-`[skip release]`.
+Nothing to do. CI updates `bucket/flowkvm.json` in the public repository after each release.
 
 ```powershell
 scoop bucket add flowkvm https://github.com/fabwaseem/flowkvm

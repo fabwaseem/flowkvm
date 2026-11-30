@@ -8,17 +8,15 @@
     <authors>Anjum Labs (fabwaseem)</authors>
     <owners>fabwaseem</owners>
     <projectUrl>https://fabwaseem.github.io/flowkvm/</projectUrl>
-    <projectSourceUrl>https://github.com/fabwaseem/flowkvm</projectSourceUrl>
     <bugTrackerUrl>https://github.com/fabwaseem/flowkvm/issues</bugTrackerUrl>
     <docsUrl>https://github.com/fabwaseem/flowkvm#readme</docsUrl>
     <releaseNotes>https://github.com/fabwaseem/flowkvm/releases/tag/v__VERSION__</releaseNotes>
-    <licenseUrl>https://github.com/fabwaseem/flowkvm/blob/main/LICENSE</licenseUrl>
     <copyright>Copyright (c) 2026 Anjum Labs</copyright>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
-    <iconUrl>https://raw.githubusercontent.com/fabwaseem/flowkvm/main/apps/desktop/src-tauri/icons/128x128.png</iconUrl>
-    <tags>flowkvm kvm keyboard mouse sharing clipboard multi-monitor productivity foss</tags>
-    <summary>Share one keyboard and mouse between Windows PCs on your network, with near-zero latency.</summary>
-    <description><![CDATA[FlowKVM is a free, open-source software KVM. Use the keyboard and mouse of one PC to control your other PCs on the same network: move the pointer off the edge of the screen and it continues on the next PC. Copy and paste text, pictures and files between PCs.
+    <iconUrl>https://raw.githubusercontent.com/fabwaseem/flowkvm/main/site/icon-128.png</iconUrl>
+    <tags>flowkvm kvm keyboard mouse sharing clipboard multi-monitor productivity</tags>
+    <summary>Share one keyboard and mouse between your PCs and Macs on your network, with near-zero latency.</summary>
+    <description><![CDATA[FlowKVM is a free software KVM for Windows, macOS and Linux. Use the keyboard and mouse of one PC to control your other PCs on the same network: move the pointer off the edge of the screen and it continues on the next PC. Copy and paste text, pictures and files between PCs.
 
 PCs find each other automatically and connect with one click. Connections use TLS 1.3 with certificate pinning, input never gets stuck, and the input path adds well under a millisecond of latency.
 
