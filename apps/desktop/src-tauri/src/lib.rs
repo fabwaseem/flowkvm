@@ -286,6 +286,22 @@ fn apply_backdrop(app: &AppHandle) -> bool {
     }
 }
 
+/// The engine could not start: show why, then quit.
+fn startup_failed(app: &AppHandle, error: &str) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    eprintln!("FlowKVM could not start: {error}");
+    let home = flowkvm_core::config::default_home();
+    let app2 = app.clone();
+    app.dialog()
+        .message(format!(
+            "FlowKVM could not start.\n\n{error}\n\nData folder: {}",
+            home.display()
+        ))
+        .title("FlowKVM")
+        .kind(MessageDialogKind::Error)
+        .show(move |_| app2.exit(1));
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -329,15 +345,21 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
         ))
         .setup(move |app| {
-            let engine = Arc::new(
-                Engine::start(EngineOptions::native(None))
-                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?,
-            );
+            let engine = match Engine::start(EngineOptions::native(None)) {
+                Ok(e) => Arc::new(e),
+                Err(e) => {
+                    // Tell the user and quit cleanly. Returning the error would make Tauri
+                    // abort with a crash report and no explanation.
+                    startup_failed(app.handle(), &e);
+                    return Ok(());
+                }
+            };
 
             let mica = apply_backdrop(app.handle());
 
@@ -494,7 +516,9 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let s = window.state::<AppState>();
+                let Some(s) = window.try_state::<AppState>() else {
+                    return; // the engine never started: let the window close
+                };
                 if s.engine.config().app.minimize_to_tray {
                     // Hide instead of quitting: the engine must keep running.
                     api.prevent_close();

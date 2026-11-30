@@ -25,6 +25,7 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-notification = "2"
+tauri-plugin-dialog = "2"
 # "Add a PC" (share.rs): same versions the updater already uses.
 reqwest = { version = "0.13", default-features = false }
 minisign-verify = "0.3"
