@@ -6,6 +6,8 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
 ### Added
 - **macOS and Linux.** A Mac can control other PCs and be controlled; so can a Linux PC on X11.
   Under Wayland a Linux PC can be controlled (through a virtual input device) but can't yet
