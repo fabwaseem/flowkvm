@@ -18,6 +18,7 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | 0.5 | Arrange each screen of another PC on its own; screens compared in real pixels (Mac Retina included); optional crossing to screens across a gap; pointer highlight on arrival; one-click **Swap** of who controls whom; Wi-Fi latency work (priority marking, radio keep-awake, stale-move collapsing) |
 | 0.6 | Files copy when pasted (Windows virtual files), transfer progress outside the app, faster text sync |
 | 0.7 | **Hotkeys to switch PCs** and a PC switcher (tray, Devices); **Stay on this PC** (hotkey, tray, sidebar, automatic in full-screen apps); edge rules (push, rest, hold a key; per PC); per-PC pointer and scroll speed; tray shows which PC has the pointer; battery, Wi-Fi and latency of each PC; **lock together**, wake the screen on arrival, **Wake-on-LAN**; use whichever keyboard and mouse you touch (automatic swap); Explorer **Send to** and a choosable folder for received files; formatted (HTML) clipboard text; one-click diagnostics zip; command line actions (`--switch`, `--stay`, `--wake`, `--send`); keyboard navigation and high-contrast pass |
+| 0.7 (also) | **Two-way control** (both PCs' keyboards and mice drive both, no swap); **drag files across the screen edge** (drop zone); **Linux Wayland** can control other PCs (InputCapture portal + libei); **phone remote** (touchpad and keyboard in a phone's browser); connect across networks by name (Tailscale, WireGuard, port forwarding); **game controllers** and **sound** follow the pointer; arrangements per network; keep awake together; commands on events (plugins) and a **local API**; managed settings (`policy.toml`) and an **MSI** installer; German and Spanish; formatted text from Mac and Linux; full-screen detection on Linux X11 |
 
 ## Next
 
@@ -25,10 +26,12 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 |---|---|---|
 | **Code signing** | Removes "Windows protected your PC" and unlocks an EXE listing in the Microsoft Store; needs a paid certificate in Anjum Labs' name (SignPath's free programme was ruled out because it would show SignPath Foundation as the publisher); signing step in the release workflow | S (+ certificate cost) |
 | **Microsoft Store** | EXE listing after code signing; Store updates from CI via the submission API | S |
-| **Drag files across the screen edge** | Drag a file on one PC and drop it on the other (copy, Send to and paste already work) | M |
-| **True peer-to-peer input** | Both PCs capture at once and either can drive the other without a swap (0.7 swaps roles automatically when you touch the other PC's keyboard or mouse) | L |
-| **Formatted text from Mac and Linux** | They receive formatted text since 0.7; sending it needs HTML reading on those systems | S |
-| **Full-screen detection on Mac and Linux** | "Stay on this PC while a full-screen app is in front" is Windows only | S |
+| **Relay for internet mode** | Connect PCs on different networks without a VPN or port forwarding; needs a hosted relay (pairing stays end-to-end) | M (+ hosting) |
+| **Native phone apps** | The phone remote works in any browser since 0.7; app-store apps would add a home-screen icon and work in the background | L |
+| **More languages** | German and Spanish cover the main screens since 0.7; more languages, the installer, and longer help texts | S per language |
+| **Game controllers and sound from Mac and Linux** | 0.7 shares controllers from Windows (to Windows with ViGEmBus, or Linux) and sound between Windows PCs | M |
+| **Pre-paired fleets** | Deploy pairings with managed settings, for offices that set up many desks | M |
+| **Full-screen detection on macOS and Wayland** | "Stay on this PC while a full-screen app is in front" works on Windows and Linux X11 | S |
 
 ## Cross-platform (macOS and Linux)
 
@@ -41,23 +44,16 @@ per-OS designs, risks and costs.
 | 1. macOS receives input ✅ (0.4.0, beta) | Event injection, displays, clipboard, sleep/lock, permission onboarding, Local Network handling, signed + notarized builds (needs the $99/yr Apple Developer Program) | L |
 | 2. macOS shares input ✅ (0.4.0, beta) | Event tap with watchdog, cursor freeze, Secure Input detection | L |
 | 3. Linux receives input ✅ (0.4.0: X11 + uinput; libei later) | Backend probing; libei via the RemoteDesktop portal (GNOME, KDE), XTest (X11), uinput fallback; AppImage + .deb | L |
-| 4. Linux shares input ◐ (0.4.0: X11; Wayland portal next) | InputCapture portal + libei (GNOME 46+, KDE 6.1+), X11 grabs, layer-shell (Sway/Hyprland, experimental) | L |
+| 4. Linux shares input ✅ (0.4.0: X11; 0.7: Wayland portal, beta) | InputCapture portal + libei (GNOME 46+, KDE 6.1+), X11 grabs, layer-shell (Sway/Hyprland, experimental) | L |
 | 5. Cross-OS polish ✅ (0.7) | "Add a PC" points each visitor to the right download for its OS, per-backend diagnostics, support matrix in the README | M |
 
 ## Later / ideas
 
-- **Mobile companion**: use a phone as a touchpad and keyboard for any PC; see which PC has control.
-- **Internet / remote mode**: connect PCs on different networks through a relay or a WireGuard-style
-  tunnel (pairing stays end-to-end).
-- **Multiple profiles**: "Home desk" vs "Office" layouts that switch automatically by network.
-- **Game controller sharing**: forward an Xbox/HID gamepad to the active PC.
-- **Audio follows the pointer**: optional low-latency audio routing to the PC in control.
-- **Shared screensaver and power policy**: idle and sleep timers that consider activity on all PCs.
-- **Automation**: a local API on top of the 0.7 command line actions (`--switch`, `--stay`,
-  `--wake`, `--send`), for Stream Deck plugins and scripts that need answers back.
-- **Localisation**: translated UI and installer.
-- **Enterprise options**: policy-managed settings, MSI installer, pre-paired fleets.
-- **Plugins**: hooks for custom actions when control moves between PCs.
+- **Audio follows the pointer everywhere**: macOS and Linux capture and playback.
+- **Shared screensaver**: one screensaver timer across all PCs (0.7 keeps connected PCs awake
+  while one is in use).
+- **Plugin packages**: shareable bundles on top of the 0.7 event commands and local API.
+- **Pointer trails across PCs**: show where the pointer will appear before it crosses.
 
 ## Principles
 

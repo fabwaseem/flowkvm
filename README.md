@@ -108,10 +108,10 @@ layout, and Ctrl/Cmd are swapped automatically between a Mac and a PC.
 
 | System | Be controlled | Control other PCs | Package |
 |---|---|---|---|
-| Windows 10 / 11 | Yes | Yes | Installer, winget, Scoop, Chocolatey |
+| Windows 10 / 11 | Yes | Yes | Installer, MSI, winget, Scoop, Chocolatey |
 | macOS 11+ (Apple silicon and Intel) | Yes | Yes | `.dmg` |
 | Linux, X11 session | Yes | Yes | `.deb`, `.AppImage` |
-| Linux, Wayland (GNOME, KDE…) | Yes (virtual input device) | Not yet | `.deb`, `.AppImage` |
+| Linux, Wayland (GNOME 46+, KDE 6.1+) | Yes (virtual input device) | Yes, beta (InputCapture portal) | `.deb`, `.AppImage` |
 
 What works where (0.7):
 
@@ -126,6 +126,12 @@ What works where (0.7):
 | Lock together, wake the screen on arrival | Yes | Yes | Yes |
 | Use whichever keyboard and mouse you touch | Yes | Yes | No |
 | Explorer / Finder "Send to" | Yes | Command line | Command line |
+| Drag files across the screen edge | Yes | Yes | Yes |
+| Both keyboards work both ways (two-way) | Yes | Yes | X11 and Wayland |
+| Control other PCs | Yes | Yes | X11; Wayland through the portal (beta) |
+| Game controllers follow the pointer | Share and receive (ViGEmBus) | No | Receive |
+| Sound follows the pointer | Yes | No | No |
+| Phone remote, local API, event commands | Yes | Yes | Yes |
 
 On a Mac, FlowKVM asks for **Accessibility** (to be controlled) and **Input Monitoring** (to control
 other PCs) in System Settings → Privacy & Security; Home shows what's missing. On Linux under
@@ -196,8 +202,8 @@ other, use `./scripts/dev.ps1`.
 
 ## Roadmap
 
-Coming next: code signing for Windows and the Microsoft Store, dragging files across the screen
-edge, and controlling other PCs from Linux under Wayland. The full list is in [ROADMAP.md](ROADMAP.md).
+Coming next: code signing for Windows and the Microsoft Store, a relay for connecting across the
+internet without a VPN, and more languages. The full list is in [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 

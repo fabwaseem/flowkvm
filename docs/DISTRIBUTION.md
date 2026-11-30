@@ -55,6 +55,32 @@ one at a time.
 | AlternativeTo | Submitted, in the free review queue | Listing only | Done; add `AnjumLabs.FlowKVM` as its winget ID once winget approves it |
 | Download sites (Softpedia, Uptodown…) | Not listed | Mostly (they track updates) | Submit once (list below) |
 
+## MSI and managed settings (organizations)
+
+Every release also has `FlowKVM_<version>_x64_en-US.msi` (per-machine install, for Intune, Group
+Policy software installation, SCCM). Installed copies update from the MSI entry in `latest.json`;
+organizations that deploy updates themselves set `auto_check_updates = false` by policy.
+
+Settings can be forced with `policy.toml` (same sections and names as `config.toml`):
+
+* Windows: `%ProgramData%\FlowKVM\policy.toml`
+* macOS: `/Library/Application Support/FlowKVM/policy.toml`
+* Linux: `/etc/flowkvm/policy.toml`
+
+```toml
+[clipboard]
+files = false            # no file sharing
+
+[app]
+auto_check_updates = false
+phone_remote = false
+
+[policy]
+allow_new_pairings = false   # only PCs paired before can connect
+```
+
+Forced settings show as managed in Settings and can't be changed there.
+
 ## winget
 
 1. **Accept the Contributor License Agreement.** On
