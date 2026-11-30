@@ -20,6 +20,7 @@ mod cli;
 mod dropzone;
 mod halo;
 mod local_api;
+mod phone;
 mod popup;
 mod send_to;
 mod share;
@@ -139,12 +140,19 @@ fn save_config(app: AppHandle, s: State<'_, AppState>, config: Config) -> Res<()
         let old = s.engine.config().app;
         old.local_api != config.app.local_api || old.local_api_port != config.app.local_api_port
     };
+    let phone_changed = {
+        let old = s.engine.config().app;
+        old.phone_remote != config.app.phone_remote || old.phone_port != config.app.phone_port
+    };
     s.engine.update_config(config)?;
     if send_to_changed {
         send_to::sync(send_to);
     }
     if api_changed {
         local_api::sync(&app);
+    }
+    if phone_changed {
+        phone::sync(&app);
     }
     let al = app.autolaunch();
     let enabled = al.is_enabled().unwrap_or(false);
@@ -242,6 +250,26 @@ fn disconnect(s: State<'_, AppState>) {
 #[tauri::command]
 fn reconnect(s: State<'_, AppState>) {
     s.engine.reconnect();
+}
+
+/// Phone remote: the addresses to open and the PIN.
+#[tauri::command]
+fn phone_info(s: State<'_, AppState>, renew: bool) -> Res<(Vec<String>, String)> {
+    let st = s.engine.status();
+    let dir = std::path::PathBuf::from(&st.config_dir);
+    let pin = if renew {
+        phone::new_pin(&dir)
+    } else {
+        phone::pin(&dir)
+    }
+    .ok_or("Couldn't save the PIN.")?;
+    let port = s.engine.config().app.phone_port;
+    let urls = st
+        .interfaces
+        .iter()
+        .map(|i| format!("http://{}:{port}", i.ip))
+        .collect();
+    Ok((urls, pin))
 }
 
 #[tauri::command]
@@ -781,6 +809,7 @@ pub fn run() {
             });
             send_to::sync(app.state::<AppState>().engine.config().app.send_to_menu);
             local_api::sync(app.handle());
+            phone::sync(app.handle());
             // Started with a command line action and no window wanted (e.g. --send).
             let args: Vec<String> = std::env::args().collect();
             let ran_cli = cli::run(app.handle(), &args);
@@ -899,6 +928,7 @@ pub fn run() {
             delete_profile,
             apply_profile,
             current_network,
+            phone_info,
             request_permissions,
             open_permission_settings,
         ])

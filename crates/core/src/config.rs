@@ -294,6 +294,9 @@ pub struct AppConfig {
     /// `api-token` in the data folder.
     pub local_api: bool,
     pub local_api_port: u16,
+    /// Serve the phone remote (touchpad and keyboard in a phone's browser) on the network.
+    pub phone_remote: bool,
+    pub phone_port: u16,
 }
 
 impl Default for AppConfig {
@@ -306,6 +309,8 @@ impl Default for AppConfig {
             send_to_menu: true,
             local_api: false,
             local_api_port: 47809,
+            phone_remote: false,
+            phone_port: 47812,
         }
     }
 }
@@ -434,6 +439,120 @@ impl Config {
     }
 }
 
+/* ───────────────────────────── Managed settings ───────────────────────────── */
+
+/// Where an administrator puts `policy.toml` (deployed with Group Policy, Intune, MDM or a
+/// configuration tool). It has the same sections as config.toml; every value in it is forced
+/// and can't be changed in the app. A `[policy]` section adds rules of its own:
+/// `allow_new_pairings = false` stops connecting new PCs.
+pub fn policy_path() -> PathBuf {
+    if cfg!(windows) {
+        let base = std::env::var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        base.join("FlowKVM").join("policy.toml")
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from("/Library/Application Support/FlowKVM/policy.toml")
+    } else {
+        PathBuf::from("/etc/flowkvm/policy.toml")
+    }
+}
+
+/// Managed settings (empty when there is no policy file).
+#[derive(Debug, Clone, Default)]
+pub struct Policy {
+    forced: toml::Table,
+    /// `[policy] allow_new_pairings`.
+    pub allow_new_pairings: bool,
+}
+
+impl Policy {
+    pub fn load() -> Self {
+        Self::from_path(&policy_path())
+    }
+
+    pub fn from_path(path: &Path) -> Self {
+        let mut forced: toml::Table = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| match toml::from_str(&s) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "ignoring an unreadable policy file");
+                    None
+                }
+            })
+            .unwrap_or_default();
+        let rules = forced.remove("policy");
+        let allow_new_pairings = rules
+            .as_ref()
+            .and_then(|r| r.get("allow_new_pairings"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        if !forced.is_empty() || rules.is_some() {
+            tracing::info!(path = %path.display(), "managed settings in effect");
+        }
+        Self {
+            forced,
+            allow_new_pairings,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.forced.is_empty() && self.allow_new_pairings
+    }
+
+    /// `cfg` with every managed value forced.
+    pub fn apply(&self, cfg: &Config) -> Config {
+        if self.forced.is_empty() {
+            return cfg.clone();
+        }
+        let Ok(toml::Value::Table(mut t)) = toml::Value::try_from(cfg) else {
+            return cfg.clone();
+        };
+        fn merge(dst: &mut toml::Table, src: &toml::Table) {
+            for (k, v) in src {
+                match (dst.get_mut(k), v) {
+                    (Some(toml::Value::Table(d)), toml::Value::Table(s)) => merge(d, s),
+                    _ => {
+                        dst.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        merge(&mut t, &self.forced);
+        match toml::Value::Table(t).try_into::<Config>() {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(error = %e, "policy values don't fit the settings; ignored");
+                cfg.clone()
+            }
+        }
+    }
+
+    /// Managed settings as dotted names ("clipboard.files"), for the app to show as locked.
+    pub fn locked(&self) -> Vec<String> {
+        fn walk(prefix: &str, t: &toml::Table, out: &mut Vec<String>) {
+            for (k, v) in t {
+                let name = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
+                match v {
+                    toml::Value::Table(s) => walk(&name, s, out),
+                    _ => out.push(name),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk("", &self.forced, &mut out);
+        if !self.allow_new_pairings {
+            out.push("policy.allow_new_pairings".into());
+        }
+        out
+    }
+}
+
 /// Write via temp file + rename so a crash never leaves a truncated file.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
@@ -547,5 +666,48 @@ mod tests {
         let mut c = Config::default();
         c.network.bind_address = "not-an-ip".into();
         assert!(c.validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn policy_forces_values_and_reports_them() {
+        let dir = std::env::temp_dir().join(format!("flowkvm-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("policy.toml");
+        std::fs::write(
+            &p,
+            "[clipboard]
+files = false
+[app]
+auto_check_updates = false
+[policy]
+allow_new_pairings = false
+",
+        )
+        .unwrap();
+        let pol = Policy::from_path(&p);
+        let mut c = Config::default();
+        c.clipboard.images = false;
+        let forced = pol.apply(&c);
+        assert!(!forced.clipboard.files);
+        assert!(!forced.app.auto_check_updates);
+        assert!(!forced.clipboard.images, "other values stay");
+        assert!(!pol.allow_new_pairings);
+        let mut l = pol.locked();
+        l.sort();
+        assert_eq!(
+            l,
+            [
+                "app.auto_check_updates",
+                "clipboard.files",
+                "policy.allow_new_pairings"
+            ]
+        );
+        assert!(Policy::from_path(&dir.join("none.toml")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

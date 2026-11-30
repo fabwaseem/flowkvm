@@ -184,6 +184,8 @@ export interface StatusSnapshot {
   switch_order: string[];
   /** Paired PCs that can be woken from sleep. */
   wakeable: string[];
+  /** Settings an administrator manages ("clipboard.files", …). */
+  managed: string[];
   local_device: DeviceStatus;
 }
 
@@ -303,6 +305,8 @@ export interface Config {
     send_to_menu: boolean;
     local_api: boolean;
     local_api_port: number;
+    phone_remote: boolean;
+    phone_port: number;
   };
   layout: {
     machines: { machine_id: string; x: number; y: number; monitors: MonitorInfo[] }[];
@@ -450,6 +454,7 @@ export const api = {
   deleteProfile: (name: string) => invoke<void>("delete_profile", { name }),
   applyProfile: (name: string) => invoke<void>("apply_profile", { name }),
   currentNetwork: () => invoke<string>("current_network"),
+  phoneInfo: (renew: boolean) => invoke<[string[], string]>("phone_info", { renew }),
 };
 
 export function errorText(e: unknown): string {

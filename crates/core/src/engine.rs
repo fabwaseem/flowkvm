@@ -97,6 +97,10 @@ struct Inner {
     transfers: Arc<crate::transfer::Transfers>,
     /// Network adapters of paired PCs, for Wake-on-LAN.
     wake: Arc<crate::wake::WakeBook>,
+    /// Settings an administrator manages (policy.toml).
+    policy: crate::config::Policy,
+    /// Injects phone remote input on this PC (created when first used).
+    local_sink: Mutex<Option<Box<dyn crate::injector::InputSink>>>,
 }
 
 pub struct Engine {
@@ -157,6 +161,8 @@ pub struct StatusSnapshot {
     pub switch_order: Vec<String>,
     /// Paired PCs that can be woken from sleep (hex ids).
     pub wakeable: Vec<String>,
+    /// Settings an administrator manages ("clipboard.files", …): shown locked.
+    pub managed: Vec<String>,
     /// This PC's battery and Wi-Fi signal.
     pub local_device: flowkvm_protocol::DeviceStatus,
 }
@@ -238,7 +244,9 @@ impl Engine {
         std::fs::create_dir_all(&opts.home)
             .map_err(|e| format!("can't create {}: {e}", opts.home.display()))?;
         let config_path = opts.home.join("config.toml");
-        let mut cfg = Config::load(&config_path).map_err(|e| format!("config: {e}"))?;
+        let policy = crate::config::Policy::load();
+        let mut cfg =
+            policy.apply(&Config::load(&config_path).map_err(|e| format!("config: {e}"))?);
         if cfg.validate().is_err() {
             tracing::warn!("invalid config values; falling back to defaults where needed");
             let def = Config::default();
@@ -281,6 +289,8 @@ impl Engine {
             crate::transfer::Transfers::new(opts.platform.clone(), hub.clone(), cfg.clone());
         let inner = Arc::new(Inner {
             wake: Arc::new(crate::wake::WakeBook::open(&opts.home)),
+            local_sink: Mutex::new(None),
+            policy,
             transfers,
             discovered: Default::default(),
             invites: Default::default(),
@@ -350,6 +360,7 @@ impl Engine {
         machine_id_hex: &str,
         share_from_here: bool,
     ) -> Result<(), String> {
+        self.inner.check_new_pairing(machine_id_hex)?;
         let id = flowkvm_security::unhex::<16>(machine_id_hex).ok_or("unknown device")?;
         let peer_fp = self
             .inner
@@ -402,6 +413,7 @@ impl Engine {
     /// `Request` (the other PC wants this one's keyboard and mouse): this PC becomes the host
     /// and offers back; the requesting PC accepts that offer automatically.
     pub fn accept_invite(&self, machine_id_hex: &str) -> Result<(), String> {
+        self.inner.check_new_pairing(machine_id_hex)?;
         let id = flowkvm_security::unhex::<16>(machine_id_hex).ok_or("unknown device")?;
         let (invite, host_fp, online) = {
             let d = self.inner.discovered.lock();
@@ -543,6 +555,7 @@ impl Engine {
     /// Open a pairing window and return the code to show (this PC becomes the host). Manual
     /// pairing for networks where PCs can't see each other.
     pub fn start_pairing(&self) -> Result<PairingView, String> {
+        self.inner.check_new_pairing("")?;
         self.inner.ensure_role(Role::Host)?;
         self.open_pairing_window(PairingWindow::new(PAIRING_TTL))
     }
@@ -573,6 +586,7 @@ impl Engine {
     /// Pair with a host using the code it displays (this PC becomes a client). `target` is an address
     /// ("192.168.1.10[:port]") or a discovered machine id; empty = automatic.
     pub fn pair_with(&self, code: &str, target: Option<&str>) -> Result<(), String> {
+        self.inner.check_new_pairing("")?;
         self.start_pair(code, target, None)
     }
 
@@ -815,6 +829,7 @@ impl Engine {
                 .iter()
                 .map(|id| flowkvm_security::hex(id))
                 .collect(),
+            managed: i.policy.locked(),
             stay: i.router_shared.stay.load(Relaxed),
             auto_stay: i.router_shared.auto_stay.load(Relaxed),
             switch_order,
@@ -932,6 +947,23 @@ Uptime: {} s
             .ok_or("No arrangement with that name.")?;
         c.layout = p.layout.clone();
         self.update_config(c)
+    }
+
+    /// Input from the phone remote: goes to the PC that has the pointer (this one, or the PC
+    /// this one controls right now).
+    pub fn remote_input(&self, events: &[flowkvm_protocol::InputEvent]) {
+        let remote = self.inner.router_shared.owner.load(Relaxed) != flowkvm_state::LOCAL_OWNER;
+        if remote {
+            if let Some(Service::Host { ctx, .. }) = &*self.inner.service.lock() {
+                for e in events {
+                    ctx.router.send(RouterCommand::Synthetic(*e));
+                }
+                return;
+            }
+        }
+        let mut sink = self.inner.local_sink.lock();
+        sink.get_or_insert_with(|| self.inner.platform.input_sink())
+            .inject(events);
     }
 
     /// Wake a sleeping paired PC (Wake-on-LAN).
@@ -1619,6 +1651,8 @@ impl Inner {
     }
 
     fn update_config(self: &Arc<Self>, new: Config) -> Result<(), String> {
+        // Managed settings always win.
+        let new = self.policy.apply(&new);
         new.validate()?;
         let old = self.cfg.read().clone();
         if old == new {
@@ -1644,6 +1678,20 @@ impl Inner {
         self.refresh_beacon();
         self.hub.emit(EngineEvent::Status);
         Ok(())
+    }
+
+    /// Managed settings may forbid connecting PCs that aren't paired yet.
+    fn check_new_pairing(&self, machine_id_hex: &str) -> Result<(), String> {
+        if self.policy.allow_new_pairings {
+            return Ok(());
+        }
+        let known = flowkvm_security::unhex::<16>(machine_id_hex)
+            .is_some_and(|id| self.store.find_by_machine(&id).is_some());
+        if known {
+            Ok(())
+        } else {
+            Err("Your organization doesn't allow connecting new PCs.".into())
+        }
     }
 
     /// Which network this PC is on: the Wi-Fi name, else the subnet of its first adapter.
