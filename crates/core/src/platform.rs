@@ -12,6 +12,9 @@ pub trait RouterSink: Send + Sync {
     fn send(&self, cmd: RouterCommand);
 }
 
+/// Receives captured sound: (sample rate, channels, interleaved samples).
+pub type AudioSink = Box<dyn FnMut(u32, u16, &[i16]) + Send>;
+
 pub type SysEventCallback = Box<dyn Fn(SysEvent) + Send + Sync>;
 
 pub trait Platform: Send + Sync {
@@ -90,6 +93,25 @@ pub trait Platform: Send + Sync {
     fn wifi_name(&self) -> Option<String> {
         None
     }
+    /// Game controllers connected to this PC.
+    fn read_gamepads(&self) -> Vec<flowkvm_protocol::GamepadState> {
+        Vec::new()
+    }
+    /// Play a game controller state on a virtual controller.
+    fn play_gamepad(&self, _s: flowkvm_protocol::GamepadState) {}
+    /// Unplug the virtual controllers.
+    fn reset_gamepads(&self) {}
+    /// Virtual controllers can be made here.
+    fn gamepads_available(&self) -> bool {
+        false
+    }
+    /// Capture what this PC plays; `cb` gets (rate, channels, samples). Stops when the
+    /// returned guard is dropped. `None` where it isn't possible.
+    fn start_audio_capture(&self, _cb: AudioSink) -> Option<Box<dyn Send>> {
+        None
+    }
+    /// Play sound from another PC.
+    fn play_audio(&self, _rate: u32, _channels: u16, _pcm: Vec<i16>) {}
     /// What this PC can do right now ([`flowkvm_protocol::caps`] bits) and, if something is
     /// missing, why (shown on the other PC). Permissions can change at runtime.
     fn capabilities(&self) -> (u32, String) {
@@ -215,6 +237,8 @@ mod native {
     pub struct NativePlatform {
         hooks: Mutex<Option<w::HookThread>>,
         sys: Mutex<Option<w::SysEventsThread>>,
+        pads: Mutex<Option<w::VirtualPads>>,
+        player: Mutex<Option<w::AudioPlayer>>,
     }
 
     impl NativePlatform {
@@ -335,6 +359,35 @@ mod native {
         }
         fn wifi_name(&self) -> Option<String> {
             w::wifi_name()
+        }
+        fn read_gamepads(&self) -> Vec<flowkvm_protocol::GamepadState> {
+            w::read_gamepads()
+        }
+        fn play_gamepad(&self, s: flowkvm_protocol::GamepadState) {
+            self.pads
+                .lock()
+                .get_or_insert_with(w::VirtualPads::new)
+                .update(s);
+        }
+        fn reset_gamepads(&self) {
+            if let Some(p) = self.pads.lock().as_ref() {
+                p.reset();
+            }
+        }
+        fn gamepads_available(&self) -> bool {
+            w::virtual_pads_available()
+        }
+        fn start_audio_capture(&self, cb: AudioSink) -> Option<Box<dyn Send>> {
+            w::start_audio_capture(cb).map(|g| Box::new(g) as Box<dyn Send>)
+        }
+        fn play_audio(&self, rate: u32, channels: u16, pcm: Vec<i16>) {
+            let mut p = self.player.lock();
+            if p.is_none() {
+                *p = w::AudioPlayer::new();
+            }
+            if let Some(p) = p.as_ref() {
+                p.play(rate, channels, pcm);
+            }
         }
         fn start_system_events(&self, cb: SysEventCallback) -> Result<(), String> {
             let t = w::SysEventsThread::spawn(Box::new(cb)).map_err(|e| e.to_string())?;

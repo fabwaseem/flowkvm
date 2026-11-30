@@ -110,6 +110,8 @@ pub enum MessageType {
     /// The sender's screen was locked: lock this one too (peers announcing
     /// [`crate::caps::LOCK_SCREEN`]).
     LockScreen = 0x25,
+    /// A game controller's state (peers announcing [`crate::caps::GAMEPAD`]).
+    Gamepad = 0x26,
     ScreenTopology = 0x30,
     ClipboardUpdate = 0x31,
     ReleaseAll = 0x40,
@@ -130,7 +132,12 @@ pub enum MessageType {
     ClipPart = 0x56,
     /// Sender → receiver: the fetched entry is complete.
     ClipPartEnd = 0x57,
+    /// Transfer connection, peers 0.7+: sound from the sender, as 16-bit PCM.
+    Audio = 0x58,
 }
+
+/// Most PCM bytes in one Audio message (about 50 ms of 48 kHz stereo).
+pub const MAX_AUDIO_BYTES: usize = 16 * 1024;
 
 /// ClipFetch index that asks for the whole transfer at once.
 pub const FETCH_ALL: u32 = u32::MAX;
@@ -143,7 +150,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 32] = [
+    pub const ALL: [MessageType; 34] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -163,6 +170,7 @@ impl MessageType {
         MessageType::SwapRoles,
         MessageType::DeviceStatus,
         MessageType::LockScreen,
+        MessageType::Gamepad,
         MessageType::ScreenTopology,
         MessageType::ClipboardUpdate,
         MessageType::ReleaseAll,
@@ -176,6 +184,7 @@ impl MessageType {
         MessageType::ClipFetch,
         MessageType::ClipPart,
         MessageType::ClipPartEnd,
+        MessageType::Audio,
     ];
 
     pub fn from_u8(v: u8) -> Result<Self> {
@@ -207,6 +216,7 @@ impl MessageType {
             SwapRoles => LengthRule::Exact(0),
             DeviceStatus => LengthRule::Max(6 + 6 * crate::MAX_MACS as u32),
             LockScreen => LengthRule::Exact(0),
+            Gamepad => LengthRule::Exact(15),
             Heartbeat => LengthRule::Exact(8),
             HeartbeatAck => LengthRule::Exact(8 + ClientStats::ENCODED_LEN as u32),
             ScreenTopology => {
@@ -219,6 +229,7 @@ impl MessageType {
             ClipOffer | ClipAnnounce | ClipChunk | ClipPart => LengthRule::Max(MAX_PAYLOAD),
             ClipFetch | ClipPartEnd => LengthRule::Exact(12),
             ClipDone => LengthRule::Exact(8),
+            Audio => LengthRule::Max(4 + 1 + 4 + MAX_AUDIO_BYTES as u32),
             ClipCancel => LengthRule::Exact(9),
         }
     }

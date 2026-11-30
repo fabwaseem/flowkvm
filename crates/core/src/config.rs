@@ -139,6 +139,11 @@ pub struct InputConfig {
     pub follow_touch: bool,
     /// While you use one PC, the connected PCs don't go to sleep or turn their screens off.
     pub keep_awake_together: bool,
+    /// Game controllers on this PC work on the PC that has the pointer.
+    pub share_gamepads: bool,
+    /// Sound follows the pointer: while this PC controls another one, what that PC plays comes
+    /// out of this PC's speakers (turn it on on both).
+    pub audio_follows_pointer: bool,
 }
 
 /// What it takes to cross an edge.
@@ -241,6 +246,8 @@ impl Default for InputConfig {
             lock_together: false,
             follow_touch: false,
             keep_awake_together: false,
+            share_gamepads: false,
+            audio_follows_pointer: false,
         }
     }
 }

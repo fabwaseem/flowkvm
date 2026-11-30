@@ -99,6 +99,8 @@ struct Inner {
     wake: Arc<crate::wake::WakeBook>,
     /// Settings an administrator manages (policy.toml).
     policy: crate::config::Policy,
+    /// Captures this PC's sound for the PC that controls it (sound follows the pointer).
+    audio_capture: Mutex<Option<Box<dyn Send>>>,
     /// Injects phone remote input on this PC (created when first used).
     local_sink: Mutex<Option<Box<dyn crate::injector::InputSink>>>,
 }
@@ -290,6 +292,7 @@ impl Engine {
         let inner = Arc::new(Inner {
             wake: Arc::new(crate::wake::WakeBook::open(&opts.home)),
             local_sink: Mutex::new(None),
+            audio_capture: Mutex::new(None),
             policy,
             transfers,
             discovered: Default::default(),
@@ -1566,6 +1569,15 @@ impl Inner {
                         continue;
                     }
                 };
+                *hub.pointer_on.write() = (to != flowkvm_state::LOCAL_OWNER)
+                    .then(|| {
+                        c.machines
+                            .lock()
+                            .entries
+                            .get(to as usize - 1)
+                            .map(|e| e.machine_id)
+                    })
+                    .flatten();
                 if to == flowkvm_state::LOCAL_OWNER
                     && matches!(reason, SwitchReason::Edge | SwitchReason::Jump)
                 {
@@ -1589,6 +1601,7 @@ impl Inner {
         }));
         tasks.push(self.spawn_wifi_keeper());
         tasks.push(self.spawn_fullscreen_watcher());
+        spawn_gamepad_poller(&ctx, self.router_shared.clone(), self.platform.clone());
         Ok(Service::Host { ctx, tasks })
     }
 
@@ -1670,6 +1683,8 @@ impl Inner {
             self.start_service()?;
         } else {
             self.apply_live();
+            let client = matches!(&*self.service.lock(), Some(Service::Client { .. }));
+            self.sync_audio(client);
         }
         if old.network != new.network {
             self.stop_discovery();
@@ -1678,6 +1693,28 @@ impl Inner {
         self.refresh_beacon();
         self.hub.emit(EngineEvent::Status);
         Ok(())
+    }
+
+    /// Sound follows the pointer: the controlled PC captures what it plays while the setting
+    /// is on.
+    fn sync_audio(&self, client: bool) {
+        let want = client && self.cfg.read().input.audio_follows_pointer;
+        let mut cur = self.audio_capture.lock();
+        if want == cur.is_some() {
+            return;
+        }
+        *cur = if want {
+            let t = self.transfers.clone();
+            let g = self
+                .platform
+                .start_audio_capture(Box::new(move |rate, ch, s| t.send_audio(rate, ch, s)));
+            if g.is_none() {
+                tracing::info!("sound can't be captured on this PC");
+            }
+            g
+        } else {
+            None
+        };
     }
 
     /// Managed settings may forbid connecting PCs that aren't paired yet.
@@ -1916,6 +1953,7 @@ impl Inner {
         tasks.push(self.rt.spawn(run_client(c)));
         tasks.push(self.spawn_wifi_keeper());
         tasks.push(self.spawn_follow_touch(ctx.clone()));
+        self.sync_audio(true);
         Ok(Service::Client {
             ctx,
             tasks,
@@ -2026,6 +2064,7 @@ impl Inner {
     }
 
     fn stop_service(&self) {
+        self.sync_audio(false);
         let svc = self.service.lock().take();
         match svc {
             Some(Service::Host { ctx, tasks }) => {
@@ -2085,6 +2124,69 @@ impl Inner {
             .sharing
             .store(cfg.input.sharing_enabled, Relaxed);
     }
+}
+
+/// Game controllers: while another PC has the pointer, read this PC's controllers and send
+/// what changes to that PC (sticks and buttons go neutral there when the pointer leaves).
+fn spawn_gamepad_poller(
+    ctx: &Arc<HostCtx>,
+    shared: Arc<RouterShared>,
+    platform: Arc<dyn Platform>,
+) {
+    let weak = Arc::downgrade(ctx);
+    let _ = std::thread::Builder::new()
+        .name("flowkvm-gamepad-poll".into())
+        .spawn(move || {
+            let mut last: [Option<flowkvm_protocol::GamepadState>; 4] = [None; 4];
+            let mut target: Option<[u8; 16]> = None;
+            loop {
+                let Some(ctx) = weak.upgrade() else { break };
+                let send = |to: &[u8; 16], g: flowkvm_protocol::GamepadState| {
+                    if let Some((_, tx)) = ctx.controls.lock().get(to) {
+                        let _ = tx.try_send(Control::Gamepad(g));
+                    }
+                };
+                let owner = shared.owner.load(Relaxed);
+                let enabled = ctx.cfg.read().input.share_gamepads;
+                let now_target = (enabled && owner != flowkvm_state::LOCAL_OWNER)
+                    .then(|| {
+                        ctx.machines
+                            .lock()
+                            .entries
+                            .get(owner as usize - 1)
+                            .map(|e| e.machine_id)
+                    })
+                    .flatten();
+                if now_target != target {
+                    // Leave nothing pressed on the PC the pointer left.
+                    if let Some(old) = target {
+                        for g in last.iter().flatten() {
+                            send(&old, flowkvm_protocol::GamepadState::neutral(g.index));
+                        }
+                    }
+                    last = [None; 4];
+                    target = now_target;
+                }
+                let Some(to) = target else {
+                    drop(ctx);
+                    std::thread::sleep(Duration::from_millis(if enabled { 30 } else { 300 }));
+                    continue;
+                };
+                let pads = platform.read_gamepads();
+                for slot in 0..4u8 {
+                    let now = pads.iter().find(|g| g.index == slot).copied();
+                    let prev = last[slot as usize];
+                    match (now, prev) {
+                        (Some(g), p) if p != Some(g) => send(&to, g),
+                        (None, Some(_)) => send(&to, flowkvm_protocol::GamepadState::neutral(slot)),
+                        _ => {}
+                    }
+                    last[slot as usize] = now;
+                }
+                drop(ctx);
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        });
 }
 
 fn on_sys_event(weak: &Weak<Inner>, ev: SysEvent) {

@@ -214,6 +214,8 @@ pub struct StatusHub {
     pub wakeable: RwLock<Vec<String>>,
     /// When this PC was last locked because another PC asked: that lock isn't passed on.
     pub locked_by_peer: parking_lot::Mutex<Option<Instant>>,
+    /// The paired PC that has the pointer right now (on the PC that shares), if not this one.
+    pub pointer_on: RwLock<Option<[u8; 16]>>,
 }
 
 impl StatusHub {
@@ -235,6 +237,7 @@ impl StatusHub {
             local_device: RwLock::new(Default::default()),
             wakeable: RwLock::new(Vec::new()),
             locked_by_peer: parking_lot::Mutex::new(None),
+            pointer_on: RwLock::new(None),
         }
     }
 

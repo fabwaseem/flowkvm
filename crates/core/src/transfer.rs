@@ -53,6 +53,11 @@ pub fn peer_supports_lazy(version: &str) -> bool {
     parse_version(version) >= LAZY_PEER_VERSION
 }
 
+/// Does a peer reporting `version` take sound on the transfer link?
+pub fn peer_supports_audio(version: &str) -> bool {
+    parse_version(version) >= (0, 7, 0)
+}
+
 fn parse_version(version: &str) -> (u32, u32, u32) {
     let mut it = version
         .trim()
@@ -123,6 +128,12 @@ enum LinkCmd {
     },
     /// Tell the peer files are available on request.
     Announce(Arc<Outgoing>),
+    /// Sound for the peer (dropped when the link is busy).
+    Audio {
+        rate: u32,
+        channels: u8,
+        pcm: Vec<u8>,
+    },
     /// The peer asked for an entry (or everything) of what we announced.
     Serve {
         id: u64,
@@ -140,6 +151,8 @@ struct Link {
     generation: u64,
     /// The peer fetches files on paste (0.6+).
     lazy: bool,
+    /// The peer takes sound on this link (0.7+).
+    audio: bool,
 }
 
 /// One pending fetch on the receiving side: data for the reader that asked for it.
@@ -316,6 +329,26 @@ impl Transfers {
 
     /* ─────────────────────────── sending ─────────────────────────── */
 
+    /// Send sound to the PCs that take it (skipped when a link is busy; silence isn't sent).
+    pub fn send_audio(&self, rate: u32, channels: u16, samples: &[i16]) {
+        if samples.iter().all(|&s| s.unsigned_abs() < 8) {
+            return;
+        }
+        let mut pcm = Vec::with_capacity(samples.len() * 2);
+        for s in samples {
+            pcm.extend_from_slice(&s.to_le_bytes());
+        }
+        for l in self.links.lock().values().filter(|l| l.audio) {
+            for chunk in pcm.chunks(flowkvm_protocol::MAX_AUDIO_BYTES & !3) {
+                let _ = l.tx.try_send(LinkCmd::Audio {
+                    rate,
+                    channels: channels.min(8) as u8,
+                    pcm: chunk.to_vec(),
+                });
+            }
+        }
+    }
+
     /// A newer copy replaced this transfer (files sent on purpose are never replaced).
     fn superseded(&self, id: u64) -> bool {
         self.latest_out.load(Relaxed) != id && !self.sends.lock().contains(&id)
@@ -489,6 +522,7 @@ impl Transfers {
         peer_id: [u8; 16],
         peer_name: String,
         lazy: bool,
+        audio: bool,
         mut r: FrameReader<R>,
         w: FrameWriter<W>,
     ) where
@@ -503,6 +537,7 @@ impl Transfers {
                 tx: tx.clone(),
                 generation,
                 lazy,
+                audio,
             },
         );
         tracing::info!(peer = %peer_name, "transfer link up");
@@ -514,6 +549,23 @@ impl Transfers {
                 Err(_) => break,
             };
             match frame.message {
+                Message::Audio {
+                    rate,
+                    channels,
+                    pcm,
+                } => {
+                    // Played only while this peer has the pointer.
+                    let here = *self.hub.pointer_on.read() == Some(peer_id);
+                    if here && self.cfg.read().input.audio_follows_pointer {
+                        let s: Vec<i16> = pcm
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|b| i16::from_le_bytes(*b))
+                            .collect();
+                        self.platform.play_audio(rate, channels as u16, s);
+                    }
+                }
                 Message::ClipOffer(offer) => {
                     if let Some(old) = incoming.take() {
                         self.abort_incoming(old, TransferState::Cancelled, None)
@@ -637,6 +689,18 @@ impl Transfers {
                 LinkCmd::Fetch { id, index } => {
                     w.send(&Message::ClipFetch { id, index }).await.map(|_| ())
                 }
+                LinkCmd::Audio {
+                    rate,
+                    channels,
+                    pcm,
+                } => w
+                    .send(&Message::Audio {
+                        rate,
+                        channels,
+                        pcm,
+                    })
+                    .await
+                    .map(|_| ()),
                 LinkCmd::Serve { id, index } => {
                     self.serve(id, index, peer_id, &peer_name, &mut w).await
                 }

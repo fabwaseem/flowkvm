@@ -2,6 +2,8 @@ import {
   ArrowDataTransferHorizontalIcon,
   CommandLineIcon,
   ComputerIcon,
+  GameController01Icon,
+  VolumeHighIcon,
   SmartPhone01Icon,
   Copy01Icon,
   Download04Icon,
@@ -151,6 +153,24 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
             description="When this PC is controlled by another one, using this PC's own keyboard or mouse makes it the one that shares (the PCs swap in about a second). Turn it on on both PCs."
           >
             <Toggle checked={cfg.input.follow_touch} onChange={(v) => update((c) => (c.input.follow_touch = v))} label="Use whichever keyboard and mouse you touch" />
+          </SettingsCard>
+        )}
+        {os === "windows" && (
+          <SettingsCard
+            icon={GameController01Icon}
+            title="Share game controllers"
+            description="Xbox-compatible controllers on this PC work on the PC that has the pointer. That PC needs the free ViGEmBus driver on Windows; Linux works as is."
+          >
+            <Toggle checked={cfg.input.share_gamepads} onChange={(v) => update((c) => (c.input.share_gamepads = v))} label="Share game controllers" />
+          </SettingsCard>
+        )}
+        {os === "windows" && (
+          <SettingsCard
+            icon={VolumeHighIcon}
+            title="Sound follows the pointer"
+            description="While this PC controls another one, what that PC plays comes out of this PC's speakers. Turn it on on both PCs (Windows)."
+          >
+            <Toggle checked={cfg.input.audio_follows_pointer} onChange={(v) => update((c) => (c.input.audio_follows_pointer = v))} label="Sound follows the pointer" />
           </SettingsCard>
         )}
         <SettingsCard icon={SquareLock02Icon} title="Keep awake together" description="While you use any of your PCs, the connected ones don't go to sleep or turn their screens off">

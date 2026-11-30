@@ -20,6 +20,8 @@ pub enum Control {
     DeviceStatus(flowkvm_protocol::DeviceStatus),
     /// This PC was locked: lock the peer too (if it understands it).
     LockScreen,
+    /// A game controller's state, for the PC that has the pointer.
+    Gamepad(flowkvm_protocol::GamepadState),
 }
 
 /// Another PC was locked: lock this one too, when "Lock together" is on. The lock that

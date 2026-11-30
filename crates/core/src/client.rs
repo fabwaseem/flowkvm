@@ -499,6 +499,8 @@ pub async fn run_session<R, W>(
                     }
                     w.push(&Message::LockScreen);
                 }
+                // The controlled PC doesn't send controller input.
+                Control::Gamepad(_) => continue,
             }
             hub.diag.frames_sent.inc();
             w.flush().await?;
@@ -594,6 +596,16 @@ pub async fn run_session<R, W>(
                         },
                     )?;
                 }
+                Message::Gamepad(g) => {
+                    rctx.platform.play_gamepad(g);
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
                 Message::LockScreen => {
                     crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform);
                     forward(
@@ -673,6 +685,7 @@ pub async fn run_session<R, W>(
     if let Some(t) = transfer_link {
         t.abort();
     }
+    ctx.platform.reset_gamepads();
     // The injector releases everything for this session. Blocking send: must not be lost.
     let _ = ctx.inject.send(InjectCmd::End(sid));
     *ctx.control.lock() = None;
@@ -731,6 +744,7 @@ fn spawn_transfer_link(
                                     host_id,
                                     host_name.clone(),
                                     crate::transfer::peer_supports_lazy(&hs.peer_version),
+                                    crate::transfer::peer_supports_audio(&hs.peer_version),
                                     r,
                                     w,
                                 )

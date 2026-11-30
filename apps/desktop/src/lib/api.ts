@@ -286,6 +286,8 @@ export interface Config {
     lock_together: boolean;
     follow_touch: boolean;
     keep_awake_together: boolean;
+    share_gamepads: boolean;
+    audio_follows_pointer: boolean;
   };
   clipboard: {
     enabled: boolean;
