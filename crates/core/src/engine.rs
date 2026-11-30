@@ -1756,7 +1756,7 @@ impl Inner {
                 let Some(i) = inner.upgrade() else { break };
                 let cfg = i.cfg.read().clone();
                 // Keep awake: someone used a connected PC within the last minute.
-                if cfg.input.keep_awake_together && n % 3 == 0 {
+                if cfg.input.keep_awake_together && n.is_multiple_of(3) {
                     let busy = i.hub.sessions.read().iter().any(|s| {
                         s.device
                             .lock()
