@@ -215,7 +215,7 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
               <Ico icon={FolderOpenIcon} size={16} /> Open folder
             </Button>
           </SubRow>
-          <SubRow title="License" description="Open source under the MIT license · github.com/fabwaseem/flowkvm" />
+          <SubRow title="Downloads and release notes" description="github.com/fabwaseem/flowkvm" />
         </Expander>
       </Stack>
     </div>
