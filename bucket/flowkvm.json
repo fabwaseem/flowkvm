@@ -1,13 +1,13 @@
 {
-    "version": "0.3.1",
+    "version": "0.4.0",
     "description": "Share one keyboard and mouse between Windows PCs on your network, with near-zero latency.",
     "homepage": "https://fabwaseem.github.io/flowkvm/",
     "license": "MIT",
     "notes": "FlowKVM keeps running in the system tray. Update it with: scoop update flowkvm",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/fabwaseem/flowkvm/releases/download/v0.3.1/FlowKVM_0.3.1_x64-setup.exe#/dl.7z",
-            "hash": "79b7415e892f056f7439cc55715e7d275650e88283fa6c84099c79b791363b51"
+            "url": "https://github.com/fabwaseem/flowkvm/releases/download/v0.4.0/FlowKVM_0.4.0_x64-setup.exe#/dl.7z",
+            "hash": "ea65a9d2fb0e10366b25703c3d1d788209d82a132ef1d01722da0ce1ff45af07"
         }
     },
     "pre_install": [
