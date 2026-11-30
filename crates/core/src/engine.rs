@@ -44,12 +44,19 @@ pub struct EngineOptions {
 }
 
 impl EngineOptions {
-    #[cfg(windows)]
-    pub fn windows(home: Option<PathBuf>) -> Self {
+    /// This OS's real platform (hooks, injection, displays, clipboard).
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub fn native(home: Option<PathBuf>) -> Self {
         Self {
             home: home.unwrap_or_else(crate::config::default_home),
-            platform: Arc::new(crate::platform::WindowsPlatform::new()),
+            platform: Arc::new(crate::platform::NativePlatform::new()),
         }
+    }
+
+    /// Same as [`EngineOptions::native`] (name kept for existing callers).
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub fn windows(home: Option<PathBuf>) -> Self {
+        Self::native(home)
     }
 }
 
@@ -227,8 +234,8 @@ impl Engine {
             .thread_name("flowkvm-net")
             .on_thread_start(|| {
                 // Network readers forward input to the injector: keep their wake-up latency low.
-                #[cfg(windows)]
-                flowkvm_input_windows::raise_current_thread_priority();
+                #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+                crate::platform::backend::raise_current_thread_priority();
             })
             .enable_all()
             .build()

@@ -56,6 +56,58 @@ jobs:
           -p flowkvm-protocol -p flowkvm-state -p flowkvm-screen-layout
           -p flowkvm-diagnostics -p flowkvm-security -p flowkvm-networking
 
+  macos:
+    name: macOS · build, clippy, tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Frontend build (required to compile the Tauri crate)
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: tests
+        run: cargo test --workspace
+
+  linux:
+    name: Linux · build, clippy, tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: System libraries for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Frontend build (required to compile the Tauri crate)
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: tests
+        run: cargo test --workspace
+
   # Pull requests: prove the installer still builds. On main the release job builds it.
   installer:
     name: Windows · installer

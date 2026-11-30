@@ -76,27 +76,38 @@ pub struct PlatformRouterIo;
 
 impl crate::router::RouterIo for PlatformRouterIo {
     fn set_cursor(&mut self, x: i32, y: i32) {
-        #[cfg(windows)]
-        flowkvm_input_windows::set_cursor_pos(x, y);
-        #[cfg(not(windows))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        backend::set_cursor_pos(x, y);
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         let _ = (x, y);
     }
     fn lock_state(&self) -> Option<u8> {
-        #[cfg(windows)]
-        return Some(flowkvm_input_windows::lock_state());
-        #[cfg(not(windows))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        return Some(backend::lock_state());
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         None
     }
 }
 
+#[cfg(target_os = "linux")]
+pub use flowkvm_input_linux as backend;
+#[cfg(target_os = "macos")]
+pub use flowkvm_input_macos as backend;
+/// The OS backend: the same set of functions on every supported system.
 #[cfg(windows)]
-pub use win::WindowsPlatform;
+pub use flowkvm_input_windows as backend;
 
-#[cfg(windows)]
-mod win {
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub use native::NativePlatform;
+/// Kept for existing callers.
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub type WindowsPlatform = NativePlatform;
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod native {
+    use super::backend as w;
     use super::*;
     use crate::router::Router;
-    use flowkvm_input_windows as w;
     use parking_lot::Mutex;
 
     struct HookAdapter {
@@ -118,6 +129,12 @@ mod win {
         }
         fn on_key(&mut self, ev: w::RawKey) -> bool {
             self.router.on_win_key(ev)
+        }
+        fn on_hid_key(&mut self, code: Option<flowkvm_protocol::KeyCode>, up: bool) -> bool {
+            match code {
+                Some(c) => self.router.on_key(c, up),
+                None => self.router.on_unmapped_key(),
+            }
         }
         fn on_wake(&mut self) {
             self.drain();
@@ -156,19 +173,19 @@ mod win {
     }
 
     #[derive(Default)]
-    pub struct WindowsPlatform {
+    pub struct NativePlatform {
         hooks: Mutex<Option<w::HookThread>>,
         sys: Mutex<Option<w::SysEventsThread>>,
     }
 
-    impl WindowsPlatform {
+    impl NativePlatform {
         pub fn new() -> Self {
             w::enable_per_monitor_dpi();
             Self::default()
         }
     }
 
-    impl Platform for WindowsPlatform {
+    impl Platform for NativePlatform {
         fn monitors(&self) -> Vec<MonitorInfo> {
             w::enumerate_monitors()
         }
@@ -242,6 +259,45 @@ mod win {
             let t = w::SysEventsThread::spawn(Box::new(cb)).map_err(|e| e.to_string())?;
             *self.sys.lock() = Some(t);
             Ok(())
+        }
+        #[cfg(target_os = "macos")]
+        fn capabilities(&self) -> (u32, String) {
+            use flowkvm_protocol::caps::*;
+            let p = w::permissions();
+            let capturing = self.hooks.lock().as_ref().is_some_and(|h| h.capturing());
+            let mut caps = CLIPBOARD_TEXT | CLIPBOARD_RICH | LOCK_SYNC;
+            let mut missing = Vec::new();
+            if p.accessibility {
+                caps |= INJECT;
+            } else {
+                missing.push("Accessibility");
+            }
+            if capturing || p.input_monitoring {
+                caps |= CAPTURE;
+            } else {
+                missing.push("Input Monitoring");
+            }
+            let detail = if missing.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "On the Mac, turn on FlowKVM in System Settings → Privacy & Security → {}",
+                    missing.join(" and ")
+                )
+            };
+            (caps, detail)
+        }
+        #[cfg(target_os = "linux")]
+        fn capabilities(&self) -> (u32, String) {
+            use flowkvm_protocol::caps::*;
+            let mut caps = CLIPBOARD_TEXT | CLIPBOARD_RICH | LOCK_SYNC;
+            match w::injection_problem() {
+                None => {
+                    caps |= INJECT;
+                    (caps, String::new())
+                }
+                Some(why) => (caps, why),
+            }
         }
     }
 }

@@ -1,0 +1,21 @@
+[package]
+name = "flowkvm-input-macos"
+description = "FlowKVM macOS input capture (event tap), injection (CGEventPost), displays, clipboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+flowkvm-protocol.workspace = true
+# Shared platform types (RawMouse, ClipboardContent, MachineInfo...). The Windows code in that
+# crate only compiles on Windows.
+flowkvm-input-windows.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+png = "0.18"
+objc2 = "0.6"

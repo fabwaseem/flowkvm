@@ -513,6 +513,371 @@ pub mod windows {
     }
 }
 
+/// Linux evdev key codes (`linux/input-event-codes.h`). X11 key codes are evdev + 8.
+pub mod evdev {
+    use super::*;
+
+    /// (HID page, HID usage, evdev code).
+    const TABLE: &[(u16, u16, u16)] = &[
+        (PAGE_KEYBOARD, 0x04, 30),   // A
+        (PAGE_KEYBOARD, 0x05, 48),   // B
+        (PAGE_KEYBOARD, 0x06, 46),   // C
+        (PAGE_KEYBOARD, 0x07, 32),   // D
+        (PAGE_KEYBOARD, 0x08, 18),   // E
+        (PAGE_KEYBOARD, 0x09, 33),   // F
+        (PAGE_KEYBOARD, 0x0A, 34),   // G
+        (PAGE_KEYBOARD, 0x0B, 35),   // H
+        (PAGE_KEYBOARD, 0x0C, 23),   // I
+        (PAGE_KEYBOARD, 0x0D, 36),   // J
+        (PAGE_KEYBOARD, 0x0E, 37),   // K
+        (PAGE_KEYBOARD, 0x0F, 38),   // L
+        (PAGE_KEYBOARD, 0x10, 50),   // M
+        (PAGE_KEYBOARD, 0x11, 49),   // N
+        (PAGE_KEYBOARD, 0x12, 24),   // O
+        (PAGE_KEYBOARD, 0x13, 25),   // P
+        (PAGE_KEYBOARD, 0x14, 16),   // Q
+        (PAGE_KEYBOARD, 0x15, 19),   // R
+        (PAGE_KEYBOARD, 0x16, 31),   // S
+        (PAGE_KEYBOARD, 0x17, 20),   // T
+        (PAGE_KEYBOARD, 0x18, 22),   // U
+        (PAGE_KEYBOARD, 0x19, 47),   // V
+        (PAGE_KEYBOARD, 0x1A, 17),   // W
+        (PAGE_KEYBOARD, 0x1B, 45),   // X
+        (PAGE_KEYBOARD, 0x1C, 21),   // Y
+        (PAGE_KEYBOARD, 0x1D, 44),   // Z
+        (PAGE_KEYBOARD, 0x1E, 2),    // 1
+        (PAGE_KEYBOARD, 0x1F, 3),    // 2
+        (PAGE_KEYBOARD, 0x20, 4),    // 3
+        (PAGE_KEYBOARD, 0x21, 5),    // 4
+        (PAGE_KEYBOARD, 0x22, 6),    // 5
+        (PAGE_KEYBOARD, 0x23, 7),    // 6
+        (PAGE_KEYBOARD, 0x24, 8),    // 7
+        (PAGE_KEYBOARD, 0x25, 9),    // 8
+        (PAGE_KEYBOARD, 0x26, 10),   // 9
+        (PAGE_KEYBOARD, 0x27, 11),   // 0
+        (PAGE_KEYBOARD, 0x28, 28),   // Enter
+        (PAGE_KEYBOARD, 0x29, 1),    // Escape
+        (PAGE_KEYBOARD, 0x2A, 14),   // Backspace
+        (PAGE_KEYBOARD, 0x2B, 15),   // Tab
+        (PAGE_KEYBOARD, 0x2C, 57),   // Space
+        (PAGE_KEYBOARD, 0x2D, 12),   // -
+        (PAGE_KEYBOARD, 0x2E, 13),   // =
+        (PAGE_KEYBOARD, 0x2F, 26),   // [
+        (PAGE_KEYBOARD, 0x30, 27),   // ]
+        (PAGE_KEYBOARD, 0x31, 43),   // backslash
+        (PAGE_KEYBOARD, 0x33, 39),   // ;
+        (PAGE_KEYBOARD, 0x34, 40),   // '
+        (PAGE_KEYBOARD, 0x35, 41),   // `
+        (PAGE_KEYBOARD, 0x36, 51),   // ,
+        (PAGE_KEYBOARD, 0x37, 52),   // .
+        (PAGE_KEYBOARD, 0x38, 53),   // /
+        (PAGE_KEYBOARD, 0x39, 58),   // Caps Lock
+        (PAGE_KEYBOARD, 0x3A, 59),   // F1
+        (PAGE_KEYBOARD, 0x3B, 60),   // F2
+        (PAGE_KEYBOARD, 0x3C, 61),   // F3
+        (PAGE_KEYBOARD, 0x3D, 62),   // F4
+        (PAGE_KEYBOARD, 0x3E, 63),   // F5
+        (PAGE_KEYBOARD, 0x3F, 64),   // F6
+        (PAGE_KEYBOARD, 0x40, 65),   // F7
+        (PAGE_KEYBOARD, 0x41, 66),   // F8
+        (PAGE_KEYBOARD, 0x42, 67),   // F9
+        (PAGE_KEYBOARD, 0x43, 68),   // F10
+        (PAGE_KEYBOARD, 0x44, 87),   // F11
+        (PAGE_KEYBOARD, 0x45, 88),   // F12
+        (PAGE_KEYBOARD, 0x46, 99),   // Print Screen (SysRq)
+        (PAGE_KEYBOARD, 0x47, 70),   // Scroll Lock
+        (PAGE_KEYBOARD, 0x48, 119),  // Pause
+        (PAGE_KEYBOARD, 0x49, 110),  // Insert
+        (PAGE_KEYBOARD, 0x4A, 102),  // Home
+        (PAGE_KEYBOARD, 0x4B, 104),  // Page Up
+        (PAGE_KEYBOARD, 0x4C, 111),  // Delete
+        (PAGE_KEYBOARD, 0x4D, 107),  // End
+        (PAGE_KEYBOARD, 0x4E, 109),  // Page Down
+        (PAGE_KEYBOARD, 0x4F, 106),  // Right
+        (PAGE_KEYBOARD, 0x50, 105),  // Left
+        (PAGE_KEYBOARD, 0x51, 108),  // Down
+        (PAGE_KEYBOARD, 0x52, 103),  // Up
+        (PAGE_KEYBOARD, 0x53, 69),   // Num Lock
+        (PAGE_KEYBOARD, 0x54, 98),   // Keypad /
+        (PAGE_KEYBOARD, 0x55, 55),   // Keypad *
+        (PAGE_KEYBOARD, 0x56, 74),   // Keypad -
+        (PAGE_KEYBOARD, 0x57, 78),   // Keypad +
+        (PAGE_KEYBOARD, 0x58, 96),   // Keypad Enter
+        (PAGE_KEYBOARD, 0x59, 79),   // Keypad 1
+        (PAGE_KEYBOARD, 0x5A, 80),   // Keypad 2
+        (PAGE_KEYBOARD, 0x5B, 81),   // Keypad 3
+        (PAGE_KEYBOARD, 0x5C, 75),   // Keypad 4
+        (PAGE_KEYBOARD, 0x5D, 76),   // Keypad 5
+        (PAGE_KEYBOARD, 0x5E, 77),   // Keypad 6
+        (PAGE_KEYBOARD, 0x5F, 71),   // Keypad 7
+        (PAGE_KEYBOARD, 0x60, 72),   // Keypad 8
+        (PAGE_KEYBOARD, 0x61, 73),   // Keypad 9
+        (PAGE_KEYBOARD, 0x62, 82),   // Keypad 0
+        (PAGE_KEYBOARD, 0x63, 83),   // Keypad .
+        (PAGE_KEYBOARD, 0x64, 86),   // ISO extra key (KEY_102ND)
+        (PAGE_KEYBOARD, 0x65, 127),  // Menu (KEY_COMPOSE)
+        (PAGE_KEYBOARD, 0x66, 116),  // Power
+        (PAGE_KEYBOARD, 0x67, 117),  // Keypad =
+        (PAGE_KEYBOARD, 0x68, 183),  // F13
+        (PAGE_KEYBOARD, 0x69, 184),  // F14
+        (PAGE_KEYBOARD, 0x6A, 185),  // F15
+        (PAGE_KEYBOARD, 0x6B, 186),  // F16
+        (PAGE_KEYBOARD, 0x6C, 187),  // F17
+        (PAGE_KEYBOARD, 0x6D, 188),  // F18
+        (PAGE_KEYBOARD, 0x6E, 189),  // F19
+        (PAGE_KEYBOARD, 0x6F, 190),  // F20
+        (PAGE_KEYBOARD, 0x70, 191),  // F21
+        (PAGE_KEYBOARD, 0x71, 192),  // F22
+        (PAGE_KEYBOARD, 0x72, 193),  // F23
+        (PAGE_KEYBOARD, 0x73, 194),  // F24
+        (PAGE_KEYBOARD, 0x85, 121),  // Keypad ,
+        (PAGE_KEYBOARD, 0x87, 89),   // Ro
+        (PAGE_KEYBOARD, 0x88, 93),   // Katakana/Hiragana
+        (PAGE_KEYBOARD, 0x89, 124),  // Yen
+        (PAGE_KEYBOARD, 0x8A, 92),   // Henkan
+        (PAGE_KEYBOARD, 0x8B, 94),   // Muhenkan
+        (PAGE_KEYBOARD, 0x90, 122),  // Hangul
+        (PAGE_KEYBOARD, 0x91, 123),  // Hanja
+        (PAGE_KEYBOARD, 0xE0, 29),   // Left Ctrl
+        (PAGE_KEYBOARD, 0xE1, 42),   // Left Shift
+        (PAGE_KEYBOARD, 0xE2, 56),   // Left Alt
+        (PAGE_KEYBOARD, 0xE3, 125),  // Left Meta
+        (PAGE_KEYBOARD, 0xE4, 97),   // Right Ctrl
+        (PAGE_KEYBOARD, 0xE5, 54),   // Right Shift
+        (PAGE_KEYBOARD, 0xE6, 100),  // Right Alt
+        (PAGE_KEYBOARD, 0xE7, 126),  // Right Meta
+        (PAGE_CONSUMER, 0xE2, 113),  // Mute
+        (PAGE_CONSUMER, 0xEA, 114),  // Volume down
+        (PAGE_CONSUMER, 0xE9, 115),  // Volume up
+        (PAGE_CONSUMER, 0xB5, 163),  // Next track
+        (PAGE_CONSUMER, 0xB6, 165),  // Previous track
+        (PAGE_CONSUMER, 0xB7, 166),  // Stop
+        (PAGE_CONSUMER, 0xCD, 164),  // Play/pause
+        (PAGE_CONSUMER, 0x18A, 155), // Mail
+        (PAGE_CONSUMER, 0x183, 226), // Media select
+        (PAGE_CONSUMER, 0x194, 157), // Computer
+        (PAGE_CONSUMER, 0x192, 140), // Calculator
+        (PAGE_CONSUMER, 0x224, 158), // Back
+        (PAGE_CONSUMER, 0x225, 159), // Forward
+        (PAGE_CONSUMER, 0x227, 173), // Refresh
+        (PAGE_CONSUMER, 0x226, 128), // Stop (browser)
+        (PAGE_CONSUMER, 0x221, 217), // Search
+        (PAGE_CONSUMER, 0x22A, 156), // Bookmarks
+        (PAGE_CONSUMER, 0x223, 172), // Home page
+        (PAGE_CONSUMER, 0x6F, 225),  // Brightness up
+        (PAGE_CONSUMER, 0x70, 224),  // Brightness down
+        (PAGE_DESKTOP, 0x82, 142),   // Sleep
+        (PAGE_DESKTOP, 0x83, 143),   // Wake up
+    ];
+
+    /// evdev code for a HID key, `None` if Linux has no such key.
+    pub fn from_hid(code: KeyCode) -> Option<u16> {
+        TABLE
+            .iter()
+            .find(|&&(p, u, _)| p == code.page && u == code.usage)
+            .map(|&(_, _, e)| e)
+    }
+
+    /// HID key for an evdev code.
+    pub fn to_hid(evdev: u16) -> Option<KeyCode> {
+        TABLE
+            .iter()
+            .find(|&&(_, _, e)| e == evdev)
+            .map(|&(p, u, _)| KeyCode::new(p, u))
+    }
+
+    /// Every evdev key code FlowKVM can type (to declare on a uinput device).
+    pub fn all() -> impl Iterator<Item = u16> {
+        TABLE.iter().map(|&(_, _, e)| e)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn table() -> &'static [(u16, u16, u16)] {
+        TABLE
+    }
+}
+
+/// macOS virtual key codes (`kVK_*` in Carbon `Events.h`) and media keys (`NX_KEYTYPE_*`).
+pub mod macos {
+    use super::*;
+
+    /// (HID keyboard usage, kVK). The first entry for a kVK is the one it maps back to.
+    const TABLE: &[(u16, u16)] = &[
+        (0x04, 0x00), // A
+        (0x05, 0x0B), // B
+        (0x06, 0x08), // C
+        (0x07, 0x02), // D
+        (0x08, 0x0E), // E
+        (0x09, 0x03), // F
+        (0x0A, 0x05), // G
+        (0x0B, 0x04), // H
+        (0x0C, 0x22), // I
+        (0x0D, 0x26), // J
+        (0x0E, 0x28), // K
+        (0x0F, 0x25), // L
+        (0x10, 0x2E), // M
+        (0x11, 0x2D), // N
+        (0x12, 0x1F), // O
+        (0x13, 0x23), // P
+        (0x14, 0x0C), // Q
+        (0x15, 0x0F), // R
+        (0x16, 0x01), // S
+        (0x17, 0x11), // T
+        (0x18, 0x20), // U
+        (0x19, 0x09), // V
+        (0x1A, 0x0D), // W
+        (0x1B, 0x07), // X
+        (0x1C, 0x10), // Y
+        (0x1D, 0x06), // Z
+        (0x1E, 0x12), // 1
+        (0x1F, 0x13), // 2
+        (0x20, 0x14), // 3
+        (0x21, 0x15), // 4
+        (0x22, 0x17), // 5
+        (0x23, 0x16), // 6
+        (0x24, 0x1A), // 7
+        (0x25, 0x1C), // 8
+        (0x26, 0x19), // 9
+        (0x27, 0x1D), // 0
+        (0x28, 0x24), // Return
+        (0x29, 0x35), // Escape
+        (0x2A, 0x33), // Backspace (kVK_Delete)
+        (0x2B, 0x30), // Tab
+        (0x2C, 0x31), // Space
+        (0x2D, 0x1B), // -
+        (0x2E, 0x18), // =
+        (0x2F, 0x21), // [
+        (0x30, 0x1E), // ]
+        (0x31, 0x2A), // backslash
+        (0x33, 0x29), // ;
+        (0x34, 0x27), // '
+        (0x35, 0x32), // `
+        (0x36, 0x2B), // ,
+        (0x37, 0x2F), // .
+        (0x38, 0x2C), // /
+        (0x39, 0x39), // Caps Lock
+        (0x3A, 0x7A), // F1
+        (0x3B, 0x78), // F2
+        (0x3C, 0x63), // F3
+        (0x3D, 0x76), // F4
+        (0x3E, 0x60), // F5
+        (0x3F, 0x61), // F6
+        (0x40, 0x62), // F7
+        (0x41, 0x64), // F8
+        (0x42, 0x65), // F9
+        (0x43, 0x6D), // F10
+        (0x44, 0x67), // F11
+        (0x45, 0x6F), // F12
+        (0x49, 0x72), // Insert (kVK_Help)
+        (0x4A, 0x73), // Home
+        (0x4B, 0x74), // Page Up
+        (0x4C, 0x75), // Delete (kVK_ForwardDelete)
+        (0x4D, 0x77), // End
+        (0x4E, 0x79), // Page Down
+        (0x4F, 0x7C), // Right
+        (0x50, 0x7B), // Left
+        (0x51, 0x7D), // Down
+        (0x52, 0x7E), // Up
+        (0x53, 0x47), // Num Lock (kVK_ANSI_KeypadClear)
+        (0x54, 0x4B), // Keypad /
+        (0x55, 0x43), // Keypad *
+        (0x56, 0x4E), // Keypad -
+        (0x57, 0x45), // Keypad +
+        (0x58, 0x4C), // Keypad Enter
+        (0x59, 0x53), // Keypad 1
+        (0x5A, 0x54), // Keypad 2
+        (0x5B, 0x55), // Keypad 3
+        (0x5C, 0x56), // Keypad 4
+        (0x5D, 0x57), // Keypad 5
+        (0x5E, 0x58), // Keypad 6
+        (0x5F, 0x59), // Keypad 7
+        (0x60, 0x5B), // Keypad 8
+        (0x61, 0x5C), // Keypad 9
+        (0x62, 0x52), // Keypad 0
+        (0x63, 0x41), // Keypad .
+        (0x64, 0x0A), // ISO extra key (kVK_ISO_Section)
+        (0x65, 0x6E), // Menu (kVK_ContextualMenu)
+        (0x67, 0x51), // Keypad =
+        (0x68, 0x69), // F13
+        (0x69, 0x6B), // F14
+        (0x6A, 0x71), // F15
+        (0x6B, 0x6A), // F16
+        (0x6C, 0x40), // F17
+        (0x6D, 0x4F), // F18
+        (0x6E, 0x50), // F19
+        (0x6F, 0x5A), // F20
+        (0x85, 0x5F), // Keypad , (kVK_JIS_KeypadComma)
+        (0x87, 0x5E), // Ro (kVK_JIS_Underscore)
+        (0x89, 0x5D), // Yen
+        (0x90, 0x68), // LANG1 (kVK_JIS_Kana)
+        (0x91, 0x66), // LANG2 (kVK_JIS_Eisu)
+        (0xE0, 0x3B), // Left Ctrl
+        (0xE1, 0x38), // Left Shift
+        (0xE2, 0x3A), // Left Option
+        (0xE3, 0x37), // Left Command
+        (0xE4, 0x3E), // Right Ctrl
+        (0xE5, 0x3C), // Right Shift
+        (0xE6, 0x3D), // Right Option
+        (0xE7, 0x36), // Right Command
+        // PC keys Macs don't have land on the keys Apple keyboards put in their place.
+        (0x46, 0x69), // Print Screen -> F13
+        (0x47, 0x6B), // Scroll Lock -> F14
+        (0x48, 0x71), // Pause -> F15
+    ];
+
+    /// Media keys macOS posts as system-defined events: (HID page, usage, NX_KEYTYPE).
+    const MEDIA: &[(u16, u16, u8)] = &[
+        (PAGE_CONSUMER, 0xE9, 0),  // NX_KEYTYPE_SOUND_UP
+        (PAGE_CONSUMER, 0xEA, 1),  // NX_KEYTYPE_SOUND_DOWN
+        (PAGE_CONSUMER, 0x6F, 2),  // NX_KEYTYPE_BRIGHTNESS_UP
+        (PAGE_CONSUMER, 0x70, 3),  // NX_KEYTYPE_BRIGHTNESS_DOWN
+        (PAGE_CONSUMER, 0xE2, 7),  // NX_KEYTYPE_MUTE
+        (PAGE_CONSUMER, 0xCD, 16), // NX_KEYTYPE_PLAY
+        (PAGE_CONSUMER, 0xB5, 17), // NX_KEYTYPE_NEXT
+        (PAGE_CONSUMER, 0xB6, 18), // NX_KEYTYPE_PREVIOUS
+    ];
+
+    /// kVK for a HID key, `None` if the Mac has no equivalent.
+    pub fn from_hid(code: KeyCode) -> Option<u16> {
+        if code.page != PAGE_KEYBOARD {
+            return None;
+        }
+        TABLE
+            .iter()
+            .find(|&&(u, _)| u == code.usage)
+            .map(|&(_, k)| k)
+    }
+
+    /// HID key for a kVK.
+    pub fn to_hid(kvk: u16) -> Option<KeyCode> {
+        TABLE
+            .iter()
+            .find(|&&(_, k)| k == kvk)
+            .map(|&(u, _)| KeyCode::kb(u))
+    }
+
+    /// NX_KEYTYPE for a media key.
+    pub fn media_from_hid(code: KeyCode) -> Option<u8> {
+        MEDIA
+            .iter()
+            .find(|&&(p, u, _)| p == code.page && u == code.usage)
+            .map(|&(_, _, nx)| nx)
+    }
+
+    /// HID key for an NX_KEYTYPE media key.
+    pub fn media_to_hid(nx: u8) -> Option<KeyCode> {
+        MEDIA
+            .iter()
+            .find(|&&(_, _, n)| n == nx)
+            .map(|&(p, u, _)| KeyCode::new(p, u))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn table() -> &'static [(u16, u16)] {
+        TABLE
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::windows::*;
@@ -597,5 +962,46 @@ mod tests {
             extended: false,
         };
         assert_eq!(from_legacy_slot(legacy_slot(v)), v);
+    }
+
+    #[test]
+    fn evdev_table_is_consistent() {
+        let mut seen = std::collections::HashSet::new();
+        for &(p, u, e) in super::evdev::table() {
+            let code = KeyCode::new(p, u);
+            assert!(code.slot().is_some(), "{code:?} has no slot");
+            assert!(seen.insert(e), "evdev {e} listed twice");
+            assert_eq!(super::evdev::from_hid(code), Some(e));
+            assert_eq!(super::evdev::to_hid(e), Some(code));
+        }
+        // Every Windows-mappable keyboard key also exists on Linux.
+        for &(u, _, _) in super::windows::tests_support::scan_table() {
+            assert!(
+                super::evdev::from_hid(KeyCode::kb(u)).is_some(),
+                "usage 0x{u:02x}"
+            );
+        }
+        assert_eq!(super::evdev::from_hid(hid::A), Some(30));
+        assert_eq!(super::evdev::from_hid(hid::RIGHT_ALT), Some(100));
+    }
+
+    #[test]
+    fn macos_table_is_consistent() {
+        for &(u, k) in super::macos::table() {
+            let code = KeyCode::kb(u);
+            assert!(code.slot().is_some());
+            assert_eq!(super::macos::from_hid(code), Some(k), "usage 0x{u:02x}");
+            // Round trip, except PC-only keys folded onto F13-F15.
+            let back = super::macos::to_hid(k).unwrap();
+            if ![0x46, 0x47, 0x48].contains(&u) {
+                assert_eq!(back, code, "kVK 0x{k:02x}");
+            }
+        }
+        assert_eq!(super::macos::from_hid(hid::LEFT_META), Some(0x37));
+        assert_eq!(super::macos::from_hid(hid::A), Some(0x00));
+        assert_eq!(super::macos::to_hid(0x0A), Some(KeyCode::kb(0x64)));
+        let play = KeyCode::new(PAGE_CONSUMER, 0xCD);
+        assert_eq!(super::macos::media_from_hid(play), Some(16));
+        assert_eq!(super::macos::media_to_hid(16), Some(play));
     }
 }
