@@ -455,9 +455,11 @@ impl Transfers {
                             incoming = Some(inc);
                         }
                     }
-                    // The peer refused something we are sending.
+                    // The peer refused something we are sending. The sender streams without
+                    // waiting for an answer, so it may already have finished: mark it here too.
                     if reason == cancel_reason::REFUSED || reason == cancel_reason::FAILED {
                         self.refused.lock().insert((id, peer_id));
+                        self.settle_refused(id, peer_id, &peer_name, true);
                     }
                 }
                 _ => {}
@@ -605,7 +607,33 @@ impl Transfers {
             v.done = v.total;
             v.state = TransferState::Done;
         });
+        // A refusal that arrived while the last chunks were going out.
+        self.settle_refused(id, peer_id, peer_name, false);
         Ok(())
+    }
+
+    /// If `peer` refused outgoing transfer `id` and it has already been sent in full, show it
+    /// as refused instead of done. `only_if_done` is set by the reader, which must not touch a
+    /// transfer the sender is still streaming (the sender stops it itself).
+    fn settle_refused(&self, id: u64, peer_id: [u8; 16], peer: &str, only_if_done: bool) {
+        let key = format!("out-{id}-{}", flowkvm_security::hex(&peer_id));
+        let done = self
+            .views
+            .lock()
+            .iter()
+            .any(|v| v.key == key && v.state == TransferState::Done);
+        if !done && only_if_done {
+            return;
+        }
+        if !self.refused.lock().remove(&(id, peer_id)) || !done {
+            return;
+        }
+        self.view_update(&key, |v| {
+            v.state = TransferState::Failed;
+            v.error = Some(format!(
+                "{peer} didn't accept it (too large or couldn't be saved)"
+            ));
+        });
     }
 
     /* ─────────────────────────── receiving ─────────────────────────── */

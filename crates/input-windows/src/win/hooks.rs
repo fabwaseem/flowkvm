@@ -396,7 +396,8 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         if !injected && matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP) {
             let ev = RawKey {
                 vk: (kb.vkCode & 0xff) as u16,
-                scan: (kb.scanCode & 0xff) as u16,
+                // Keep bit 0x200: Windows marks the fake Left Ctrl it sends before AltGr with it.
+                scan: (kb.scanCode & 0x3ff) as u16,
                 extended: flags & LLKHF_EXTENDED != 0,
                 up: flags & LLKHF_UP != 0,
             };

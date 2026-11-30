@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FlowKVM: one keyboard and mouse for all your PCs</title>
-<meta name="description" content="FlowKVM is a free, open-source software KVM for Windows. Share one keyboard and mouse between PCs on your network with near-zero latency, and copy text, pictures and files between them.">
+<meta name="description" content="FlowKVM is a free, open-source software KVM for Windows, macOS and Linux. Share one keyboard and mouse between computers on your network with near-zero latency, and copy text, pictures and files between them.">
 <meta name="author" content="fabwaseem (Anjum Labs)">
 <meta property="og:title" content="FlowKVM: one keyboard and mouse for all your PCs">
-<meta property="og:description" content="Free, open-source software KVM for Windows. Move the pointer off the screen edge and keep working on the next PC.">
+<meta property="og:description" content="Free, open-source software KVM for Windows, macOS and Linux. Move the pointer off the screen edge and keep working on the next PC.">
 <meta property="og:image" content="icon-128.png">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <style>
@@ -126,7 +126,7 @@
 <main>
   <div class="hero">
     <div class="wrap">
-      <div class="pill">Free and open source · Windows 10 and 11</div>
+      <div class="pill">Free and open source · Windows, macOS and Linux</div>
       <h1>One keyboard and mouse for all your PCs</h1>
       <p class="lead">Move the pointer off the edge of your screen and keep working on the next PC. Copy on one, paste on the other. No setup, no lag.</p>
       <div class="ctas">
@@ -137,6 +137,7 @@
         <a class="btn" href="https://github.com/fabwaseem/flowkvm">View source</a>
       </div>
       <div class="meta" id="download-meta">Latest version · about 4 MB</div>
+      <div class="meta" id="other-os">Also for <a href="https://github.com/fabwaseem/flowkvm/releases/latest">Windows, macOS and Linux</a></div>
       <div class="cmd"><span>winget install AnjumLabs.FlowKVM</span><button data-copy="winget install AnjumLabs.FlowKVM">Copy</button></div>
 
       <div class="stage" aria-hidden="true">
@@ -210,7 +211,7 @@
       <details><summary>Does it work over Wi-Fi?</summary><p>Yes. FlowKVM sends only input events (a few bytes each) and can keep Wi-Fi in a low-latency mode while connected. A wired connection on at least one PC is best.</p></details>
       <details><summary>Windows says "Windows protected your PC". Is it safe?</summary><p>That warning appears for new apps that are not code-signed yet. The source is public and every release is built by GitHub Actions. Click <b>More info</b> then <b>Run anyway</b>; installed copies then update themselves with signature checks.</p></details>
       <details><summary>Does anything leave my network?</summary><p>No. PCs talk to each other directly over your local network. The only internet access is the optional update check against GitHub Releases.</p></details>
-      <details><summary>Mac or Linux?</summary><p>Windows only for now. macOS and Linux are on the <a href="https://github.com/fabwaseem/flowkvm/blob/main/ROADMAP.md">roadmap</a>.</p></details>
+      <details><summary>Mac or Linux?</summary><p>Both, since version 0.4 (beta), in any mix with Windows. On a Mac, open the <b>.dmg</b> and allow <b>Accessibility</b> and <b>Input Monitoring</b> when FlowKVM asks. On Linux, install the <b>.deb</b> (or run the AppImage) and log out and back in once. Under Wayland a Linux PC can be controlled but can't yet control others; X11 does both.</p></details>
     </div>
   </section>
 </main>
@@ -226,16 +227,45 @@
 </footer>
 
 <script>
-  // Point the download button straight at the newest installer.
+  // Point the download button at the newest build for the visitor's system, and list the others.
+  const ua = navigator.userAgent;
+  const os = /Mac OS X|Macintosh/.test(ua) ? "mac" : /Linux|X11/.test(ua) && !/Android/.test(ua) ? "linux" : "windows";
+  const kinds = {
+    windows: { label: "Windows", re: /_x64-setup\.exe$/, req: "Windows 10 and 11" },
+    mac: { label: "macOS", re: /\.dmg$/, req: "macOS 11 or later, Apple silicon and Intel" },
+    linux: { label: "Linux", re: /\.deb$/, req: ".deb for Ubuntu and Debian" },
+  };
+  if (os !== "windows") document.getElementById("download-label").textContent = `Download for ${kinds[os].label}`;
   fetch("https://api.github.com/repos/fabwaseem/flowkvm/releases/latest")
     .then((r) => (r.ok ? r.json() : null))
     .then((rel) => {
       if (!rel) return;
-      const asset = (rel.assets || []).find((a) => /_x64-setup\.exe$/.test(a.name));
-      if (!asset) return;
-      document.getElementById("download").href = asset.browser_download_url;
-      document.getElementById("download-meta").textContent =
-        `Version ${rel.tag_name.replace(/^v/, "")} · ${(asset.size / 1048576).toFixed(1)} MB · Windows 10 and 11`;
+      const assets = rel.assets || [];
+      const find = (re) => assets.find((a) => re.test(a.name));
+      const version = rel.tag_name.replace(/^v/, "");
+      const asset = find(kinds[os].re);
+      if (asset) {
+        document.getElementById("download").href = asset.browser_download_url;
+        document.getElementById("download-meta").textContent =
+          `Version ${version} · ${(asset.size / 1048576).toFixed(1)} MB · ${kinds[os].req}`;
+      }
+      const links = [
+        ["Windows", find(kinds.windows.re)],
+        ["macOS", find(kinds.mac.re)],
+        ["Linux .deb", find(kinds.linux.re)],
+        ["AppImage", find(/\.AppImage$/)],
+      ].filter(([, a]) => a);
+      if (links.length > 1) {
+        const el = document.getElementById("other-os");
+        el.textContent = "Also for ";
+        links.forEach(([name, a], i) => {
+          if (i) el.append(" · ");
+          const l = document.createElement("a");
+          l.href = a.browser_download_url;
+          l.textContent = name;
+          el.append(l);
+        });
+      }
     })
     .catch(() => {});
   document.querySelectorAll("[data-copy]").forEach((b) =>

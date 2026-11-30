@@ -50,7 +50,7 @@ export function Diagnostics({ status }: { status: StatusSnapshot }) {
             <LatRow name="Routing decision" p={d?.route_decision ?? null} note="Inside the keyboard and mouse hook on the sharing PC" />
             <LatRow name="Capture → send" p={d?.capture_to_send ?? null} note="Input captured → written to the encrypted connection" />
             <LatRow name="Network round trip" p={d?.network_rtt ?? null} note="Heartbeat there and back (one way is about half)" />
-            <LatRow name="Receive → inject" p={inj} percentilesOnly note={isHost ? "Reported by the controlled PC" : "Frame received → input delivered to Windows"} />
+            <LatRow name="Receive → inject" p={inj} percentilesOnly note={isHost ? "Reported by the controlled PC" : "Frame received → input delivered to the system"} />
             <tr className="border-t border-divider bg-accent-soft">
               <td className="px-4 py-2.5">
                 <div className="font-semibold text-accent-text">Estimated end to end</div>

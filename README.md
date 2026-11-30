@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>One keyboard and mouse for all your Windows PCs.</strong><br>
+  <strong>One keyboard and mouse for all your PCs and Macs.</strong><br>
   Move the pointer off the edge of the screen and keep working on the next PC, with no noticeable delay.
 </p>
 
@@ -15,6 +15,8 @@
   <a href="https://github.com/fabwaseem/flowkvm/actions/workflows/ci.yml"><img src="https://github.com/fabwaseem/flowkvm/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-cfff1a.svg" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/macOS-11%2B-555555" alt="macOS 11 or later">
+  <img src="https://img.shields.io/badge/Linux-x64-E95420" alt="Linux x64">
 </p>
 
 <p align="center">
@@ -29,7 +31,7 @@
   <img src="assets/screenshots/5-clipboard.png" width="820" alt="FlowKVM connected to a laptop and sending a folder through the shared clipboard">
 </p>
 
-FlowKVM is a free, open-source software KVM for Windows. It turns the keyboard and mouse of one PC
+FlowKVM is a free, open-source software KVM for Windows, macOS and Linux. It turns the keyboard and mouse of one PC
 into the keyboard and mouse for all your PCs: a desktop and a laptop, a work PC and a home PC, or a
 whole row of machines on one desk. Only keyboard and mouse events travel over your network, never
 video, so it feels like the other PC is plugged in.
@@ -45,7 +47,7 @@ video, so it feels like the other PC is plugged in.
 - **Add a PC in seconds.** FlowKVM serves its own installer over your network, so the next PC
   doesn't even need internet access.
 - **Secure by default.** Mutually authenticated TLS 1.3, certificates pinned to each paired PC, a
-  security number to compare on both screens, and keys protected by Windows (DPAPI). No accounts,
+  security number to compare on both screens, and keys encrypted at rest (DPAPI on Windows). No accounts,
   no cloud, no telemetry.
 - **Never a stuck key.** Every key is released when control moves or a connection drops. The
   emergency shortcut **Ctrl+Alt+Shift+F12** brings control back from anywhere.
@@ -86,6 +88,23 @@ video, so it feels like the other PC is plugged in.
 
 **Requirements:** Windows 10 version 1809 or later, or Windows 11 (64-bit), with the PCs on the same
 local network (wired or Wi-Fi). FlowKVM installs per user, so no administrator rights are needed.
+
+### macOS and Linux (beta)
+
+FlowKVM 0.4 adds macOS and Linux. Any mix works: a Windows PC can control a Mac, a Mac can control
+a Linux PC, and so on. Keys are sent by physical position, so each PC types with its own keyboard
+layout, and Ctrl/Cmd are swapped automatically between a Mac and a PC.
+
+| System | Be controlled | Control other PCs | Package |
+|---|---|---|---|
+| Windows 10 / 11 | Yes | Yes | Installer, winget, Scoop, Chocolatey |
+| macOS 11+ (Apple silicon and Intel) | Yes | Yes | `.dmg` |
+| Linux, X11 session | Yes | Yes | `.deb`, `.AppImage` |
+| Linux, Wayland (GNOME, KDE…) | Yes (virtual input device) | Not yet | `.deb`, `.AppImage` |
+
+On a Mac, FlowKVM asks for **Accessibility** (to be controlled) and **Input Monitoring** (to control
+other PCs) in System Settings → Privacy & Security; Home shows what's missing. On Linux under
+Wayland, the `.deb` sets up access to `/dev/uinput`; log out and back in once after installing.
 
 The winget and Chocolatey listings go live once their reviews finish; see
 [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md). The installer isn't code-signed yet, so Windows may
@@ -152,8 +171,8 @@ other, use `./scripts/dev.ps1`.
 
 ## Roadmap
 
-Coming next: hotkeys to switch PCs, a "stay on this PC" toggle, code signing and the Microsoft
-Store, then macOS and Linux. The full list is in [ROADMAP.md](ROADMAP.md).
+Coming next: controlling other PCs from Linux under Wayland, hotkeys to switch PCs, a "stay on
+this PC" toggle, and code signing for Windows. The full list is in [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 

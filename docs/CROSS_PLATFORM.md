@@ -1,6 +1,9 @@
 # Cross-platform FlowKVM: research and plan (macOS and Linux)
 
-Status: research complete, nothing implemented yet. Date: 2026-11-29.
+Status: research complete; **phase 0 (protocol 2) implemented** on 2026-11-30 (HID key codes,
+lock-state sync, scroll flag, peer info, Ctrl/Cmd mapping, negotiated with 0.3 peers). Phases 1-4 implemented on 2026-11-30 except
+Wayland capture (macOS both ways, Linux X11 both ways, Linux Wayland controlled via uinput);
+built and tested in CI, awaiting hardware testing.
 
 This document answers one question before any code is written: **can FlowKVM work as robustly
 between Windows, macOS and Linux as it does Windows ↔ Windows today, and what does it take?**

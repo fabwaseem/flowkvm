@@ -51,17 +51,36 @@
     <div class="brand">{{icon}} FlowKVM</div>
     <h1>Install FlowKVM on this PC</h1>
     <p><b>{{host}}</b> is sharing FlowKVM with you, so one keyboard and mouse can control both PCs. The download comes straight from {{host}}.</p>
-    <div class="warn {{not_windows}}">FlowKVM runs on Windows 10 and 11. Open this page on the Windows PC you want to connect.</div>
-    <a class="btn" href="/download" download>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19h14"/></svg>
-      Download FlowKVM
-    </a>
-    <div class="meta">Version {{version}} · {{size}} · Windows 10 and 11</div>
-    <ol>
-      <li><span>Open the downloaded file. If Windows says <b>“Windows protected your PC”</b>, click <b>More info</b>, then <b>Run anyway</b>.</span></li>
-      <li><span>FlowKVM installs in a few seconds and opens by itself.</span></li>
-      <li><span>Go back to <b>{{host}}</b> and click <b>Connect</b>, then <b>Accept</b> the request that appears on this PC.</span></li>
-    </ol>
+    <div class="{{show_windows}}">
+      <a class="btn" href="/download" download>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19h14"/></svg>
+        Download FlowKVM for Windows
+      </a>
+      <div class="meta">Version {{version}} · {{size}} · Windows 10 and 11</div>
+      <ol>
+        <li><span>Open the downloaded file. If Windows says <b>“Windows protected your PC”</b>, click <b>More info</b>, then <b>Run anyway</b>.</span></li>
+        <li><span>FlowKVM installs in a few seconds and opens by itself.</span></li>
+        <li><span>Go back to <b>{{host}}</b> and click <b>Connect</b>, then <b>Accept</b> the request that appears on this PC.</span></li>
+      </ol>
+    </div>
+    <div class="{{show_mac}}">
+      <a class="btn" href="{{release_url}}">Get FlowKVM for Mac (.dmg)</a>
+      <div class="meta">Version {{version}} · macOS 11 or later · downloads from GitHub</div>
+      <ol>
+        <li><span>Download the <b>.dmg</b> for version {{version}}, open it and drag <b>FlowKVM</b> to <b>Applications</b>.</span></li>
+        <li><span>Open FlowKVM. It asks for <b>Accessibility</b> and <b>Input Monitoring</b>: turn FlowKVM on in System Settings → Privacy &amp; Security for both.</span></li>
+        <li><span>Go back to <b>{{host}}</b> and click <b>Connect</b>, then <b>Accept</b> the request on this Mac.</span></li>
+      </ol>
+    </div>
+    <div class="{{show_linux}}">
+      <a class="btn" href="{{release_url}}">Get FlowKVM for Linux (.deb or AppImage)</a>
+      <div class="meta">Version {{version}} · 64-bit · downloads from GitHub</div>
+      <ol>
+        <li><span>Ubuntu/Debian: download the <b>.deb</b> and install it (<code>sudo apt install ./FlowKVM_*.deb</code>). Other distributions: download the <b>.AppImage</b>, make it executable and run it.</span></li>
+        <li><span>Log out and back in once, so FlowKVM may create its virtual keyboard and mouse.</span></li>
+        <li><span>Go back to <b>{{host}}</b> and click <b>Connect</b>, then <b>Accept</b> the request on this PC.</span></li>
+      </ol>
+    </div>
   </div>
   <footer>Served by FlowKVM on your local network · open source, MIT license</footer>
 </main>

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -55,6 +55,85 @@ jobs:
           cargo test
           -p flowkvm-protocol -p flowkvm-state -p flowkvm-screen-layout
           -p flowkvm-diagnostics -p flowkvm-security -p flowkvm-networking
+
+  macos:
+    name: macOS · build, clippy, tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Frontend build (required to compile the Tauri crate)
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: tests
+        run: cargo test --workspace
+      # Test build for trying FlowKVM on a Mac (universal, ad-hoc signed, no updater files).
+      - name: Test build (app + dmg)
+        if: github.event_name == 'push'
+        working-directory: apps/desktop
+        run: npx tauri build --target universal-apple-darwin --config src-tauri/tauri.ci.conf.json
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: FlowKVM-macOS
+          path: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  linux:
+    name: Linux · build, clippy, tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: System libraries for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Frontend build (required to compile the Tauri crate)
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: tests
+        run: cargo test --workspace
+      # Test build for trying FlowKVM on Linux (.deb with the uinput rule, AppImage).
+      - name: Test build (deb + AppImage)
+        if: github.event_name == 'push'
+        working-directory: apps/desktop
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npx tauri build --config src-tauri/tauri.ci.conf.json
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: FlowKVM-Linux
+          path: |
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
 
   # Pull requests: prove the installer still builds. On main the release job builds it.
   installer:

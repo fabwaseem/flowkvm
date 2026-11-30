@@ -17,5 +17,9 @@ sha2.workspace = true
 hkdf.workspace = true
 rand.workspace = true
 
+[target.'cfg(not(windows))'.dependencies]
+# Same version rustls already uses: AEAD for secrets at rest on macOS and Linux.
+ring = "0.17"
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }

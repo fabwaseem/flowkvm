@@ -28,9 +28,12 @@ import {
 import { ago, fmtBytes, ReleaseNotes, useUpdates } from "@/components/Updates";
 import { api, type StatusSnapshot } from "@/lib/api";
 import { useConfig, type Push } from "@/lib/hooks";
+import { useOs } from "@/lib/os";
 
 export function Settings({ status, refresh, push }: { status: StatusSnapshot; refresh: () => void; push: Push }) {
   const { cfg, update } = useConfig(push, refresh);
+  const os = useOs();
+  const startTitle = os === "macos" ? "Open at login" : os === "linux" ? "Start at login" : "Start with Windows";
   if (!cfg)
     return (
       <div className="flex items-center gap-3 text-fg-2">
@@ -47,8 +50,8 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         <SettingsCard icon={ComputerIcon} title="Name" description="How this PC appears on your other PCs">
           <CommitText value={cfg.machine_name} placeholder={status.machine_name} onCommit={(v) => update((c) => (c.machine_name = v))} />
         </SettingsCard>
-        <SettingsCard icon={RefreshIcon} title="Start with Windows" description="Start minimised in the system tray so your PCs reconnect after a restart">
-          <Toggle checked={cfg.app.start_with_windows} onChange={(v) => update((c) => (c.app.start_with_windows = v))} label="Start with Windows" />
+        <SettingsCard icon={RefreshIcon} title={startTitle} description={`Start minimised in the ${os === "macos" ? "menu bar" : "system tray"} so your PCs reconnect after a restart`}>
+          <Toggle checked={cfg.app.start_with_windows} onChange={(v) => update((c) => (c.app.start_with_windows = v))} label={startTitle} />
         </SettingsCard>
         <SettingsCard icon={Download04Icon} title="Keep running when closed" description="Closing the window leaves FlowKVM in the system tray, still sharing">
           <Toggle checked={cfg.app.minimize_to_tray} onChange={(v) => update((c) => (c.app.minimize_to_tray = v))} label="Keep running when closed" />
@@ -67,6 +70,17 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
             options={[
               { value: "absolute", label: "Absolute (recommended)" },
               { value: "relative", label: "Relative" },
+            ]}
+          />
+        </SettingsCard>
+        <SettingsCard icon={KeyboardIcon} title="Ctrl and Cmd on a Mac" description="Swap them so shortcuts use the same fingers: Ctrl+C here is Cmd+C on the Mac">
+          <Select
+            value={cfg.input.ctrl_cmd_swap}
+            onChange={(v) => update((c) => (c.input.ctrl_cmd_swap = v as "auto" | "always" | "never"))}
+            options={[
+              { value: "auto", label: "Swap with Macs (recommended)" },
+              { value: "always", label: "Always swap" },
+              { value: "never", label: "Never swap" },
             ]}
           />
         </SettingsCard>
