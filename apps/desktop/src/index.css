@@ -247,6 +247,19 @@
   ::-webkit-scrollbar-corner {
     background: transparent;
   }
+  /* Windows high contrast (and other forced color modes): keep borders and focus visible. */
+  @media (forced-colors: active) {
+    :focus-visible {
+      outline: 2px solid CanvasText !important;
+    }
+    button,
+    input,
+    select,
+    [role="switch"],
+    [role="tab"] {
+      border: 1px solid ButtonText;
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,

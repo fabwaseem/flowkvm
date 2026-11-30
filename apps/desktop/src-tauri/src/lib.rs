@@ -10,22 +10,33 @@ use flowkvm_core::{
     Config, DiagnosticsSnapshot, Engine, EngineEvent, EngineOptions, StatusSnapshot,
 };
 use std::sync::Arc;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tokio::sync::broadcast::error::RecvError;
 
+mod cli;
+mod dropzone;
 mod halo;
+mod local_api;
+mod phone;
 mod popup;
+mod send_to;
 mod share;
+mod tray_icon;
 mod updates;
 
 pub(crate) struct AppState {
     pub(crate) engine: Arc<Engine>,
     tray_status: MenuItem<Wry>,
     tray_sharing: CheckMenuItem<Wry>,
+    tray_stay: CheckMenuItem<Wry>,
+    tray_switch: Submenu<Wry>,
     tray_update: MenuItem<Wry>,
+    /// What the tray shows now (owner name, switch targets), to skip needless updates.
+    tray_shown: std::sync::Mutex<(String, Vec<(String, String)>)>,
+    tray_icons: tray_icon::Icons,
     mica: bool,
 }
 
@@ -123,7 +134,26 @@ fn get_config(s: State<'_, AppState>) -> Config {
 #[tauri::command]
 fn save_config(app: AppHandle, s: State<'_, AppState>, config: Config) -> Res<()> {
     let autostart = config.app.start_with_windows;
+    let send_to = config.app.send_to_menu;
+    let send_to_changed = s.engine.config().app.send_to_menu != send_to;
+    let api_changed = {
+        let old = s.engine.config().app;
+        old.local_api != config.app.local_api || old.local_api_port != config.app.local_api_port
+    };
+    let phone_changed = {
+        let old = s.engine.config().app;
+        old.phone_remote != config.app.phone_remote || old.phone_port != config.app.phone_port
+    };
     s.engine.update_config(config)?;
+    if send_to_changed {
+        send_to::sync(send_to);
+    }
+    if api_changed {
+        local_api::sync(&app);
+    }
+    if phone_changed {
+        phone::sync(&app);
+    }
     let al = app.autolaunch();
     let enabled = al.is_enabled().unwrap_or(false);
     if autostart != enabled {
@@ -222,6 +252,65 @@ fn reconnect(s: State<'_, AppState>) {
     s.engine.reconnect();
 }
 
+/// Phone remote: the addresses to open and the PIN.
+#[tauri::command]
+fn phone_info(s: State<'_, AppState>, renew: bool) -> Res<(Vec<String>, String)> {
+    let st = s.engine.status();
+    let dir = std::path::PathBuf::from(&st.config_dir);
+    let pin = if renew {
+        phone::new_pin(&dir)
+    } else {
+        phone::pin(&dir)
+    }
+    .ok_or("Couldn't save the PIN.")?;
+    let port = s.engine.config().app.phone_port;
+    let urls = st
+        .interfaces
+        .iter()
+        .map(|i| format!("http://{}:{port}", i.ip))
+        .collect();
+    Ok((urls, pin))
+}
+
+#[tauri::command]
+fn save_profile(s: State<'_, AppState>, name: String) -> Res<()> {
+    s.engine.save_profile(&name)
+}
+
+#[tauri::command]
+fn delete_profile(s: State<'_, AppState>, name: String) -> Res<()> {
+    s.engine.delete_profile(&name)
+}
+
+#[tauri::command]
+fn apply_profile(s: State<'_, AppState>, name: String) -> Res<()> {
+    s.engine.apply_profile(&name)
+}
+
+#[tauri::command]
+async fn current_network(app: AppHandle) -> String {
+    let e = app.state::<AppState>().engine.clone();
+    tauri::async_runtime::spawn_blocking(move || e.network())
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn set_stay(s: State<'_, AppState>, on: bool) {
+    s.engine.set_stay(on);
+    refresh_tray(&s);
+}
+
+#[tauri::command]
+fn switch_to(s: State<'_, AppState>, machine_id: String) -> Res<()> {
+    s.engine.switch_to(&machine_id)
+}
+
+#[tauri::command]
+fn wake_pc(s: State<'_, AppState>, machine_id: String) -> Res<()> {
+    s.engine.wake_pc(&machine_id)
+}
+
 #[tauri::command]
 fn emergency_release(s: State<'_, AppState>) {
     s.engine.emergency_release();
@@ -266,25 +355,98 @@ fn save_layout(
 }
 
 /// Open the folder holding files received from other PCs.
+/// Show a folder, or a file selected in its folder, in the system file manager.
+fn reveal(path: &std::path::Path, select: bool) -> Res<()> {
+    let mut c;
+    if cfg!(windows) {
+        c = std::process::Command::new("explorer");
+        if select {
+            c.arg(format!("/select,{}", path.display()));
+        } else {
+            c.arg(path);
+        }
+    } else if cfg!(target_os = "macos") {
+        c = std::process::Command::new("open");
+        if select {
+            c.arg("-R");
+        }
+        c.arg(path);
+    } else {
+        c = std::process::Command::new("xdg-open");
+        c.arg(if select {
+            path.parent().unwrap_or(path)
+        } else {
+            path
+        });
+    }
+    c.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn open_received_dir(s: State<'_, AppState>) -> Res<()> {
-    let dir = s.engine.status().received_dir;
+    let c = s.engine.config();
+    let dir = if c.clipboard.save_to.trim().is_empty() {
+        s.engine.status().received_dir
+    } else {
+        c.clipboard.save_to
+    };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::process::Command::new("explorer")
-        .arg(dir)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    reveal(std::path::Path::new(&dir), false)
 }
 
 #[tauri::command]
 fn open_config_dir(s: State<'_, AppState>) -> Res<()> {
-    let dir = s.engine.status().config_dir;
-    std::process::Command::new("explorer")
-        .arg(dir)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    reveal(std::path::Path::new(&s.engine.status().config_dir), false)
+}
+
+/// Make a diagnostics zip in Downloads (or the data folder) and show it.
+#[tauri::command]
+async fn diagnostics_bundle(app: AppHandle) -> Res<String> {
+    let engine = app.state::<AppState>().engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = flowkvm_core::transfer::downloads_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from(engine.status().config_dir));
+        let p = engine.diagnostics_bundle(&dir)?;
+        let _ = reveal(&p, true);
+        Ok(p.display().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Ask for a folder (where received files are saved).
+#[tauri::command]
+async fn pick_folder() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(pick_folder_blocking)
+        .await
+        .ok()
+        .flatten()
+}
+
+fn pick_folder_blocking() -> Option<String> {
+    let out = if cfg!(windows) {
+        let ps = "Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.FolderBrowserDialog;$d.Description='Where to save files received from other PCs';if($d.ShowDialog() -eq 'OK'){$d.SelectedPath}";
+        let mut c = std::process::Command::new("powershell");
+        c.args(["-NoProfile", "-STA", "-Command", ps]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
+        c.output().ok()?
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("osascript")
+            .args(["-e", "POSIX path of (choose folder with prompt \"Where to save files received from other PCs\")"])
+            .output()
+            .ok()?
+    } else {
+        std::process::Command::new("zenity")
+            .args(["--file-selection", "--directory"])
+            .output()
+            .ok()?
+    };
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !s.is_empty()).then_some(s)
 }
 
 /// Mica backdrop on Windows 11 (build 22000+). Older Windows keeps an opaque window and the
@@ -381,7 +543,7 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-fn refresh_tray(s: &AppState) {
+pub(crate) fn refresh_tray(s: &AppState) {
     let st = s.engine.status();
     let text = format!(
         "{} · {}",
@@ -402,14 +564,67 @@ fn refresh_tray(s: &AppState) {
     );
     let _ = s.tray_status.set_text(text);
     let _ = s.tray_sharing.set_checked(st.sharing_enabled);
+    let _ = s.tray_stay.set_checked(st.stay);
+
+    // Icon and tooltip show which PC has the pointer; "Switch to" lists the PCs.
+    let owner = if st.control_is_local {
+        String::new()
+    } else {
+        st.control_owner.clone()
+    };
+    let names: std::collections::HashMap<&str, &str> = st
+        .sessions
+        .iter()
+        .map(|x| (x.machine_id.as_str(), x.name.as_str()))
+        .collect();
+    let targets: Vec<(String, String)> = st
+        .switch_order
+        .iter()
+        .enumerate()
+        .map(|(n, id)| {
+            let name = if id.is_empty() {
+                "This PC".to_string()
+            } else {
+                names.get(id.as_str()).unwrap_or(&"PC").to_string()
+            };
+            (id.clone(), format!("{}  {name}", n + 1))
+        })
+        .collect();
+    let Ok(mut shown) = s.tray_shown.lock() else {
+        return;
+    };
+    let key = format!("{owner}|{}", st.stay);
+    if shown.0 != key {
+        tray_icon::show_owner(s, &owner, st.stay);
+    }
+    if shown.1 != targets {
+        if let Ok(items) = s.tray_switch.items() {
+            for it in items {
+                let _ = s.tray_switch.remove(&it);
+            }
+        }
+        let app = s.tray_switch.app_handle();
+        for (id, label) in &targets {
+            if let Ok(item) =
+                MenuItem::with_id(app, format!("switch:{id}"), label, true, None::<&str>)
+            {
+                let _ = s.tray_switch.append(&item);
+            }
+        }
+        let _ = s.tray_switch.set_enabled(targets.len() > 1);
+    }
+    *shown = (key, targets);
 }
 
 pub fn run() {
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // A second launch just focuses the running instance: never two engines/hooks.
-            show_main(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A second launch focuses the running instance (never two engines/hooks), or runs
+            // a command line action in it (FlowKVM --switch 2, --stay toggle, --send file...).
+            if !cli::run(app, &args) {
+                show_main(app);
+            }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
@@ -440,6 +655,9 @@ pub fn run() {
                 engine.config().input.sharing_enabled,
                 None::<&str>,
             )?;
+            let stay =
+                CheckMenuItem::with_id(app, "stay", "Stay on this PC", true, false, None::<&str>)?;
+            let switch = Submenu::with_id(app, "switch", "Switch to", false)?;
             let disconnect =
                 MenuItem::with_id(app, "disconnect", "Disconnect", true, None::<&str>)?;
             let emergency =
@@ -456,6 +674,8 @@ pub fn run() {
                     &status,
                     &sep1,
                     &sharing,
+                    &stay,
+                    &switch,
                     &disconnect,
                     &emergency,
                     &sep2,
@@ -476,6 +696,14 @@ pub fn run() {
                             let on = !s.engine.config().input.sharing_enabled;
                             let _ = s.engine.set_sharing(on);
                             refresh_tray(&s);
+                        }
+                        "stay" => {
+                            let on = !s.engine.status().stay;
+                            s.engine.set_stay(on);
+                            refresh_tray(&s);
+                        }
+                        id if id.starts_with("switch:") => {
+                            let _ = s.engine.switch_to(&id["switch:".len()..]);
                         }
                         "disconnect" => s.engine.disconnect(),
                         "emergency" => s.engine.emergency_release(),
@@ -539,6 +767,16 @@ pub fn run() {
                         }
                         continue;
                     }
+                    if let EngineEvent::DragAtEdge {
+                        machine_id,
+                        name,
+                        x,
+                        y,
+                    } = &ev
+                    {
+                        dropzone::show(&handle, machine_id, name, *x, *y);
+                        continue;
+                    }
                     if matches!(ev, EngineEvent::SwapRequested { .. }) {
                         continue; // handled by the engine
                     }
@@ -557,13 +795,24 @@ pub fn run() {
                     }
                 })?;
 
+            let tray_icons = tray_icon::Icons::new(app.default_window_icon());
             app.manage(AppState {
                 engine,
                 tray_status: status,
                 tray_sharing: sharing,
+                tray_stay: stay,
+                tray_switch: switch,
                 tray_update: update_item,
+                tray_shown: Default::default(),
+                tray_icons,
                 mica,
             });
+            send_to::sync(app.state::<AppState>().engine.config().app.send_to_menu);
+            local_api::sync(app.handle());
+            phone::sync(app.handle());
+            // Started with a command line action and no window wanted (e.g. --send).
+            let args: Vec<String> = std::env::args().collect();
+            let ran_cli = cli::run(app.handle(), &args);
 
             // Updates: checked and downloaded in the background (see updates.rs).
             app.manage(share::Share::default());
@@ -618,7 +867,7 @@ pub fn run() {
                     halo::flash(&h, x, y);
                 });
             }
-            if !start_minimized {
+            if !start_minimized && !ran_cli {
                 show_main(app.handle());
             }
             Ok(())
@@ -670,6 +919,16 @@ pub fn run() {
             get_permissions,
             reverse_connection,
             get_transfers,
+            set_stay,
+            switch_to,
+            wake_pc,
+            diagnostics_bundle,
+            pick_folder,
+            save_profile,
+            delete_profile,
+            apply_profile,
+            current_network,
+            phone_info,
             request_permissions,
             open_permission_settings,
         ])

@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import {
   Activity01Icon,
   Home01Icon,
@@ -5,6 +6,7 @@ import {
   DashboardSquare02Icon,
   Settings01Icon,
   UnavailableIcon,
+  PinIcon,
 } from "@hugeicons/core-free-icons";
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AddPcProvider } from "@/components/AddPc";
@@ -56,7 +58,7 @@ export default function App() {
             <main className="relative min-w-0 flex-1 overflow-hidden rounded-tl-[var(--radius-overlay)] border-t border-l border-layer-stroke bg-layer">
               <div className="h-full overflow-y-auto [scrollbar-gutter:stable]">
                 <div key={view} className="anim-page mx-auto max-w-[1060px] px-10 pt-7 pb-12">
-                  <h1 className="mb-6 text-title">{TITLES[view]}</h1>
+                  <h1 className="mb-6 text-title">{t(TITLES[view])}</h1>
                   <UpdateBar onOpen={() => setView("settings")} hidden={view === "settings"} />
                   <ErrorBoundary>
                     {!status ? (
@@ -70,7 +72,7 @@ export default function App() {
                     ) : view === "layout" ? (
                       <Arrangement status={status} push={push} />
                     ) : view === "diagnostics" ? (
-                      <Diagnostics status={status} />
+                      <Diagnostics status={status} push={push} />
                     ) : (
                       <Settings status={status} refresh={refresh} push={push} />
                     )}
@@ -128,14 +130,31 @@ function Sidebar({
         </div>
       </div>
 
-      <div className="flex flex-col gap-0.5" role="tablist" aria-orientation="vertical">
+      <div
+        className="flex flex-col gap-0.5"
+        role="tablist"
+        aria-orientation="vertical"
+        aria-label="Pages"
+        onKeyDown={(e) => {
+          // Arrow keys move between pages, like any vertical tab list.
+          const i = NAV.findIndex((n) => n.id === view);
+          const next = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? NAV.length - 1 : null;
+          if (next === null) return;
+          e.preventDefault();
+          const n = NAV[(next + NAV.length) % NAV.length];
+          setView(n.id);
+          document.getElementById(`tab-${n.id}`)?.focus();
+        }}
+      >
         {NAV.map((n) => {
           const selected = view === n.id;
           return (
             <button
               key={n.id}
+              id={`tab-${n.id}`}
               role="tab"
               aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
               onClick={() => setView(n.id)}
               className={cn(
                 "relative flex h-9 items-center gap-3.5 rounded-[var(--radius-control)] px-3 text-body transition-colors",
@@ -149,7 +168,7 @@ function Sidebar({
                 )}
               />
               <Ico icon={n.icon} size={18} strokeWidth={1.6} className={selected ? "text-accent-text" : "text-fg"} />
-              {n.label}
+              {t(n.label)}
             </button>
           );
         })}
@@ -157,6 +176,22 @@ function Sidebar({
 
       <div className="mt-auto space-y-1">
         <UpdatePill onOpen={() => setView("settings")} />
+        {status?.role === "host" && status.sessions.length > 0 && (
+          <button
+            onClick={() => api.setStay(!status.stay).then(refresh)}
+            aria-pressed={status.stay}
+            title="Screen edges stop switching PCs while this is on (keyboard shortcuts still switch)"
+            className={cn(
+              "flex h-9 w-full items-center gap-3.5 rounded-[var(--radius-control)] px-3 text-body transition-colors hover:bg-subtle-hover",
+              status.stay || status.auto_stay ? "text-fg" : "text-fg-2 hover:text-fg",
+            )}
+          >
+            <Ico icon={PinIcon} size={18} strokeWidth={1.6} className={status.stay || status.auto_stay ? "text-accent-text" : undefined} />
+            <span className="flex-1 truncate text-left whitespace-nowrap">
+              {status.auto_stay && !status.stay ? "Staying here (full screen)" : status.stay ? "Staying on this PC" : "Stay on this PC"}
+            </span>
+          </button>
+        )}
         <button
           onClick={release}
           title={status ? `Return the pointer to this PC and release all keys (${status.emergency_hotkey})` : undefined}

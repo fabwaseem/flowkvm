@@ -13,7 +13,7 @@
 
 pub use flowkvm_input_windows::{
     ClipLimits, ClipboardContent, HookHandler, HookStats, InputDeviceInfo, MachineInfo,
-    ProcessSample, RawKey, RawMouse, SysEvent,
+    PowerStatus, ProcessSample, RawKey, RawMouse, SysEvent,
 };
 
 #[cfg(target_os = "linux")]

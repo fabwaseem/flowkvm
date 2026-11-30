@@ -52,6 +52,10 @@ pub struct ClientCtx {
     pub paused: std::sync::atomic::AtomicBool,
     /// Pictures and files on the clipboard (second connection).
     pub transfers: Arc<Transfers>,
+    /// Network adapters of paired PCs, for Wake-on-LAN.
+    pub wake: Arc<crate::wake::WakeBook>,
+    /// Two-way control: this PC's own keyboard and mouse, captured for the host.
+    pub capture: Mutex<Option<Arc<dyn crate::platform::RouterSink>>>,
 }
 
 impl ClientCtx {
@@ -120,8 +124,110 @@ pub fn parse_host_address(s: &str, default_port: u16) -> Option<SocketAddr> {
     if let Ok(ip) = s.parse::<std::net::IpAddr>() {
         return Some(SocketAddr::new(ip, port));
     }
-    // Host name (resolved synchronously; only called from the connection manager).
-    (s, port).to_socket_addrs().ok()?.next()
+    // Host name, optionally with a port ("desk.tailnet.ts.net:47800"); resolved synchronously,
+    // only from the connection manager.
+    let (name, port) = match s.rsplit_once(':') {
+        Some((n, p)) if !n.contains(':') && p.parse::<u16>().is_ok() => {
+            (n, p.parse().unwrap_or(port))
+        }
+        _ => (s, port),
+    };
+    (name, port).to_socket_addrs().ok()?.next()
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::parse_host_address;
+
+    #[test]
+    fn addresses_with_and_without_ports() {
+        assert_eq!(parse_host_address("10.0.0.5", 47800).unwrap().port(), 47800);
+        assert_eq!(
+            parse_host_address("10.0.0.5:9000", 47800).unwrap().port(),
+            9000
+        );
+        assert_eq!(
+            parse_host_address("localhost:9001", 47800).unwrap().port(),
+            9001
+        );
+        assert_eq!(
+            parse_host_address("localhost", 47800).unwrap().port(),
+            47800
+        );
+        assert!(parse_host_address("", 47800).is_none());
+    }
+}
+
+/// Two-way control: capture this PC's own keyboard and mouse with a router of its own, whose
+/// one target is the host (arranged as the host arranged the two PCs).
+fn start_two_way(
+    ctx: &Arc<ClientCtx>,
+    sid: u64,
+    host: &[flowkvm_protocol::MonitorInfo],
+    yours: &[(i32, i32, i32, i32)],
+    tx: mpsc::Sender<crate::router::Outgoing>,
+) {
+    use flowkvm_screen_layout::{Layout, LayoutOptions, MachineScreens, Monitor, Rect};
+    let cfg = ctx.cfg.read().clone();
+    let own = ctx.platform.monitors();
+    if own.len() != yours.len() || host.is_empty() {
+        return; // the arrangement is from before a screen change; a new one follows
+    }
+    let mut layout = Layout::new(
+        vec![
+            MachineScreens {
+                monitors: own.iter().map(Monitor::from).collect(),
+                offset: (0, 0),
+            },
+            MachineScreens {
+                monitors: host.iter().map(Monitor::from).collect(),
+                offset: (0, 0),
+            },
+        ],
+        LayoutOptions {
+            corner_dead_zone: cfg.input.corner_dead_zone_px.max(0),
+            adjacency_tolerance: cfg.input.adjacency_tolerance_px.max(0),
+            entry_inset: 1,
+            cross_gaps: cfg.layout.cross_gaps,
+        },
+    );
+    for (i, r) in yours.iter().enumerate() {
+        layout.place_monitor(0, i, Rect::new(r.0, r.1, r.2, r.3));
+    }
+    let mut cur = ctx.capture.lock();
+    if let Some(sink) = cur.as_ref() {
+        sink.send(crate::router::RouterCommand::SetLayout(layout));
+        return;
+    }
+    let router = crate::router::Router::new(
+        crate::platform::PlatformRouterIo,
+        layout,
+        crate::engine::router_options(&cfg),
+        Arc::new(crate::router::RouterShared::default()),
+        None,
+    );
+    match ctx.platform.start_hooks(router) {
+        Ok(sink) => {
+            sink.send(crate::router::RouterCommand::TargetUp {
+                idx: 1,
+                generation: sid,
+                tx,
+            });
+            tracing::info!("two-way control: this PC's keyboard and mouse can reach the host");
+            *cur = Some(sink);
+        }
+        Err(e) => tracing::warn!(error = %e, "two-way control: can't capture input here"),
+    }
+}
+
+fn stop_two_way(ctx: &ClientCtx, sid: u64) {
+    if let Some(sink) = ctx.capture.lock().take() {
+        sink.send(crate::router::RouterCommand::TargetDown {
+            idx: 1,
+            generation: sid,
+        });
+        ctx.platform.stop_hooks();
+    }
 }
 
 /// Connection manager. Runs until aborted.
@@ -375,8 +481,11 @@ pub async fn run_session<R, W>(
         rtt: flowkvm_diagnostics::LatencyWindow::new(16),
         client_stats: Mutex::new(Default::default()),
         peer_info: Mutex::new(None),
+        device: Mutex::new(None),
+        reverse_begun: Default::default(),
     });
-    ctx.hub.add_session(live);
+    ctx.hub.add_session(live.clone());
+    let wlive = live.clone();
     // Pictures and files travel on a second connection, opened only to hosts that know it.
     let transfer_link = peer_supports_transfer(&hs.peer_version)
         .then(|| spawn_transfer_link(ctx, peer, hs.peer.machine_id, hs.peer.name.clone()));
@@ -391,7 +500,15 @@ pub async fn run_session<R, W>(
     *ctx.hub.local_monitors.write() = monitors.clone();
     let stats = ctx.inject_stats.clone();
     let hub = ctx.hub.clone();
-    let my_info = crate::host::local_peer_info(&*ctx.platform, false);
+    let mut my_info = crate::host::local_peer_info(&*ctx.platform, false);
+    if ctx.cfg.read().input.two_way {
+        my_info.caps |= flowkvm_protocol::caps::TWO_WAY;
+    }
+    // Two-way control: what this PC's own capture sends to the host.
+    let (out_tx, mut out_rx) =
+        mpsc::channel::<crate::router::Outgoing>(crate::router::SESSION_QUEUE);
+    let out_live = live.clone();
+    let swap_mode = ctx.cfg.read().input.ctrl_cmd_swap.clone();
     let protocol = hs.protocol;
     // When input last arrived (ms since `t0`), shared by the reader and the writer.
     let t0 = Instant::now();
@@ -414,6 +531,20 @@ pub async fn run_session<R, W>(
                     Some(c) => c,
                     None => break,
                 },
+                Some(o) = out_rx.recv() => {
+                    let host_os = out_live.peer_info.lock().as_ref().map(|i| i.os);
+                    let swap = crate::host::should_swap_ctrl_cmd(&swap_mode, host_os);
+                    if let Some(m) = crate::host::wire_message(&o.msg, protocol, swap) {
+                        w.push(&m);
+                    }
+                    while let Ok(o) = out_rx.try_recv() {
+                        if let Some(m) = crate::host::wire_message(&o.msg, protocol, swap) {
+                            w.push(&m);
+                        }
+                    }
+                    w.flush().await?;
+                    continue;
+                }
                 _ = awake.tick() => {
                     let last = w_last_input.load(std::sync::atomic::Ordering::Relaxed);
                     let now = t0.elapsed().as_millis() as u64;
@@ -434,11 +565,14 @@ pub async fn run_session<R, W>(
                 Control::Topology(m) => {
                     w.push(&Message::ScreenTopology(m));
                 }
-                Control::Clipboard(text) => {
-                    w.push(&Message::ClipboardUpdate(ClipboardUpdate {
-                        format: 1,
-                        data: text.into_bytes(),
-                    }));
+                Control::Clipboard(text, html) => {
+                    let c = match html {
+                        Some(h) if wlive.peer_can(flowkvm_protocol::caps::RICH_TEXT) => {
+                            ClipboardUpdate::rich(&text, &h)
+                        }
+                        _ => ClipboardUpdate::text(text),
+                    };
+                    w.push(&Message::ClipboardUpdate(c));
                     hub.diag.clipboard_sent.inc();
                 }
                 Control::Disconnect(reason) => {
@@ -450,6 +584,20 @@ pub async fn run_session<R, W>(
                     w.push(&Message::SwapRoles);
                     w.flush().await?;
                 }
+                Control::DeviceStatus(d) => {
+                    if !wlive.peer_can(flowkvm_protocol::caps::DEVICE_STATUS) {
+                        continue;
+                    }
+                    w.push(&Message::DeviceStatus(d));
+                }
+                Control::LockScreen => {
+                    if !wlive.peer_can(flowkvm_protocol::caps::LOCK_SCREEN) {
+                        continue;
+                    }
+                    w.push(&Message::LockScreen);
+                }
+                // The controlled PC doesn't send controller input or arrangements.
+                Control::Gamepad(_) | Control::Arrangement { .. } => continue,
             }
             hub.diag.frames_sent.inc();
             w.flush().await?;
@@ -499,8 +647,8 @@ pub async fn run_session<R, W>(
                     )?;
                     rctx.hub.diag.clipboard_received.inc();
                     if rctx.cfg.read().clipboard.enabled {
-                        if let Ok(text) = String::from_utf8(c.data) {
-                            rctx.clipboard.apply_remote(&*rctx.platform, text);
+                        if let Some((text, html)) = c.parts() {
+                            rctx.clipboard.apply_remote(&*rctx.platform, text, html);
                         }
                     }
                 }
@@ -533,7 +681,56 @@ pub async fn run_session<R, W>(
                         machine_id: flowkvm_security::hex(&host_id),
                     });
                 }
+                Message::DeviceStatus(d) => {
+                    rctx.wake
+                        .remember(&flowkvm_security::hex(&host_id), &d.macs);
+                    rctx.hub.set_peer_device(sid, d);
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
+                Message::Arrangement { host, yours } => {
+                    let wanted = rctx.cfg.read().input.two_way;
+                    if wanted {
+                        start_two_way(&rctx, sid, &host, &yours, out_tx.clone());
+                    }
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
+                Message::Gamepad(g) => {
+                    rctx.platform.play_gamepad(g);
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
+                Message::LockScreen => {
+                    crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform);
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
                 Message::PeerInfo(info) => {
+                    if info.caps & flowkvm_protocol::caps::DEVICE_STATUS != 0 {
+                        let _ = ctl_tx
+                            .try_send(Control::DeviceStatus(rctx.hub.local_device.read().clone()));
+                    }
                     rctx.hub.set_peer_info(sid, info);
                     forward(
                         &rctx,
@@ -562,10 +759,13 @@ pub async fn run_session<R, W>(
                             last_abs = (m.x, m.y);
                         }
                         // Sent by the host each time the pointer comes over to this PC.
-                        Message::LockState(_) => rctx.hub.emit(EngineEvent::PointerArrived {
-                            x: last_abs.0,
-                            y: last_abs.1,
-                        }),
+                        Message::LockState(_) => {
+                            rctx.platform.wake_display();
+                            rctx.hub.emit(EngineEvent::PointerArrived {
+                                x: last_abs.0,
+                                y: last_abs.1,
+                            })
+                        }
                         _ => {}
                     }
                     forward(
@@ -595,6 +795,8 @@ pub async fn run_session<R, W>(
     if let Some(t) = transfer_link {
         t.abort();
     }
+    ctx.platform.reset_gamepads();
+    stop_two_way(ctx, sid);
     // The injector releases everything for this session. Blocking send: must not be lost.
     let _ = ctx.inject.send(InjectCmd::End(sid));
     *ctx.control.lock() = None;
@@ -653,6 +855,7 @@ fn spawn_transfer_link(
                                     host_id,
                                     host_name.clone(),
                                     crate::transfer::peer_supports_lazy(&hs.peer_version),
+                                    crate::transfer::peer_supports_audio(&hs.peer_version),
                                     r,
                                     w,
                                 )

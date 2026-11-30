@@ -1,0 +1,178 @@
+//! Device status shown on the other PCs (battery, Wi-Fi signal), network adapters for
+//! Wake-on-LAN, and locking the screen.
+
+use flowkvm_input_windows::PowerStatus;
+use std::fs;
+
+fn read(p: &std::path::Path) -> Option<String> {
+    fs::read_to_string(p).ok().map(|s| s.trim().to_string())
+}
+
+/// Battery level and charging state; `None` without a battery.
+pub fn power_status() -> Option<PowerStatus> {
+    let mut bat = None;
+    let mut ac = false;
+    for e in fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
+        let p = e.path();
+        match read(&p.join("type")).as_deref() {
+            Some("Battery") if bat.is_none() => {
+                let Some(pct) = read(&p.join("capacity")).and_then(|c| c.parse::<u8>().ok()) else {
+                    continue;
+                };
+                let st = read(&p.join("status")).unwrap_or_default();
+                bat = Some((pct.min(100), st == "Charging" || st == "Full"));
+            }
+            Some("Mains") => ac |= read(&p.join("online")).as_deref() == Some("1"),
+            _ => {}
+        }
+    }
+    bat.map(|(percent, charging)| PowerStatus {
+        percent,
+        charging: charging || ac,
+    })
+}
+
+/// Parse `/proc/net/wireless`: link quality out of 70, as 0-100.
+pub fn parse_wireless(s: &str) -> Option<u8> {
+    s.lines()
+        .skip(2)
+        .filter_map(|l| {
+            let q: f32 = l
+                .split_whitespace()
+                .nth(2)?
+                .trim_end_matches('.')
+                .parse()
+                .ok()?;
+            Some(((q / 70.0) * 100.0).clamp(0.0, 100.0) as u8)
+        })
+        .max()
+}
+
+/// Name of the connected Wi-Fi network.
+pub fn wifi_name() -> Option<String> {
+    let out = std::process::Command::new("iwgetid")
+        .arg("-r")
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !s.is_empty()).then_some(s)
+}
+
+/// Signal quality (0-100) of the connected Wi-Fi network; `None` when not on Wi-Fi.
+pub fn wifi_signal() -> Option<u8> {
+    parse_wireless(&fs::read_to_string("/proc/net/wireless").ok()?)
+}
+
+/// Hardware addresses of the network adapters that are up (for Wake-on-LAN).
+pub fn mac_addresses() -> Vec<[u8; 6]> {
+    let mut out = Vec::new();
+    let Ok(dir) = fs::read_dir("/sys/class/net") else {
+        return out;
+    };
+    for e in dir.flatten() {
+        let p = e.path();
+        if e.file_name() == "lo" || read(&p.join("operstate")).as_deref() != Some("up") {
+            continue;
+        }
+        let Some(a) = read(&p.join("address")) else {
+            continue;
+        };
+        let parts: Vec<u8> = a
+            .split(':')
+            .filter_map(|h| u8::from_str_radix(h, 16).ok())
+            .collect();
+        if let Ok(m) = <[u8; 6]>::try_from(parts) {
+            if m != [0; 6] && !out.contains(&m) {
+                out.push(m);
+            }
+        }
+    }
+    out
+}
+
+/// Turn the display on (X11 power saving).
+pub fn wake_display() {
+    if std::env::var_os("DISPLAY").is_some() {
+        let _ = std::process::Command::new("xset")
+            .args(["dpms", "force", "on"])
+            .spawn();
+    }
+}
+
+/// Time since the last input isn't read on Linux yet.
+pub fn idle_ms() -> Option<u64> {
+    None
+}
+
+/// How this PC captures and injects input (shown in Diagnostics).
+pub fn backend_name() -> String {
+    match super::session() {
+        super::Session::X11 => "Linux X11: XInput2 (capture), XTest (control)".into(),
+        super::Session::Wayland => {
+            "Linux Wayland: uinput (control); sharing this PC's keyboard needs X11 for now".into()
+        }
+        super::Session::Other => "Linux (no desktop session found): uinput (control)".into(),
+    }
+}
+
+/// Lock the screen.
+pub fn lock_screen() -> bool {
+    let run = |cmd: &str, args: &[&str]| {
+        std::process::Command::new(cmd)
+            .args(args)
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    run("loginctl", &["lock-session"]) || run("xdg-screensaver", &["lock"])
+}
+
+/// A full-screen window is in front (X11: the active window has _NET_WM_STATE_FULLSCREEN).
+/// Not detected under Wayland.
+pub fn foreground_is_fullscreen() -> bool {
+    if super::session() != super::Session::X11 {
+        return false;
+    }
+    fullscreen_x11().unwrap_or(false)
+}
+
+fn fullscreen_x11() -> Option<bool> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let atom = |name: &[u8]| -> Option<u32> {
+        Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom)
+    };
+    let (active, state, full) = (
+        atom(b"_NET_ACTIVE_WINDOW")?,
+        atom(b"_NET_WM_STATE")?,
+        atom(b"_NET_WM_STATE_FULLSCREEN")?,
+    );
+    let w = conn
+        .get_property(false, root, active, AtomEnum::WINDOW, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?
+        .value32()?
+        .next()?;
+    if w == 0 {
+        return Some(false);
+    }
+    let st = conn
+        .get_property(false, w, state, AtomEnum::ATOM, 0, 32)
+        .ok()?
+        .reply()
+        .ok()?;
+    let found = st.value32()?.any(|a| a == full);
+    Some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_wireless_quality() {
+        let s = "Inter-| sta-|   Quality        |   Discarded packets\n face | tus | link level noise |  nwid  crypt\n wlan0: 0000   56.  -54.  -256        0      0\n";
+        assert_eq!(super::parse_wireless(s), Some(80));
+        assert_eq!(super::parse_wireless(""), None);
+    }
+}

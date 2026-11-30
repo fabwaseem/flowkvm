@@ -86,7 +86,7 @@ async fn pipeline(rates: &[u32], seconds: f64, load: bool) -> Result<(), String>
                 let mut i = 0u64;
                 while !stop.load(Ordering::Relaxed) {
                     i += 1;
-                    flowkvm_core::host::on_local_clipboard(&host, format!("{i}{blob}"));
+                    flowkvm_core::host::on_local_clipboard(&host, format!("{i}{blob}"), None);
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
             });

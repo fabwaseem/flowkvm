@@ -1,6 +1,7 @@
 //! Host (director) networking: accept, handshake, per-session writer/reader, layout table.
 
 use crate::config::{os_from_name, os_name, Config, MachinePlacement};
+use crate::injector::InjectCmd;
 use crate::platform::{Platform, RouterSink};
 use crate::router::{Outgoing, RouterCommand, SESSION_QUEUE};
 use crate::session::{host_handshake, HandshakeError, PairingWindow};
@@ -98,6 +99,23 @@ impl MachineTable {
 
     fn to_screens(mons: &[MonitorInfo]) -> Vec<Monitor> {
         mons.iter().map(Monitor::from).collect()
+    }
+
+    /// Per-PC rules (edge rule, pointer and scroll tuning) by machine index. Index 0, this
+    /// PC, gets the general edge rule for coming back.
+    pub fn pc_rules(&self, cfg: &Config) -> crate::router::PcRules {
+        let general = crate::config::PcSettings::default().rule(&cfg.input.edge);
+        let mut rules = [general; crate::router::MAX_TARGETS];
+        for (i, e) in self.entries.iter().enumerate() {
+            let id = hex(&e.machine_id);
+            if let (Some(slot), Some(pc)) = (
+                rules.get_mut(i + 1),
+                cfg.input.per_pc.iter().find(|p| p.machine_id == id),
+            ) {
+                *slot = pc.rule(&cfg.input.edge);
+            }
+        }
+        rules
     }
 
     /// Build the router layout from live topology + saved placements.
@@ -288,6 +306,10 @@ pub struct HostCtx {
     pub name: String,
     /// Pictures and files on the clipboard (second connection per client).
     pub transfers: Arc<crate::transfer::Transfers>,
+    /// Network adapters of paired PCs, for Wake-on-LAN.
+    pub wake: Arc<crate::wake::WakeBook>,
+    /// Two-way control: plays input from a client whose own keyboard and mouse came over.
+    pub reverse: Mutex<Option<crate::injector::InjectorThread>>,
 }
 
 impl HostCtx {
@@ -304,12 +326,49 @@ impl HostCtx {
     }
 
     pub fn rebuild_layout(&self) {
-        let layout = {
+        let (layout, rules) = {
             let cfg = self.cfg.read();
-            self.machines.lock().build_layout(&cfg)
+            let t = self.machines.lock();
+            (t.build_layout(&cfg), t.pc_rules(&cfg))
         };
+        self.send_arrangements(&layout);
         self.router.send(RouterCommand::SetLayout(layout));
+        self.router.send(RouterCommand::SetRules(Box::new(rules)));
         self.hub.emit(EngineEvent::Status);
+    }
+
+    /// Two-way control: tell each client that takes part where its screens are.
+    fn send_arrangements(&self, layout: &Layout) {
+        if !self.cfg.read().input.two_way {
+            return;
+        }
+        let sessions = self.hub.sessions.read().clone();
+        let t = self.machines.lock();
+        let controls = self.controls.lock();
+        for s in sessions
+            .iter()
+            .filter(|s| s.peer_can(flowkvm_protocol::caps::TWO_WAY))
+        {
+            let Some(idx) = t.index_of(&s.machine_id) else {
+                continue;
+            };
+            let n = layout.machine(idx).map(|m| m.monitors.len()).unwrap_or(0);
+            if n == 0 {
+                continue;
+            }
+            let yours = (0..n)
+                .map(|i| {
+                    let r = layout.world_rect(idx, i);
+                    (r.x, r.y, r.w, r.h)
+                })
+                .collect();
+            if let Some((_, tx)) = controls.get(&s.machine_id) {
+                let _ = tx.try_send(Control::Arrangement {
+                    host: t.host_monitors.clone(),
+                    yours,
+                });
+            }
+        }
     }
 
     pub fn set_host_monitors(&self, m: Vec<MonitorInfo>) {
@@ -570,6 +629,7 @@ pub async fn handle_connection<R, W>(
                 hs.peer.machine_id,
                 hs.peer.name.clone(),
                 crate::transfer::peer_supports_lazy(&hs.peer_version),
+                crate::transfer::peer_supports_audio(&hs.peer_version),
                 r,
                 w,
             )
@@ -619,6 +679,8 @@ async fn run_session<R, W>(
         rtt: flowkvm_diagnostics::LatencyWindow::new(256),
         client_stats: Mutex::new(Default::default()),
         peer_info: Mutex::new(None),
+        device: Mutex::new(None),
+        reverse_begun: Default::default(),
     });
     ctx.hub.add_session(live.clone());
     ctx.router.send(RouterCommand::TargetUp {
@@ -644,7 +706,12 @@ async fn run_session<R, W>(
     let swap_mode = ctx.cfg.read().input.ctrl_cmd_swap.clone();
     let swap = Arc::new(AtomicBool::new(should_swap_ctrl_cmd(&swap_mode, None)));
     let wswap = swap.clone();
-    let my_info = local_peer_info(&*ctx.platform, true);
+    let mut my_info = local_peer_info(&*ctx.platform, true);
+    if ctx.cfg.read().input.two_way {
+        my_info.caps |= flowkvm_protocol::caps::TWO_WAY;
+    }
+    let wlive = live.clone();
+    let rctl = ctl_tx.clone();
     let writer = async move {
         if protocol >= PROTOCOL_HID {
             w.push(&Message::PeerInfo(my_info));
@@ -688,8 +755,12 @@ async fn run_session<R, W>(
                     hub.diag.bytes_sent.add(bytes as u64);
                 }
                 Some(c) = ctl_rx.recv() => match c {
-                    Control::Clipboard(text) => {
-                        w.push(&Message::ClipboardUpdate(ClipboardUpdate { format: 1, data: text.into_bytes() }));
+                    Control::Clipboard(text, html) => {
+                        let c = match html {
+                            Some(h) if wlive.peer_can(flowkvm_protocol::caps::RICH_TEXT) => ClipboardUpdate::rich(&text, &h),
+                            _ => ClipboardUpdate::text(text),
+                        };
+                        w.push(&Message::ClipboardUpdate(c));
                         w.flush().await?;
                         hub.diag.clipboard_sent.inc();
                     }
@@ -701,6 +772,30 @@ async fn run_session<R, W>(
                     Control::SwapRoles => {
                         w.push(&Message::SwapRoles);
                         w.flush().await?;
+                    }
+                    Control::DeviceStatus(d) => {
+                        if wlive.peer_can(flowkvm_protocol::caps::DEVICE_STATUS) {
+                            w.push(&Message::DeviceStatus(d));
+                            w.flush().await?;
+                        }
+                    }
+                    Control::LockScreen => {
+                        if wlive.peer_can(flowkvm_protocol::caps::LOCK_SCREEN) {
+                            w.push(&Message::LockScreen);
+                            w.flush().await?;
+                        }
+                    }
+                    Control::Gamepad(g) => {
+                        if wlive.peer_can(flowkvm_protocol::caps::GAMEPAD) {
+                            w.push(&Message::Gamepad(g));
+                            w.flush().await?;
+                        }
+                    }
+                    Control::Arrangement { host, yours } => {
+                        if wlive.peer_can(flowkvm_protocol::caps::TWO_WAY) {
+                            w.push(&Message::Arrangement { host, yours });
+                            w.flush().await?;
+                        }
                     }
                     Control::Topology(_) | Control::Ack(_) => {}
                 },
@@ -752,8 +847,8 @@ async fn run_session<R, W>(
                 Message::ClipboardUpdate(c) => {
                     rctx.hub.diag.clipboard_received.inc();
                     if rctx.cfg.read().clipboard.enabled {
-                        if let Ok(text) = String::from_utf8(c.data) {
-                            rctx.clipboard.apply_remote(&*rctx.platform, text);
+                        if let Some((text, html)) = c.parts() {
+                            rctx.clipboard.apply_remote(&*rctx.platform, text, html);
                         }
                     }
                 }
@@ -776,9 +871,21 @@ async fn run_session<R, W>(
                         machine_id: hex(&client_id),
                     });
                 }
+                Message::DeviceStatus(d) => {
+                    rctx.wake.remember(&hex(&client_id), &d.macs);
+                    rctx.hub.set_peer_device(sid, d);
+                }
+                Message::LockScreen => {
+                    crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform)
+                }
                 Message::PeerInfo(info) => {
+                    let two_way = info.caps & flowkvm_protocol::caps::TWO_WAY != 0;
                     swap.store(should_swap_ctrl_cmd(&swap_mode, Some(info.os)), Relaxed);
                     let os = (info.os != Os::Unknown).then_some(info.os);
+                    if info.caps & flowkvm_protocol::caps::DEVICE_STATUS != 0 {
+                        let _ = rctl
+                            .try_send(Control::DeviceStatus(rctx.hub.local_device.read().clone()));
+                    }
                     rctx.hub.set_peer_info(sid, info);
                     let changed = match rctx.machines.lock().entry_mut(idx) {
                         Some(e) if e.os != os => {
@@ -789,11 +896,63 @@ async fn run_session<R, W>(
                     };
                     if changed {
                         rctx.persist_os(mid, os);
+                    }
+                    if changed || two_way {
                         rctx.rebuild_layout();
                     }
                 }
                 Message::Error(e) => return Err(NetError::Other(e.message)),
+                // Two-way control: the client's own keyboard and mouse, for this PC.
+                msg @ (Message::MouseMove(_)
+                | Message::MouseButton(_)
+                | Message::MouseWheel(_)
+                | Message::Key(_)
+                | Message::ReleaseAll
+                | Message::StateSnapshot(_)) => {
+                    if rctx.cfg.read().input.two_way {
+                        let mut rev = rctx.reverse.lock();
+                        if rev.is_none() {
+                            let watchdog =
+                                Duration::from_millis(rctx.cfg.read().network.watchdog_ms);
+                            if let Ok(t) = crate::injector::InjectorThread::spawn(
+                                rctx.platform.input_sink(),
+                                watchdog,
+                            ) {
+                                *rev = Some(t);
+                            }
+                        }
+                        if let Some(t) = rev.as_ref() {
+                            let tx = t.sender();
+                            if rlive.reverse_begun.swap(true, Relaxed) {
+                                let _ = tx.try_send(InjectCmd::Frame {
+                                    session: sid,
+                                    seq: f.seq,
+                                    msg,
+                                    received: Instant::now(),
+                                });
+                            } else {
+                                let _ = tx.send(InjectCmd::Begin(sid));
+                                let _ = tx.try_send(InjectCmd::Frame {
+                                    session: sid,
+                                    seq: f.seq,
+                                    msg,
+                                    received: Instant::now(),
+                                });
+                            }
+                        }
+                    }
+                    continue;
+                }
                 _ => {}
+            }
+            // Keeps the two-way watchdog fed while the connection is alive.
+            if rlive.reverse_begun.load(Relaxed) {
+                if let Some(t) = rctx.reverse.lock().as_ref() {
+                    let _ = t.sender().try_send(InjectCmd::Seen {
+                        session: sid,
+                        seq: f.seq,
+                    });
+                }
             }
         }
     };
@@ -826,6 +985,11 @@ async fn run_session<R, W>(
             e.connected = false;
         }
     }
+    if live.reverse_begun.load(Relaxed) {
+        if let Some(t) = ctx.reverse.lock().as_ref() {
+            let _ = t.sender().send(InjectCmd::End(sid));
+        }
+    }
     ctx.hub.remove_session(sid);
     ctx.rebuild_layout();
     let n = ctx.hub.session_count();
@@ -843,10 +1007,17 @@ async fn run_session<R, W>(
 
 /// This PC's PeerInfo.
 pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
-    let (caps, detail) = platform.capabilities();
+    let (mut caps, detail) = platform.capabilities();
+    if platform.gamepads_available() {
+        caps |= flowkvm_protocol::caps::GAMEPAD;
+    }
     PeerInfo {
         os: Os::current(),
-        caps: caps | flowkvm_protocol::caps::SWAP_ROLES,
+        caps: caps
+            | flowkvm_protocol::caps::SWAP_ROLES
+            | flowkvm_protocol::caps::DEVICE_STATUS
+            | flowkvm_protocol::caps::LOCK_SCREEN
+            | flowkvm_protocol::caps::RICH_TEXT,
         detail,
     }
 }
@@ -922,8 +1093,8 @@ pub fn wire_message(o: &crate::router::OutMsg, protocol: u8, swap: bool) -> Opti
 }
 
 /// Host-side clipboard: local change → all clients.
-pub fn on_local_clipboard(ctx: &HostCtx, text: String) {
-    ctx.broadcast(Control::Clipboard(text));
+pub fn on_local_clipboard(ctx: &HostCtx, text: String, html: Option<String>) {
+    ctx.broadcast(Control::Clipboard(text, html));
 }
 
 #[cfg(test)]

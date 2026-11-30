@@ -4,6 +4,7 @@
 //! (host) or injector thread (client), and exposes [`engine::Engine`] for the desktop app,
 //! the headless daemon and tests.
 
+pub mod bundle;
 pub mod client;
 pub mod config;
 pub mod engine;
@@ -21,6 +22,7 @@ pub mod status;
 pub mod store;
 pub mod sync;
 pub mod transfer;
+pub mod wake;
 
 #[cfg(test)]
 mod loopback_tests;

@@ -262,6 +262,60 @@ pub mod caps {
     pub const LOCK_SYNC: u32 = 16;
     /// Understands [`crate::Message::SwapRoles`] (reverse the connection in one click).
     pub const SWAP_ROLES: u32 = 32;
+    /// Sends and understands [`crate::Message::DeviceStatus`].
+    pub const DEVICE_STATUS: u32 = 64;
+    /// Understands [`crate::Message::LockScreen`] (locking one PC locks the others).
+    pub const LOCK_SCREEN: u32 = 128;
+    /// Understands clipboard text with HTML formatting (ClipboardUpdate format 2).
+    pub const RICH_TEXT: u32 = 256;
+    /// Can play game controller input ([`crate::Message::Gamepad`]).
+    pub const GAMEPAD: u32 = 512;
+    /// Both PCs' keyboards and mice drive both: the client also captures and sends input to
+    /// the host ([`crate::Message::Arrangement`]).
+    pub const TWO_WAY: u32 = 1024;
+}
+
+/// A game controller in XInput terms (what Xbox controllers report on every OS).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GamepadState {
+    /// Controller slot 0-3.
+    pub index: u8,
+    /// XInput button bits (A = 0x1000, B = 0x2000, …, D-pad up = 0x0001).
+    pub buttons: u16,
+    pub left_trigger: u8,
+    pub right_trigger: u8,
+    pub lx: i16,
+    pub ly: i16,
+    pub rx: i16,
+    pub ry: i16,
+}
+
+impl GamepadState {
+    /// Nothing pressed, sticks centered.
+    pub fn neutral(index: u8) -> Self {
+        Self {
+            index,
+            ..Default::default()
+        }
+    }
+}
+
+/// Most network adapters listed in a [`DeviceStatus`].
+pub const MAX_MACS: usize = 8;
+
+/// Battery, Wi-Fi signal and network adapters of a PC.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceStatus {
+    /// Battery level 0-100; `None` without a battery.
+    pub battery: Option<u8>,
+    /// Plugged in (with a battery).
+    pub charging: bool,
+    /// Wi-Fi signal quality 0-100; `None` when not on Wi-Fi (or unknown).
+    pub wifi: Option<u8>,
+    /// Hardware addresses of its network adapters (to wake it with Wake-on-LAN).
+    pub macs: Vec<[u8; 6]>,
+    /// Seconds since someone last used its keyboard or mouse (capped; `None` = unknown).
+    pub idle_s: Option<u16>,
 }
 
 /// Sent once by each side after a protocol 2 handshake.
@@ -303,9 +357,41 @@ pub struct MonitorInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardUpdate {
-    /// 1 = UTF-8 text.
+    /// 1 = UTF-8 text. 2 = text with HTML formatting (peers announcing
+    /// [`caps::RICH_TEXT`]): `u32` text length, the text, then the HTML.
     pub format: u8,
     pub data: Vec<u8>,
+}
+
+impl ClipboardUpdate {
+    pub fn text(text: String) -> Self {
+        Self {
+            format: 1,
+            data: text.into_bytes(),
+        }
+    }
+
+    pub fn rich(text: &str, html: &str) -> Self {
+        let mut data = Vec::with_capacity(4 + text.len() + html.len());
+        data.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        data.extend_from_slice(text.as_bytes());
+        data.extend_from_slice(html.as_bytes());
+        Self { format: 2, data }
+    }
+
+    /// The text and, for format 2, the HTML.
+    pub fn parts(&self) -> Option<(String, Option<String>)> {
+        match self.format {
+            1 => Some((String::from_utf8(self.data.clone()).ok()?, None)),
+            2 => {
+                let n = u32::from_le_bytes(self.data.get(..4)?.try_into().ok()?) as usize;
+                let text = std::str::from_utf8(self.data.get(4..4usize.checked_add(n)?)?).ok()?;
+                let html = std::str::from_utf8(self.data.get(4 + n..)?).ok()?;
+                Some((text.to_string(), Some(html.to_string())))
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,6 +472,16 @@ pub enum Message {
     ReleaseAll,
     /// Swap host and client (see [`crate::MessageType::SwapRoles`]).
     SwapRoles,
+    DeviceStatus(crate::DeviceStatus),
+    /// Lock this PC's screen (see [`crate::MessageType::LockScreen`]).
+    LockScreen,
+    Gamepad(GamepadState),
+    /// The host's screens, and where each of the client's screens is in the host's arrangement
+    /// (x, y, width, height in the host's units, in the client's screen order).
+    Arrangement {
+        host: Vec<MonitorInfo>,
+        yours: Vec<(i32, i32, i32, i32)>,
+    },
     Disconnect(DisconnectReason),
     Error(ErrorMsg),
     ClipOffer(ClipOffer),
@@ -414,6 +510,12 @@ pub enum Message {
     ClipPartEnd {
         id: u64,
         index: u32,
+    },
+    /// Sound: interleaved 16-bit little-endian samples.
+    Audio {
+        rate: u32,
+        channels: u8,
+        pcm: Vec<u8>,
     },
 }
 
@@ -452,6 +554,10 @@ impl Message {
             Message::ClipboardUpdate(_) => T::ClipboardUpdate,
             Message::ReleaseAll => T::ReleaseAll,
             Message::SwapRoles => T::SwapRoles,
+            Message::DeviceStatus(_) => T::DeviceStatus,
+            Message::LockScreen => T::LockScreen,
+            Message::Gamepad(_) => T::Gamepad,
+            Message::Arrangement { .. } => T::Arrangement,
             Message::Disconnect(_) => T::Disconnect,
             Message::Error(_) => T::Error,
             Message::ClipOffer(_) => T::ClipOffer,
@@ -462,6 +568,7 @@ impl Message {
             Message::ClipFetch { .. } => T::ClipFetch,
             Message::ClipPart { .. } => T::ClipPart,
             Message::ClipPartEnd { .. } => T::ClipPartEnd,
+            Message::Audio { .. } => T::Audio,
         }
     }
 
@@ -497,7 +604,14 @@ impl Message {
             Message::Key(k) => Message::KeyV1(LegacyKey::from_key(&k)?),
             Message::StateSnapshot(s) => Message::StateSnapshotV1(s.to_legacy()),
             Message::MouseWheel(w) => Message::MouseWheelV1(w),
-            Message::LockState(_) | Message::PeerInfo(_) | Message::SwapRoles => return None,
+            Message::LockState(_)
+            | Message::PeerInfo(_)
+            | Message::SwapRoles
+            | Message::DeviceStatus(_)
+            | Message::LockScreen
+            | Message::Gamepad(_)
+            | Message::Arrangement { .. }
+            | Message::Audio { .. } => return None,
             m => m,
         })
     }
@@ -602,7 +716,59 @@ impl Message {
                 let n = c.data.len().min(MAX_CLIPBOARD_BYTES);
                 w.bytes32(&c.data[..n]);
             }
-            Message::ReleaseAll | Message::SwapRoles => {}
+            Message::ReleaseAll | Message::SwapRoles | Message::LockScreen => {}
+            Message::Audio {
+                rate,
+                channels,
+                pcm,
+            } => {
+                w.u32(*rate);
+                w.u8(*channels);
+                let n = pcm.len().min(crate::MAX_AUDIO_BYTES) & !1;
+                w.bytes32(&pcm[..n]);
+            }
+            Message::Arrangement { host, yours } => {
+                let n = host.len().min(MAX_MONITORS);
+                w.u8(n as u8);
+                for m in &host[..n] {
+                    w.str16(&m.id, MAX_NAME_BYTES);
+                    w.i32(m.x);
+                    w.i32(m.y);
+                    w.u32(m.width);
+                    w.u32(m.height);
+                    w.u16(m.dpi);
+                    w.u8(m.primary as u8);
+                }
+                let k = yours.len().min(MAX_MONITORS);
+                w.u8(k as u8);
+                for r in &yours[..k] {
+                    w.i32(r.0);
+                    w.i32(r.1);
+                    w.i32(r.2);
+                    w.i32(r.3);
+                }
+            }
+            Message::Gamepad(g) => {
+                w.u8(g.index);
+                w.u16(g.buttons);
+                w.u8(g.left_trigger);
+                w.u8(g.right_trigger);
+                for v in [g.lx, g.ly, g.rx, g.ry] {
+                    w.u16(v as u16);
+                }
+                w.u16(0); // reserved
+            }
+            Message::DeviceStatus(d) => {
+                w.u8(d.battery.map_or(0xFF, |b| b.min(100)));
+                w.u8(d.charging as u8);
+                w.u8(d.wifi.map_or(0xFF, |q| q.min(100)));
+                w.u16(d.idle_s.map_or(u16::MAX, |s| s.min(u16::MAX - 1)));
+                let n = d.macs.len().min(crate::MAX_MACS);
+                w.u8(n as u8);
+                for m in &d.macs[..n] {
+                    w.bytes(m);
+                }
+            }
             Message::Disconnect(r) => w.u8(*r as u8),
             Message::Error(e) => {
                 w.u16(e.code);
@@ -824,20 +990,115 @@ impl Message {
             }
             MessageType::ClipboardUpdate => {
                 let format = r.u8()?;
-                if format != 1 {
+                if format != 1 && format != 2 {
                     return Err(ProtocolError::InvalidField("clipboard format"));
                 }
                 let data = r.bytes32(MAX_CLIPBOARD_BYTES)?;
-                if std::str::from_utf8(data).is_err() {
-                    return Err(ProtocolError::InvalidUtf8);
-                }
-                Message::ClipboardUpdate(ClipboardUpdate {
+                let c = ClipboardUpdate {
                     format,
                     data: data.to_vec(),
-                })
+                };
+                if c.parts().is_none() {
+                    return Err(ProtocolError::InvalidUtf8);
+                }
+                Message::ClipboardUpdate(c)
             }
             MessageType::ReleaseAll => Message::ReleaseAll,
             MessageType::SwapRoles => Message::SwapRoles,
+            MessageType::LockScreen => Message::LockScreen,
+            MessageType::Audio => {
+                let rate = r.u32()?;
+                let channels = r.u8()?;
+                if !(8000..=192_000).contains(&rate) || channels == 0 || channels > 8 {
+                    return Err(ProtocolError::InvalidField("audio format"));
+                }
+                let pcm = r.bytes32(crate::MAX_AUDIO_BYTES)?.to_vec();
+                Message::Audio {
+                    rate,
+                    channels,
+                    pcm,
+                }
+            }
+            MessageType::Arrangement => {
+                let n = r.u8()? as usize;
+                if n > MAX_MONITORS {
+                    return Err(ProtocolError::InvalidField("too many monitors"));
+                }
+                let mut host = Vec::with_capacity(n);
+                for _ in 0..n {
+                    host.push(MonitorInfo {
+                        id: r.str16(MAX_NAME_BYTES)?,
+                        x: r.i32()?,
+                        y: r.i32()?,
+                        width: r.u32()?,
+                        height: r.u32()?,
+                        dpi: r.u16()?,
+                        primary: r.u8()? != 0,
+                    });
+                }
+                let k = r.u8()? as usize;
+                if k > MAX_MONITORS {
+                    return Err(ProtocolError::InvalidField("too many monitors"));
+                }
+                let mut yours = Vec::with_capacity(k);
+                for _ in 0..k {
+                    let rect = (r.i32()?, r.i32()?, r.i32()?, r.i32()?);
+                    if rect.2 <= 0 || rect.3 <= 0 {
+                        return Err(ProtocolError::InvalidField("screen size"));
+                    }
+                    yours.push(rect);
+                }
+                Message::Arrangement { host, yours }
+            }
+            MessageType::Gamepad => {
+                let index = r.u8()?;
+                if index > 3 {
+                    return Err(ProtocolError::InvalidField("gamepad index"));
+                }
+                let g = GamepadState {
+                    index,
+                    buttons: r.u16()?,
+                    left_trigger: r.u8()?,
+                    right_trigger: r.u8()?,
+                    lx: r.u16()? as i16,
+                    ly: r.u16()? as i16,
+                    rx: r.u16()? as i16,
+                    ry: r.u16()? as i16,
+                };
+                let _reserved = r.u16()?;
+                Message::Gamepad(g)
+            }
+            MessageType::DeviceStatus => {
+                let pct = |v: u8| -> Result<Option<u8>> {
+                    match v {
+                        0xFF => Ok(None),
+                        0..=100 => Ok(Some(v)),
+                        _ => Err(ProtocolError::InvalidField("percentage")),
+                    }
+                };
+                let battery = pct(r.u8()?)?;
+                let charging = r.u8()? != 0;
+                let wifi = pct(r.u8()?)?;
+                let idle_s = match r.u16()? {
+                    u16::MAX => None,
+                    s => Some(s),
+                };
+                let n = r.u8()? as usize;
+                if n > crate::MAX_MACS {
+                    return Err(ProtocolError::InvalidField("too many adapters"));
+                }
+                let mut macs = Vec::with_capacity(n);
+                for _ in 0..n {
+                    macs.push(r.array::<6>()?);
+                }
+                Message::DeviceStatus(crate::DeviceStatus {
+                    battery,
+                    charging,
+                    wifi,
+                    macs,
+                    idle_s,
+                })
+            }
             MessageType::Disconnect => Message::Disconnect(DisconnectReason::from_u8(r.u8()?)),
             MessageType::Error => Message::Error(ErrorMsg {
                 code: r.u16()?,

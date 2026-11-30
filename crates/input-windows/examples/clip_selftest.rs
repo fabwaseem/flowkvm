@@ -21,6 +21,7 @@ fn main() {
         "saved current clipboard: {}",
         match &saved {
             Some(ClipboardContent::Text(_)) => "text",
+            Some(ClipboardContent::Html { .. }) => "formatted text",
             Some(ClipboardContent::Image { .. }) => "picture",
             Some(ClipboardContent::Files(_)) => "files",
             None => "nothing restorable",

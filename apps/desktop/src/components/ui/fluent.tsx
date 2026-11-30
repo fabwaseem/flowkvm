@@ -1,3 +1,4 @@
+import { tn } from "@/lib/i18n";
 // Windows 11 style controls: the visual language of the Settings app, tuned to FlowKVM.
 import { ArrowDown01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -68,7 +69,7 @@ export function Toggle({
         checked={checked}
         onCheckedChange={onChange}
         disabled={disabled}
-        aria-label={label}
+        aria-label={tn(label)}
         className={cn(
           "group relative inline-flex h-5 w-10 shrink-0 items-center rounded-full border transition-colors duration-150",
           "border-control-strong bg-control/50 hover:bg-subtle-hover",
@@ -216,8 +217,8 @@ export function SettingsCard({
     >
       {icon && <span className="flex w-5 shrink-0 justify-center text-fg">{isIcon(icon) ? <Ico icon={icon} size={20} strokeWidth={1.5} /> : icon}</span>}
       <div className="min-w-0 flex-1">
-        <div className="text-body text-fg">{title}</div>
-        {description && <div className="mt-0.5 text-caption text-fg-2">{description}</div>}
+        <div className="text-body text-fg">{tn(title)}</div>
+        {description && <div className="mt-0.5 text-caption text-fg-2">{tn(description)}</div>}
       </div>
       {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
     </Comp>
@@ -262,8 +263,8 @@ export function Expander({
       >
         {icon && <Ico icon={icon} size={20} strokeWidth={1.5} className="w-5" />}
         <div className="min-w-0 flex-1">
-          <div className="text-body">{title}</div>
-          {description && <div className="mt-0.5 text-caption text-fg-2">{description}</div>}
+          <div className="text-body">{tn(title)}</div>
+          {description && <div className="mt-0.5 text-caption text-fg-2">{tn(description)}</div>}
         </div>
         {header && (
           <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
@@ -284,8 +285,8 @@ export function SubRow({ title, description, children, className }: { title: Rea
   return (
     <div className={cn("flex min-h-[52px] items-center gap-4 border-b border-divider py-2.5 pr-4 pl-[52px] last:border-b-0", className)}>
       <div className="min-w-0 flex-1">
-        <div className="text-body">{title}</div>
-        {description && <div className="mt-0.5 text-caption text-fg-2">{description}</div>}
+        <div className="text-body">{tn(title)}</div>
+        {description && <div className="mt-0.5 text-caption text-fg-2">{tn(description)}</div>}
       </div>
       {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
     </div>
@@ -295,7 +296,7 @@ export function SubRow({ title, description, children, className }: { title: Rea
 export function SectionTitle({ children, action, className }: { children: React.ReactNode; action?: React.ReactNode; className?: string }) {
   return (
     <div className={cn("mt-7 mb-2 flex items-end justify-between gap-3", className)}>
-      <h2 className="text-body-strong">{children}</h2>
+      <h2 className="text-body-strong">{tn(children)}</h2>
       {action}
     </div>
   );

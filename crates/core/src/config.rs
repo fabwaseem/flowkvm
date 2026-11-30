@@ -19,6 +19,38 @@ pub struct Config {
     pub clipboard: ClipboardConfig,
     pub app: AppConfig,
     pub layout: LayoutConfig,
+    /// Arrangements remembered per network ("Home desk", "Office").
+    pub profiles: ProfilesConfig,
+    /// Commands run when something happens (control moves, a PC connects, …).
+    pub hooks: Vec<HookConfig>,
+}
+
+/// Arrangements remembered per network.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct ProfilesConfig {
+    /// Switch to the profile of the network this PC is on, by itself.
+    pub auto: bool,
+    pub list: Vec<Profile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Profile {
+    pub name: String,
+    /// The network it belongs to ("Wi-Fi: Home", "Network 192.168.1.0/24").
+    pub network: String,
+    pub layout: LayoutConfig,
+}
+
+/// A command run on an event. Events: "switch" (the pointer moved to another PC), "connect",
+/// "disconnect", "lock", "unlock". The command gets FLOWKVM_EVENT, FLOWKVM_PC (the PC
+/// involved) and FLOWKVM_REASON in its environment.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct HookConfig {
+    pub event: String,
+    pub command: String,
 }
 
 impl Default for Config {
@@ -31,6 +63,8 @@ impl Default for Config {
             clipboard: ClipboardConfig::default(),
             app: AppConfig::default(),
             layout: LayoutConfig::default(),
+            profiles: ProfilesConfig::default(),
+            hooks: Vec::new(),
         }
     }
 }
@@ -88,6 +122,111 @@ pub struct InputConfig {
     pub ctrl_cmd_swap: String,
     /// Briefly ring the pointer when it arrives on this PC from another one.
     pub highlight_pointer: bool,
+    /// Modifiers + 1-9 jump straight to a PC (numbered left to right as arranged). Empty: off.
+    pub switch_modifiers: String,
+    /// Turns "Stay on this PC" on and off. Empty: no hotkey.
+    pub stay_hotkey: String,
+    /// Stay on this PC while a full-screen app (a game, a video) is in front.
+    pub stay_in_fullscreen: bool,
+    /// What it takes to cross an edge onto another PC (unless a PC has its own rule).
+    pub edge: EdgeConfig,
+    /// Settings for single PCs.
+    pub per_pc: Vec<PcSettings>,
+    /// Locking one PC locks the other connected PCs too.
+    pub lock_together: bool,
+    /// On the controlled PC: touching its own keyboard or mouse makes it the one that
+    /// shares (the two PCs swap), so either PC's keyboard and mouse can drive both.
+    pub follow_touch: bool,
+    /// While you use one PC, the connected PCs don't go to sleep or turn their screens off.
+    pub keep_awake_together: bool,
+    /// Game controllers on this PC work on the PC that has the pointer.
+    pub share_gamepads: bool,
+    /// Sound follows the pointer: while this PC controls another one, what that PC plays comes
+    /// out of this PC's speakers (turn it on on both).
+    pub audio_follows_pointer: bool,
+    /// Both PCs' keyboards and mice drive both: the controlled PC also captures its own input
+    /// and sends it over when its pointer crosses to the PC that shares (turn it on on both).
+    pub two_way: bool,
+}
+
+/// What it takes to cross an edge.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct EdgeConfig {
+    /// "instant", "push" (keep pushing), "dwell" (rest against the edge) or "modifier" (hold a
+    /// key).
+    pub mode: String,
+    /// Push: how far to keep pushing, in pixels.
+    pub push_px: i32,
+    /// Dwell: how long to rest against the edge.
+    pub dwell_ms: u64,
+    /// Modifier: "ctrl", "alt", "shift" or "win".
+    pub modifier: String,
+}
+
+impl Default for EdgeConfig {
+    fn default() -> Self {
+        Self {
+            mode: "instant".into(),
+            push_px: 150,
+            dwell_ms: 300,
+            modifier: "ctrl".into(),
+        }
+    }
+}
+
+impl EdgeConfig {
+    pub fn rule(&self) -> crate::router::EdgeRule {
+        use crate::router::EdgeRule;
+        match self.mode.as_str() {
+            "push" => EdgeRule::Push(self.push_px.clamp(10, 2000)),
+            "dwell" => EdgeRule::Dwell(std::time::Duration::from_millis(
+                self.dwell_ms.clamp(50, 3000),
+            )),
+            "modifier" => crate::hotkey::ModKey::parse(&self.modifier)
+                .map(EdgeRule::Modifier)
+                .unwrap_or(EdgeRule::Instant),
+            _ => EdgeRule::Instant,
+        }
+    }
+}
+
+/// Settings for one PC (by machine id).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PcSettings {
+    pub machine_id: String,
+    /// Its own edge rule; `None` uses the general one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge: Option<EdgeConfig>,
+    /// Pointer speed on that PC (1 = unchanged).
+    pub pointer_speed: f32,
+    /// Scroll speed on that PC (1 = unchanged).
+    pub scroll_speed: f32,
+    pub invert_scroll: bool,
+}
+
+impl Default for PcSettings {
+    fn default() -> Self {
+        Self {
+            machine_id: String::new(),
+            edge: None,
+            pointer_speed: 1.0,
+            scroll_speed: 1.0,
+            invert_scroll: false,
+        }
+    }
+}
+
+impl PcSettings {
+    pub fn rule(&self, general: &EdgeConfig) -> crate::router::PcRule {
+        crate::router::PcRule {
+            edge: self.edge.as_ref().unwrap_or(general).rule(),
+            pointer_speed: self.pointer_speed.clamp(0.2, 5.0),
+            scroll_speed: self.scroll_speed.clamp(0.2, 10.0),
+            invert_scroll: self.invert_scroll,
+        }
+    }
 }
 
 impl Default for InputConfig {
@@ -102,6 +241,17 @@ impl Default for InputConfig {
             mouse_mode: MoveMode::Absolute,
             ctrl_cmd_swap: "auto".into(),
             highlight_pointer: true,
+            switch_modifiers: "Ctrl+Alt".into(),
+            stay_hotkey: "Ctrl+Alt+Shift+S".into(),
+            stay_in_fullscreen: false,
+            edge: EdgeConfig::default(),
+            per_pc: Vec::new(),
+            lock_together: false,
+            follow_touch: false,
+            keep_awake_together: false,
+            share_gamepads: false,
+            audio_follows_pointer: false,
+            two_way: false,
         }
     }
 }
@@ -119,6 +269,11 @@ pub struct ClipboardConfig {
     pub files: bool,
     /// Largest picture or set of files sent or accepted, in megabytes.
     pub max_transfer_mb: u64,
+    /// Folder for received files; empty: kept aside for pasting (files sent with "Send to
+    /// PC" then go to Downloads).
+    pub save_to: String,
+    /// Keep formatting (HTML, rich text) when text is shared.
+    pub rich_text: bool,
 }
 
 impl Default for ClipboardConfig {
@@ -130,6 +285,8 @@ impl Default for ClipboardConfig {
             images: true,
             files: true,
             max_transfer_mb: 1024,
+            save_to: String::new(),
+            rich_text: true,
         }
     }
 }
@@ -142,6 +299,17 @@ pub struct AppConfig {
     pub log_level: String,
     /// Check GitHub Releases for signed updates in the background.
     pub auto_check_updates: bool,
+    /// "FlowKVM (other PC)" in Explorer's Send to menu.
+    pub send_to_menu: bool,
+    /// Local API for scripts and Stream Deck: http://127.0.0.1:<port> with the token in
+    /// `api-token` in the data folder.
+    pub local_api: bool,
+    pub local_api_port: u16,
+    /// Language of the app ("de", "es", …); empty: the system's.
+    pub language: String,
+    /// Serve the phone remote (touchpad and keyboard in a phone's browser) on the network.
+    pub phone_remote: bool,
+    pub phone_port: u16,
 }
 
 impl Default for AppConfig {
@@ -151,6 +319,12 @@ impl Default for AppConfig {
             minimize_to_tray: true,
             log_level: "info".into(),
             auto_check_updates: true,
+            send_to_menu: true,
+            local_api: false,
+            local_api_port: 47809,
+            language: String::new(),
+            phone_remote: false,
+            phone_port: 47812,
         }
     }
 }
@@ -267,7 +441,129 @@ impl Config {
             return Err("bind address must be an IPv4 address".into());
         }
         crate::hotkey::Hotkey::parse(&self.input.emergency_hotkey)?;
+        if !self.input.switch_modifiers.trim().is_empty() {
+            crate::hotkey::parse_modifiers(&self.input.switch_modifiers)
+                .map_err(|e| format!("PC switch keys: {e}"))?;
+        }
+        if !self.input.stay_hotkey.trim().is_empty() {
+            crate::hotkey::Hotkey::parse(&self.input.stay_hotkey)
+                .map_err(|e| format!("Stay on this PC key: {e}"))?;
+        }
         Ok(())
+    }
+}
+
+/* ───────────────────────────── Managed settings ───────────────────────────── */
+
+/// Where an administrator puts `policy.toml` (deployed with Group Policy, Intune, MDM or a
+/// configuration tool). It has the same sections as config.toml; every value in it is forced
+/// and can't be changed in the app. A `[policy]` section adds rules of its own:
+/// `allow_new_pairings = false` stops connecting new PCs.
+pub fn policy_path() -> PathBuf {
+    if cfg!(windows) {
+        let base = std::env::var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        base.join("FlowKVM").join("policy.toml")
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from("/Library/Application Support/FlowKVM/policy.toml")
+    } else {
+        PathBuf::from("/etc/flowkvm/policy.toml")
+    }
+}
+
+/// Managed settings (empty when there is no policy file).
+#[derive(Debug, Clone, Default)]
+pub struct Policy {
+    forced: toml::Table,
+    /// `[policy] allow_new_pairings`.
+    pub allow_new_pairings: bool,
+}
+
+impl Policy {
+    pub fn load() -> Self {
+        Self::from_path(&policy_path())
+    }
+
+    pub fn from_path(path: &Path) -> Self {
+        let mut forced: toml::Table = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| match toml::from_str(&s) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "ignoring an unreadable policy file");
+                    None
+                }
+            })
+            .unwrap_or_default();
+        let rules = forced.remove("policy");
+        let allow_new_pairings = rules
+            .as_ref()
+            .and_then(|r| r.get("allow_new_pairings"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        if !forced.is_empty() || rules.is_some() {
+            tracing::info!(path = %path.display(), "managed settings in effect");
+        }
+        Self {
+            forced,
+            allow_new_pairings,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.forced.is_empty() && self.allow_new_pairings
+    }
+
+    /// `cfg` with every managed value forced.
+    pub fn apply(&self, cfg: &Config) -> Config {
+        if self.forced.is_empty() {
+            return cfg.clone();
+        }
+        let Ok(toml::Value::Table(mut t)) = toml::Value::try_from(cfg) else {
+            return cfg.clone();
+        };
+        fn merge(dst: &mut toml::Table, src: &toml::Table) {
+            for (k, v) in src {
+                match (dst.get_mut(k), v) {
+                    (Some(toml::Value::Table(d)), toml::Value::Table(s)) => merge(d, s),
+                    _ => {
+                        dst.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        merge(&mut t, &self.forced);
+        match toml::Value::Table(t).try_into::<Config>() {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(error = %e, "policy values don't fit the settings; ignored");
+                cfg.clone()
+            }
+        }
+    }
+
+    /// Managed settings as dotted names ("clipboard.files"), for the app to show as locked.
+    pub fn locked(&self) -> Vec<String> {
+        fn walk(prefix: &str, t: &toml::Table, out: &mut Vec<String>) {
+            for (k, v) in t {
+                let name = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
+                match v {
+                    toml::Value::Table(s) => walk(&name, s, out),
+                    _ => out.push(name),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk("", &self.forced, &mut out);
+        if !self.allow_new_pairings {
+            out.push("policy.allow_new_pairings".into());
+        }
+        out
     }
 }
 
@@ -384,5 +680,48 @@ mod tests {
         let mut c = Config::default();
         c.network.bind_address = "not-an-ip".into();
         assert!(c.validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn policy_forces_values_and_reports_them() {
+        let dir = std::env::temp_dir().join(format!("flowkvm-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("policy.toml");
+        std::fs::write(
+            &p,
+            "[clipboard]
+files = false
+[app]
+auto_check_updates = false
+[policy]
+allow_new_pairings = false
+",
+        )
+        .unwrap();
+        let pol = Policy::from_path(&p);
+        let mut c = Config::default();
+        c.clipboard.images = false;
+        let forced = pol.apply(&c);
+        assert!(!forced.clipboard.files);
+        assert!(!forced.app.auto_check_updates);
+        assert!(!forced.clipboard.images, "other values stay");
+        assert!(!pol.allow_new_pairings);
+        let mut l = pol.locked();
+        l.sort();
+        assert_eq!(
+            l,
+            [
+                "app.auto_check_updates",
+                "clipboard.files",
+                "policy.allow_new_pairings"
+            ]
+        );
+        assert!(Policy::from_path(&dir.join("none.toml")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

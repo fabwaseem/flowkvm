@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>FlowKVM drop zone</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+        user-select: none;
+      }
+      .zone {
+        box-sizing: border-box;
+        height: 100%;
+        border-radius: 12px;
+        border: 2px dashed #60cdff;
+        background: rgba(32, 32, 32, 0.92);
+        color: #fff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        text-align: center;
+        padding: 10px;
+        transition: background 120ms;
+      }
+      .zone.over {
+        background: rgba(0, 95, 184, 0.95);
+        border-style: solid;
+      }
+      .t {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .s {
+        font-size: 12px;
+        opacity: 0.8;
+      }
+      @media (prefers-color-scheme: light) {
+        .zone {
+          background: rgba(243, 243, 243, 0.95);
+          color: #1a1a1a;
+          border-color: #005fb8;
+        }
+        .zone.over {
+          background: #005fb8;
+          color: #fff;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="zone" id="z" role="region" aria-label="Drop files here to send them">
+      <div class="t" id="t">Drop to send</div>
+      <div class="s">Files go to that PC's Downloads</div>
+    </div>
+    <script>
+      const z = document.getElementById("z");
+      window.setTarget = (name) => {
+        document.getElementById("t").textContent = "Drop to send to " + name;
+        z.classList.remove("over");
+      };
+      window.setOver = (on) => z.classList.toggle("over", !!on);
+    </script>
+  </body>
+</html>
