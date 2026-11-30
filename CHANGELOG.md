@@ -33,6 +33,10 @@ All notable changes are documented here. The format follows
   shortcut fires on the other PC.
 - AltGr no longer forwards Windows' extra Left Ctrl; the receiving PC produces AltGr itself.
 
+### Fixed
+- A picture or file the other PC refused (over its size limit) no longer shows as sent when it
+  was small enough to go out before the refusal arrived.
+
 ## [0.3.1] - 2026-11-29
 
 ### Added
