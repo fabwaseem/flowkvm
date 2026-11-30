@@ -17,6 +17,11 @@ name: Release
 # macOS signing and notarization run when these secrets exist (otherwise the Mac build is
 # ad-hoc signed): APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD,
 # APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID.
+#
+# The source repository is private; releases are published to the PUBLIC repository
+# fabwaseem/flowkvm (installed copies, the website, Scoop, winget and Chocolatey all download
+# from there). That needs the RELEASE_TOKEN secret: a fine-grained token with Contents
+# read/write on fabwaseem/flowkvm. Override the target with the RELEASE_REPO variable.
 
 on:
   workflow_call:
@@ -28,6 +33,9 @@ on:
 
 permissions:
   contents: write
+
+env:
+  RELEASE_REPO: ${{ vars.RELEASE_REPO || 'fabwaseem/flowkvm' }}
 
 concurrency:
   group: release
@@ -45,16 +53,26 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check the release token
+        shell: pwsh
+        env:
+          T: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          if (-not $env:T) {
+            "::error title=RELEASE_TOKEN missing::Add a fine-grained token with Contents read/write on $env:RELEASE_REPO as the RELEASE_TOKEN secret (docs/DISTRIBUTION.md)."
+            exit 1
+          }
+
       - name: Choose version and notes
         id: v
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           $ErrorActionPreference = "Stop"
           $confPath = "apps/desktop/src-tauri/tauri.conf.json"
           $fileVersion = (Get-Content $confPath -Raw | ConvertFrom-Json).version
-          $latestTag = gh release list --repo "${{ github.repository }}" --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName'
+          $latestTag = gh release list --repo "$env:RELEASE_REPO" --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName'
           $global:LASTEXITCODE = 0
           $latest = if ($latestTag) { [version]$latestTag.TrimStart("v") } else { [version]"0.0.0" }
 
@@ -69,10 +87,14 @@ jobs:
             $notes = ""
           }
           if (-not $notes) {
-            $range = if ($latestTag) { "$latestTag..HEAD" } else { "HEAD" }
+            # Release tags are also kept in this (source) repository for these notes.
+            git rev-parse -q --verify "refs/tags/$latestTag" *> $null
+            $known = $LASTEXITCODE -eq 0
+            $global:LASTEXITCODE = 0
+            $range = if ($latestTag -and $known) { "$latestTag..HEAD" } else { "HEAD~30..HEAD" }
             $notes = (git log $range --no-merges --pretty="- %s" | Where-Object { $_ -notmatch "^- Build\(deps\)" }) -join "`n"
           }
-          gh release view "v$version" --repo "${{ github.repository }}" *> $null
+          gh release view "v$version" --repo "$env:RELEASE_REPO" *> $null
           if ($LASTEXITCODE -eq 0) { throw "v$version already exists" }
           $global:LASTEXITCODE = 0
           Write-Host "Releasing v$version (previous: $latestTag)"
@@ -84,15 +106,23 @@ jobs:
         id: draft
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           $ErrorActionPreference = "Stop"
           $v = "${{ steps.v.outputs.version }}"
-          $id = gh api -X POST "repos/${{ github.repository }}/releases" `
-            -f tag_name="v$v" -f target_commitish="${{ github.sha }}" -f name="FlowKVM v$v" `
+          # The public repository holds no source: its tag points at its own main branch.
+          $id = gh api -X POST "repos/$env:RELEASE_REPO/releases" `
+            -f tag_name="v$v" -f target_commitish="main" -f name="FlowKVM v$v" `
             -F body=@release-notes.md -F draft=true --jq .id
           if (-not $id) { throw "could not create the draft release" }
           "id=$id" >> $env:GITHUB_OUTPUT
+
+      - name: Tag the source
+        shell: pwsh
+        run: |
+          $v = "v${{ steps.v.outputs.version }}"
+          git tag $v "${{ github.sha }}"
+          git push origin "refs/tags/$v"
 
   build:
     name: Build (${{ matrix.name }})
@@ -152,14 +182,22 @@ jobs:
           else
             echo "::notice title=macOS not notarized::Add the APPLE_* secrets to sign and notarize the Mac build (docs/DISTRIBUTION.md)."
           fi
+      - name: Release repository owner and name
+        id: target
+        shell: bash
+        run: |
+          echo "owner=${RELEASE_REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "repo=${RELEASE_REPO##*/}" >> "$GITHUB_OUTPUT"
       - uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
         with:
           projectPath: apps/desktop
+          owner: ${{ steps.target.outputs.owner }}
+          repo: ${{ steps.target.outputs.repo }}
           releaseId: ${{ needs.prepare.outputs.release_id }}
           args: ${{ matrix.args }}
           includeUpdaterJson: false
@@ -172,8 +210,8 @@ jobs:
     steps:
       - name: Write latest.json and publish
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          REPO: ${{ env.RELEASE_REPO }}
           ID: ${{ needs.prepare.outputs.release_id }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
