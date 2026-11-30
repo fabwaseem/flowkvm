@@ -6,6 +6,26 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-11-30
+
+### Fixed
+- Crossing to another PC only worked when the pointer happened to land on the very last pixel
+  of the screen; a normal, quick push past the edge did nothing. Windows reports the pointer
+  past the edge before clipping it; FlowKVM now uses that.
+- The pointer could bounce straight back about 50 ms after crossing: the small backward twitch
+  of a mouse when the hand stops counted as going home. Right after a switch, going back now
+  needs a deliberate move.
+- **Swap** started on the PC being controlled could unpair the two PCs ("removed this PC"). Both
+  PCs now drop the connection before changing roles, and a PC only forgets a pairing when the
+  other one keeps refusing it for a while.
+- Screen layout: a crossing could show as turned off "by itself" when a screen was moved
+  against an edge that had been turned off in an older arrangement. Only crossings turned off
+  as a pair stay off; leftovers are cleaned up the next time you Apply.
+
+### Changed
+- "Looking for PCs" searches for 15 seconds, then shows what it found and a **Look again**
+  button. PCs that start FlowKVM later still appear by themselves.
+
 ## [0.5.0] - 2026-11-30
 
 ### Added

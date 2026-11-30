@@ -551,6 +551,8 @@ impl Engine {
                         s.name
                     ));
                 }
+                // Don't reconnect when the host drops this connection to switch roles.
+                ctx.paused.store(true, Relaxed);
                 ctx.send_control(Control::SwapRoles);
             }
             None => return Err("FlowKVM is not running.".into()),
@@ -1076,12 +1078,27 @@ impl Inner {
         let Some(p) = self.store.find_by_machine(&peer) else {
             return;
         };
-        if let Err(e) = self.store.set_peer_role(&peer, peer_role) {
-            self.hub
-                .set_error(format!("Could not swap with {}: {e}", p.name));
-            return;
-        }
-        if let Err(e) = self.ensure_role(new_role) {
+        // End the current connection before any role changes, so neither PC can connect
+        // with one old and one new role (a host that already sees the other PC as its host
+        // would refuse it as "not paired").
+        self.stop_service();
+        let result = self
+            .store
+            .set_peer_role(&peer, peer_role)
+            .map_err(|e| e.to_string())
+            .and_then(|_| {
+                let mut cfg = self.cfg.read().clone();
+                cfg.role = new_role;
+                cfg.save(&self.config_path).map_err(|e| e.to_string())?;
+                *self.cfg.write() = cfg;
+                Ok(())
+            });
+        let role_now = self.cfg.read().role;
+        *self.hub.role.write() = role_now;
+        let started = self.start_service();
+        self.refresh_beacon();
+        self.hub.emit(EngineEvent::Status);
+        if let Err(e) = result.and(started) {
             self.hub
                 .set_error(format!("Could not swap with {}: {e}", p.name));
             return;

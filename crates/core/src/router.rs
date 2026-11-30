@@ -20,6 +20,13 @@ use tokio::sync::mpsc;
 
 pub const MAX_TARGETS: usize = 16;
 
+/// Right after a switch, going straight back to the PC the pointer came from needs a
+/// deliberate push: the small backward twitch of a mouse when the hand stops must not bounce
+/// the pointer home.
+const RETURN_GUARD: Duration = Duration::from_millis(300);
+/// How far (pixels of motion toward home) that push must go within the guard time.
+const RETURN_PUSH: i32 = 12;
+
 /// What the router queues for a session writer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum OutMsg {
@@ -151,6 +158,9 @@ pub struct Router<IO: RouterIo> {
     park: (i32, i32),
     last_local: (i32, i32),
     last_switch: Option<Instant>,
+    /// The PC the pointer came from at the last switch, and motion pushed back toward it.
+    came_from: MachineIdx,
+    push_back: i32,
     last_snapshot: Instant,
     ownership: OwnershipTracker,
     mods: Modifiers,
@@ -179,6 +189,8 @@ impl<IO: RouterIo> Router<IO> {
             park: (0, 0),
             last_local: (0, 0),
             last_switch: None,
+            came_from: LOCAL_OWNER,
+            push_back: 0,
             last_snapshot: now,
             ownership: OwnershipTracker::new(),
             mods: Modifiers::default(),
@@ -225,7 +237,21 @@ impl<IO: RouterIo> Router<IO> {
             .is_some_and(|t| now.duration_since(t) < self.opts.switch_cooldown)
     }
 
-    fn notify(&self, from: MachineIdx, to: MachineIdx, reason: SwitchReason) {
+    /// A transition back to the PC the pointer just left: allowed once the push is deliberate.
+    fn guard_return(&mut self, to: MachineIdx, now: Instant, push: i32) -> bool {
+        let fresh = self
+            .last_switch
+            .is_some_and(|t| now.duration_since(t) < RETURN_GUARD);
+        if !fresh || to != self.came_from {
+            return true;
+        }
+        self.push_back = self.push_back.saturating_add(push.abs());
+        self.push_back >= RETURN_PUSH
+    }
+
+    fn notify(&mut self, from: MachineIdx, to: MachineIdx, reason: SwitchReason) {
+        self.came_from = from;
+        self.push_back = 0;
         self.shared.owner.store(to, Relaxed);
         self.shared.switches.inc();
         if let Some(tx) = &self.events {
@@ -379,6 +405,10 @@ impl<IO: RouterIo> Router<IO> {
                 return false;
             }
             if let Some(t) = self.layout.local_edge_transition(HOST, prev, (x, y)) {
+                let push = (x - prev.0).abs() + (y - prev.1).abs();
+                if !self.guard_return(t.to_machine, now, push.max(1)) {
+                    return false;
+                }
                 if self.alive(t.to_machine) {
                     self.enter_remote(t, now);
                     return true;
@@ -427,6 +457,9 @@ impl<IO: RouterIo> Router<IO> {
             WorldMove::Transition(t) => {
                 if button_lock || self.in_cooldown(now) {
                     return true;
+                }
+                if !self.guard_return(t.to_machine, now, dx.abs() + dy.abs()) {
+                    return true; // stays on this PC, against the edge
                 }
                 if t.to_machine == HOST {
                     self.leave_to_local(t.x, t.y, now, SwitchReason::Edge);
