@@ -91,6 +91,19 @@ pub fn wake_display() {
         .spawn();
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+}
+
+/// Milliseconds since the last keyboard or mouse input.
+pub fn idle_ms() -> Option<u64> {
+    // kCGEventSourceStateHIDSystemState = 1, kCGAnyInputEventType = ~0.
+    // SAFETY: plain query.
+    let s = unsafe { CGEventSourceSecondsSinceLastEventType(1, u32::MAX) };
+    (s.is_finite() && s >= 0.0).then(|| (s * 1000.0) as u64)
+}
+
 /// How this Mac captures and injects input (shown in Diagnostics).
 pub fn backend_name() -> String {
     "macOS: event tap (capture), CGEvent (control)".into()

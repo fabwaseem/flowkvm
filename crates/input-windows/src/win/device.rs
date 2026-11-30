@@ -133,6 +133,22 @@ pub fn wake_display() {
     }
 }
 
+/// Milliseconds since the last keyboard or mouse input (injected input included).
+pub fn idle_ms() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut lii = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: valid out pointer.
+    if !unsafe { GetLastInputInfo(&mut lii) }.as_bool() {
+        return None;
+    }
+    // SAFETY: no arguments.
+    Some(unsafe { GetTickCount() }.wrapping_sub(lii.dwTime) as u64)
+}
+
 /// How this PC captures and injects input (shown in Diagnostics).
 pub fn backend_name() -> String {
     "Windows: low-level hooks (capture), SendInput (control)".into()

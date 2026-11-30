@@ -1,4 +1,5 @@
 import {
+  ArrowDataTransferHorizontalIcon,
   ComputerIcon,
   Copy01Icon,
   Download04Icon,
@@ -135,6 +136,15 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
             </SubRow>
           )}
         </Expander>
+        {os !== "linux" && (
+          <SettingsCard
+            icon={ArrowDataTransferHorizontalIcon}
+            title="Use whichever keyboard and mouse you touch"
+            description="When this PC is controlled by another one, using this PC's own keyboard or mouse makes it the one that shares (the PCs swap in about a second). Turn it on on both PCs."
+          >
+            <Toggle checked={cfg.input.follow_touch} onChange={(v) => update((c) => (c.input.follow_touch = v))} label="Use whichever keyboard and mouse you touch" />
+          </SettingsCard>
+        )}
         <SettingsCard icon={SquareLock02Icon} title="Lock together" description="Locking this PC locks the connected PCs too, and the other way round">
           <Toggle checked={cfg.input.lock_together} onChange={(v) => update((c) => (c.input.lock_together = v))} label="Lock together" />
         </SettingsCard>

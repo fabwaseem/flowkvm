@@ -89,6 +89,11 @@ pub fn wake_display() {
     }
 }
 
+/// Time since the last input isn't read on Linux yet.
+pub fn idle_ms() -> Option<u64> {
+    None
+}
+
 /// How this PC captures and injects input (shown in Diagnostics).
 pub fn backend_name() -> String {
     match super::session() {

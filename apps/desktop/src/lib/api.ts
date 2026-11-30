@@ -280,6 +280,7 @@ export interface Config {
     edge: EdgeConfig;
     per_pc: PcSettings[];
     lock_together: boolean;
+    follow_touch: boolean;
   };
   clipboard: {
     enabled: boolean;
