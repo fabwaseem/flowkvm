@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>One keyboard and mouse for all your Windows PCs.</strong><br>
+  <strong>One keyboard and mouse for all your PCs and Macs.</strong><br>
   Move the pointer off the edge of the screen and keep working on the next PC, with no noticeable delay.
 </p>
 
@@ -15,6 +15,8 @@
   <a href="https://github.com/fabwaseem/flowkvm/actions/workflows/ci.yml"><img src="https://github.com/fabwaseem/flowkvm/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-cfff1a.svg" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/macOS-11%2B-555555" alt="macOS 11 or later">
+  <img src="https://img.shields.io/badge/Linux-x64-E95420" alt="Linux x64">
 </p>
 
 <p align="center">
@@ -29,7 +31,7 @@
   <img src="assets/screenshots/5-clipboard.png" width="820" alt="FlowKVM connected to a laptop and sending a folder through the shared clipboard">
 </p>
 
-FlowKVM is a free, open-source software KVM for Windows. It turns the keyboard and mouse of one PC
+FlowKVM is a free, open-source software KVM for Windows, macOS and Linux. It turns the keyboard and mouse of one PC
 into the keyboard and mouse for all your PCs: a desktop and a laptop, a work PC and a home PC, or a
 whole row of machines on one desk. Only keyboard and mouse events travel over your network, never
 video, so it feels like the other PC is plugged in.
@@ -45,7 +47,7 @@ video, so it feels like the other PC is plugged in.
 - **Add a PC in seconds.** FlowKVM serves its own installer over your network, so the next PC
   doesn't even need internet access.
 - **Secure by default.** Mutually authenticated TLS 1.3, certificates pinned to each paired PC, a
-  security number to compare on both screens, and keys protected by Windows (DPAPI). No accounts,
+  security number to compare on both screens, and keys encrypted at rest (DPAPI on Windows). No accounts,
   no cloud, no telemetry.
 - **Never a stuck key.** Every key is released when control moves or a connection drops. The
   emergency shortcut **Ctrl+Alt+Shift+F12** brings control back from anywhere.
