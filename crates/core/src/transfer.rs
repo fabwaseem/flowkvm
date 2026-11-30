@@ -17,11 +17,11 @@
 use crate::config::Config;
 use crate::platform::Platform;
 use crate::status::{EngineEvent, StatusHub};
-use flowkvm_input_windows::{ClipLimits, ClipboardContent};
+use flowkvm_input_windows::{ClipLimits, ClipboardContent, VirtualEntry, VirtualSource};
 use flowkvm_networking::framed::{FrameReader, FrameWriter};
 use flowkvm_protocol::{
-    cancel_reason, ClipEntry, ClipKind, ClipOffer, Message, MAX_CHUNK_BYTES, MAX_CLIP_ENTRIES,
-    MAX_CLIP_PATH_BYTES, MAX_PAYLOAD,
+    cancel_reason, ClipEntry, ClipKind, ClipOffer, Message, FETCH_ALL, MAX_CHUNK_BYTES,
+    MAX_CLIP_ENTRIES, MAX_CLIP_PATH_BYTES, MAX_PAYLOAD,
 };
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
@@ -35,6 +35,8 @@ use tokio::sync::mpsc;
 
 /// First FlowKVM version that understands transfer links.
 pub const MIN_PEER_VERSION: (u32, u32, u32) = (0, 3, 0);
+/// First version that fetches copied files only when they are pasted (ClipAnnounce).
+pub const LAZY_PEER_VERSION: (u32, u32, u32) = (0, 6, 0);
 /// Received transfers kept on disk (older ones are deleted).
 const KEEP_RECEIVED: usize = 5;
 /// Received transfers older than this are deleted at start.
@@ -43,17 +45,25 @@ const RECENT_VIEWS: usize = 6;
 
 /// Does a peer reporting `version` support transfer links?
 pub fn peer_supports_transfer(version: &str) -> bool {
+    parse_version(version) >= MIN_PEER_VERSION
+}
+
+/// Does a peer reporting `version` fetch files on paste?
+pub fn peer_supports_lazy(version: &str) -> bool {
+    parse_version(version) >= LAZY_PEER_VERSION
+}
+
+fn parse_version(version: &str) -> (u32, u32, u32) {
     let mut it = version
         .trim()
         .split(|c: char| !c.is_ascii_digit())
         .filter(|s| !s.is_empty())
         .map(|s| s.parse::<u32>().unwrap_or(0));
-    let v = (
+    (
         it.next().unwrap_or(0),
         it.next().unwrap_or(0),
         it.next().unwrap_or(0),
-    );
-    v >= MIN_PEER_VERSION
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -86,6 +96,8 @@ pub struct TransferView {
     pub state: TransferState,
     pub error: Option<String>,
     pub ended_secs_ago: Option<u64>,
+    /// Fetched when pasted (0.6+): the data went where it was pasted, not to the inbox.
+    pub on_paste: bool,
     #[serde(skip)]
     ended: Option<Instant>,
 }
@@ -105,13 +117,35 @@ enum Source {
 
 enum LinkCmd {
     Send(Arc<Outgoing>),
-    Cancel { id: u64, reason: u8 },
+    Cancel {
+        id: u64,
+        reason: u8,
+    },
+    /// Tell the peer files are available on request.
+    Announce(Arc<Outgoing>),
+    /// The peer asked for an entry (or everything) of what we announced.
+    Serve {
+        id: u64,
+        index: u32,
+    },
+    /// Ask the peer for an entry of what it announced.
+    Fetch {
+        id: u64,
+        index: u32,
+    },
 }
 
 struct Link {
     tx: mpsc::Sender<LinkCmd>,
     generation: u64,
+    /// The peer fetches files on paste (0.6+).
+    lazy: bool,
 }
+
+/// One pending fetch on the receiving side: data for the reader that asked for it.
+type PartTx = mpsc::Sender<Result<Vec<u8>, String>>;
+/// (peer, transfer id, entry index).
+type PartKey = ([u8; 16], u64, u32);
 
 pub struct Transfers {
     platform: Arc<dyn Platform>,
@@ -130,6 +164,12 @@ pub struct Transfers {
     /// Hash of the picture/file list last sent or received: an unchanged clipboard (or our
     /// own write coming back) is not sent again.
     last_hash: AtomicU64,
+    /// The files last announced to lazy peers, kept to serve their fetches.
+    announced: Mutex<Option<Arc<Outgoing>>>,
+    /// Receiving: fetches in progress, by (peer, transfer id, entry index).
+    parts: Mutex<HashMap<PartKey, PartTx>>,
+    /// Receiving: what each peer announced last (offer, label, peer name), for progress.
+    offers: Mutex<HashMap<[u8; 16], (ClipOffer, String, String)>>,
 }
 
 fn content_hash(c: &ClipboardContent) -> u64 {
@@ -184,6 +224,9 @@ impl Transfers {
             last_emit: Mutex::new(Instant::now()),
             inbox,
             last_hash: AtomicU64::new(0),
+            announced: Mutex::new(None),
+            parts: Mutex::new(HashMap::new()),
+            offers: Mutex::new(HashMap::new()),
         });
         t.clean_inbox(true);
         t
@@ -286,15 +329,23 @@ impl Transfers {
             }
         };
         self.latest_out.store(id, Relaxed);
-        let links: Vec<([u8; 16], mpsc::Sender<LinkCmd>)> = self
+        // Files wait on the sender until they are pasted (peers 0.6+); pictures go at once.
+        let lazy_kind = out.offer.kind == ClipKind::Files;
+        *self.announced.lock() = lazy_kind.then(|| out.clone());
+        let links: Vec<(mpsc::Sender<LinkCmd>, bool)> = self
             .links
             .lock()
-            .iter()
-            .map(|(k, l)| (*k, l.tx.clone()))
+            .values()
+            .map(|l| (l.tx.clone(), l.lazy))
             .collect();
-        for (_, tx) in links {
+        for (tx, lazy) in links {
             // Bounded queue: if a link is backed up, the newest offer still supersedes it.
-            let _ = tx.try_send(LinkCmd::Send(out.clone()));
+            let cmd = if lazy && lazy_kind {
+                LinkCmd::Announce(out.clone())
+            } else {
+                LinkCmd::Send(out.clone())
+            };
+            let _ = tx.try_send(cmd);
         }
     }
 
@@ -378,6 +429,7 @@ impl Transfers {
         self: Arc<Self>,
         peer_id: [u8; 16],
         peer_name: String,
+        lazy: bool,
         mut r: FrameReader<R>,
         w: FrameWriter<W>,
     ) where
@@ -391,6 +443,7 @@ impl Transfers {
             Link {
                 tx: tx.clone(),
                 generation,
+                lazy,
             },
         );
         tracing::info!(peer = %peer_name, "transfer link up");
@@ -446,7 +499,28 @@ impl Transfers {
                         }
                     }
                 }
+                Message::ClipAnnounce(offer) => {
+                    self.on_announce(offer, peer_id, &peer_name, tx.clone());
+                }
+                Message::ClipFetch { id, index } => {
+                    if tx.send(LinkCmd::Serve { id, index }).await.is_err() {
+                        break;
+                    }
+                }
+                Message::ClipPart { id, index, data } => {
+                    let n = data.len() as u64;
+                    let part = self.parts.lock().get(&(peer_id, id, index)).cloned();
+                    if let Some(p) = part {
+                        // Back-pressure: the paste reads at its own pace.
+                        let _ = p.send(Ok(data)).await;
+                    }
+                    self.lazy_progress(peer_id, id, n);
+                }
+                Message::ClipPartEnd { id, index } => {
+                    self.parts.lock().remove(&(peer_id, id, index));
+                }
                 Message::ClipCancel { id, reason } => {
+                    self.fail_parts(peer_id, Some(id), "the other PC stopped sending");
                     if let Some(inc) = incoming.take() {
                         if inc.id == id {
                             self.abort_incoming(inc, TransferState::Cancelled, None)
@@ -469,6 +543,7 @@ impl Transfers {
             self.abort_incoming(inc, TransferState::Failed, Some("connection lost".into()))
                 .await;
         }
+        self.fail_parts(peer_id, None, "connection lost");
         writer.abort();
         let mut links = self.links.lock();
         if links
@@ -496,6 +571,16 @@ impl Transfers {
                     .await
                     .map(|_| ()),
                 LinkCmd::Send(out) => self.send_one(&out, peer_id, &peer_name, &mut w).await,
+                LinkCmd::Announce(out) => w
+                    .send(&Message::ClipAnnounce(out.offer.clone()))
+                    .await
+                    .map(|_| ()),
+                LinkCmd::Fetch { id, index } => {
+                    w.send(&Message::ClipFetch { id, index }).await.map(|_| ())
+                }
+                LinkCmd::Serve { id, index } => {
+                    self.serve(id, index, peer_id, &peer_name, &mut w).await
+                }
             };
             if result.is_err() {
                 break;
@@ -529,6 +614,7 @@ impl Transfers {
             state: TransferState::Active,
             error: None,
             ended_secs_ago: None,
+            on_paste: false,
             ended: None,
         });
         w.send(&Message::ClipOffer(out.offer.clone())).await?;
@@ -638,6 +724,294 @@ impl Transfers {
 
     /* ─────────────────────────── receiving ─────────────────────────── */
 
+    /* ─────────────────────── files on request (0.6+) ─────────────────────── */
+
+    /// Sending: one entry of an announced transfer (or all of it) for a peer that pasted.
+    async fn serve<W>(
+        &self,
+        id: u64,
+        index: u32,
+        peer_id: [u8; 16],
+        peer_name: &str,
+        w: &mut FrameWriter<W>,
+    ) -> flowkvm_networking::NetResult<()>
+    where
+        W: AsyncWrite + Unpin + Send,
+    {
+        let out = self.announced.lock().clone().filter(|o| o.offer.id == id);
+        let Some(out) = out else {
+            // Copied over since: what was pasted is no longer available.
+            w.send(&Message::ClipCancel {
+                id,
+                reason: cancel_reason::SUPERSEDED,
+            })
+            .await?;
+            return Ok(());
+        };
+        if index == FETCH_ALL {
+            return self.send_one(&out, peer_id, peer_name, w).await;
+        }
+        let i = index as usize;
+        let Some(entry) = out.offer.entries.get(i).filter(|e| !e.dir) else {
+            w.send(&Message::ClipCancel {
+                id,
+                reason: cancel_reason::FAILED,
+            })
+            .await?;
+            return Ok(());
+        };
+        let src = out.offer.entries[..i].iter().filter(|e| !e.dir).count();
+        let key = format!("out-{id}-{}", flowkvm_security::hex(&peer_id));
+        if !self.views.lock().iter().any(|v| v.key == key) {
+            self.view_upsert(TransferView {
+                key: key.clone(),
+                direction: Direction::Send,
+                peer: peer_name.to_string(),
+                kind: out.offer.kind,
+                label: out.label.clone(),
+                done: 0,
+                total: out.offer.total,
+                state: TransferState::Active,
+                error: None,
+                ended_secs_ago: None,
+                on_paste: true,
+                ended: None,
+            });
+        } else {
+            // Pasted again: count from the start.
+            self.view_update(&key, |v| {
+                if v.state != TransferState::Active {
+                    v.state = TransferState::Active;
+                    v.done = 0;
+                    v.ended = None;
+                    v.error = None;
+                }
+            });
+        }
+        let mut left = entry.size;
+        let mut buf = vec![0u8; MAX_CHUNK_BYTES];
+        let mut file = match &out.sources[src] {
+            Source::File(p) => match tokio::fs::File::open(p).await {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    w.send(&Message::ClipCancel {
+                        id,
+                        reason: cancel_reason::FAILED,
+                    })
+                    .await?;
+                    self.view_update(&key, |v| {
+                        v.state = TransferState::Failed;
+                        v.error = Some(format!("Can't read {}: {e}", entry.path));
+                    });
+                    return Ok(());
+                }
+            },
+            Source::Memory(_) => None,
+        };
+        let mut mem_pos = 0usize;
+        while left > 0 {
+            let want = (left as usize).min(MAX_CHUNK_BYTES);
+            let n = match (&mut file, &out.sources[src]) {
+                (Some(f), _) => match read_full(f, &mut buf[..want]).await {
+                    Ok(n) if n == want => n,
+                    _ => {
+                        w.send(&Message::ClipCancel {
+                            id,
+                            reason: cancel_reason::FAILED,
+                        })
+                        .await?;
+                        self.view_update(&key, |v| {
+                            v.state = TransferState::Failed;
+                            v.error = Some(format!("{} changed while sending", entry.path));
+                        });
+                        return Ok(());
+                    }
+                },
+                (None, Source::Memory(m)) => {
+                    buf[..want].copy_from_slice(&m[mem_pos..mem_pos + want]);
+                    mem_pos += want;
+                    want
+                }
+                _ => unreachable!("file sources always open a file"),
+            };
+            w.send(&Message::ClipPart {
+                id,
+                index,
+                data: buf[..n].to_vec(),
+            })
+            .await?;
+            left -= n as u64;
+            self.view_update(&key, |v| v.done = (v.done + n as u64).min(v.total));
+        }
+        w.send(&Message::ClipPartEnd { id, index }).await?;
+        self.view_update(&key, |v| {
+            if v.done >= v.total {
+                v.state = TransferState::Done;
+            }
+        });
+        Ok(())
+    }
+
+    /// Receiving: the peer copied files. Put them on this PC's clipboard as files that are
+    /// fetched when pasted; where the platform can't do that, fetch them all now.
+    fn on_announce(
+        self: &Arc<Self>,
+        offer: ClipOffer,
+        peer_id: [u8; 16],
+        peer: &str,
+        tx: mpsc::Sender<LinkCmd>,
+    ) {
+        let id = offer.id;
+        let label = match self.check_offer(&offer, peer) {
+            Ok(l) => l,
+            Err((_, msg)) => {
+                if let Some(m) = msg {
+                    self.hub.emit(EngineEvent::Notice { message: m });
+                }
+                return;
+            }
+        };
+        // A new copy replaces the old one: fetches of the old one stop.
+        self.fail_parts(peer_id, None, "copied over on the other PC");
+        self.offers
+            .lock()
+            .insert(peer_id, (offer.clone(), label, peer.to_string()));
+        let entries: Vec<VirtualEntry> = offer
+            .entries
+            .iter()
+            .map(|e| VirtualEntry {
+                path: e.path.clone(),
+                size: e.size,
+                dir: e.dir,
+            })
+            .collect();
+        let source = Arc::new(LazySource {
+            transfers: self.clone(),
+            peer_id,
+            id,
+            tx: tx.clone(),
+        });
+        // Our own clipboard change must not be sent back.
+        self.last_hash.store(id ^ 0x5eed, Relaxed);
+        if !self.platform.clipboard_set_virtual(entries, source) {
+            let _ = tx.try_send(LinkCmd::Fetch {
+                id,
+                index: FETCH_ALL,
+            });
+        } else {
+            tracing::info!(%peer, files = offer.entries.len(), "files ready to paste (fetched on paste)");
+        }
+    }
+
+    /// Receiving: progress of fetched data.
+    fn lazy_progress(&self, peer_id: [u8; 16], id: u64, n: u64) {
+        let Some((offer, label, peer)) = self
+            .offers
+            .lock()
+            .get(&peer_id)
+            .filter(|(o, _, _)| o.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        let key = format!("in-{id}");
+        let exists = self.views.lock().iter().any(|v| v.key == key);
+        if !exists {
+            self.view_upsert(TransferView {
+                key: key.clone(),
+                direction: Direction::Receive,
+                peer,
+                kind: offer.kind,
+                label,
+                done: 0,
+                total: offer.total,
+                state: TransferState::Active,
+                error: None,
+                ended_secs_ago: None,
+                on_paste: true,
+                ended: None,
+            });
+        }
+        self.view_update(&key, |v| {
+            if v.state != TransferState::Active {
+                // Pasted again.
+                v.state = TransferState::Active;
+                v.done = 0;
+                v.ended = None;
+            }
+            v.done = (v.done + n).min(v.total);
+            if v.done >= v.total {
+                v.state = TransferState::Done;
+            }
+        });
+    }
+
+    /// Receiving: end fetches in progress (of one transfer, or all from a peer) with an error.
+    fn fail_parts(&self, peer_id: [u8; 16], id: Option<u64>, why: &str) {
+        let gone: Vec<PartTx> = {
+            let mut parts = self.parts.lock();
+            let keys: Vec<_> = parts
+                .keys()
+                .filter(|(p, i, _)| *p == peer_id && id.is_none_or(|x| x == *i))
+                .copied()
+                .collect();
+            keys.into_iter().filter_map(|k| parts.remove(&k)).collect()
+        };
+        for p in gone {
+            let _ = p.try_send(Err(why.to_string()));
+        }
+    }
+
+    /// The checks every received transfer passes, with its display label.
+    fn check_offer(&self, offer: &ClipOffer, peer: &str) -> Result<String, (u64, Option<String>)> {
+        let id = offer.id;
+        let (images, files) = {
+            let c = self.cfg.read();
+            (
+                c.clipboard.enabled && c.clipboard.images,
+                c.clipboard.enabled && c.clipboard.files,
+            )
+        };
+        let allowed = match offer.kind {
+            ClipKind::Image => images,
+            ClipKind::Files => files,
+        };
+        if !allowed {
+            return Err((id, None));
+        }
+        let max = self.max_bytes();
+        if offer.total > max {
+            return Err((
+                id,
+                Some(format!(
+                    "{peer} copied {} — more than this PC's {} sharing limit.",
+                    fmt_size(offer.total),
+                    fmt_size(max)
+                )),
+            ));
+        }
+        validate_entries(offer).map_err(|e| {
+            tracing::warn!(error = %e, %peer, "refusing transfer");
+            (id, Some(format!("Refused files from {peer}: {e}")))
+        })?;
+        Ok(match offer.kind {
+            ClipKind::Image => "Picture".to_string(),
+            ClipKind::Files => {
+                let top: Vec<&str> = offer
+                    .entries
+                    .iter()
+                    .map(|e| e.path.as_str())
+                    .filter(|p| !p.contains('/'))
+                    .collect();
+                if top.len() == 1 {
+                    top[0].to_string()
+                } else {
+                    format!("{} items", top.len())
+                }
+            }
+        })
+    }
+
     fn accept_offer(
         &self,
         offer: ClipOffer,
@@ -706,6 +1080,7 @@ impl Transfers {
             state: TransferState::Active,
             error: None,
             ended_secs_ago: None,
+            on_paste: false,
             ended: None,
         });
         Ok(Incoming::new(offer, dir, key))
@@ -1035,6 +1410,97 @@ pub fn fmt_size(n: u64) -> String {
         format!("{:.1} MB", n as f64 / (1u64 << 20) as f64)
     } else {
         format!("{} KB", n.div_ceil(1024))
+    }
+}
+
+/// Receiving side of files fetched on paste: the platform reads an entry, we ask the peer.
+struct LazySource {
+    transfers: Arc<Transfers>,
+    peer_id: [u8; 16],
+    id: u64,
+    tx: mpsc::Sender<LinkCmd>,
+}
+
+impl VirtualSource for LazySource {
+    fn open(&self, index: usize) -> Box<dyn std::io::Read + Send> {
+        Box::new(LazyReader {
+            transfers: self.transfers.clone(),
+            peer_id: self.peer_id,
+            id: self.id,
+            index: index as u32,
+            tx: self.tx.clone(),
+            rx: None,
+            buf: Vec::new(),
+            pos: 0,
+            done: false,
+        })
+    }
+}
+
+/// Blocking reader over one fetched entry. The fetch starts on the first read, so entries an
+/// app never reads are never sent.
+struct LazyReader {
+    transfers: Arc<Transfers>,
+    peer_id: [u8; 16],
+    id: u64,
+    index: u32,
+    tx: mpsc::Sender<LinkCmd>,
+    rx: Option<mpsc::Receiver<Result<Vec<u8>, String>>>,
+    buf: Vec<u8>,
+    pos: usize,
+    done: bool,
+}
+
+impl std::io::Read for LazyReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            if self.pos < self.buf.len() {
+                let n = (self.buf.len() - self.pos).min(out.len());
+                out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+                self.pos += n;
+                return Ok(n);
+            }
+            if self.done {
+                return Ok(0);
+            }
+            if self.rx.is_none() {
+                let (ptx, prx) = mpsc::channel(32);
+                self.transfers
+                    .parts
+                    .lock()
+                    .insert((self.peer_id, self.id, self.index), ptx);
+                self.tx
+                    .blocking_send(LinkCmd::Fetch {
+                        id: self.id,
+                        index: self.index,
+                    })
+                    .map_err(|_| std::io::Error::other("the other PC is not connected"))?;
+                self.rx = Some(prx);
+            }
+            match self.rx.as_mut().and_then(|r| r.blocking_recv()) {
+                Some(Ok(data)) => {
+                    self.buf = data;
+                    self.pos = 0;
+                }
+                Some(Err(e)) => return Err(std::io::Error::other(e)),
+                None => self.done = true,
+            }
+        }
+    }
+}
+
+impl Drop for LazyReader {
+    fn drop(&mut self) {
+        // Stopped early (paste cancelled): forget the fetch; late data is ignored.
+        if !self.done {
+            self.transfers
+                .parts
+                .lock()
+                .remove(&(self.peer_id, self.id, self.index));
+        }
     }
 }
 

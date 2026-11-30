@@ -6,6 +6,23 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-30
+
+### Added
+- **Files copy when you paste, not when you copy.** Copying files or folders on one PC only
+  tells the other PC what is available. On Windows they appear on its clipboard right away, and
+  pressing Ctrl+V in Explorer pulls each file straight from the other PC into the folder you
+  paste in (Explorer shows its own progress too). Nothing is sent if you never paste, and the
+  files are not kept in a temporary folder. Copying something else makes the old files
+  unavailable. Needs 0.6 on both PCs; a Mac or Linux PC receiving files still fetches them at once.
+- **Transfer progress outside the app:** a small panel at the bottom-right of the screen shows
+  pictures and files moving, on both PCs, even when the FlowKVM window is closed. It never takes
+  the keyboard focus.
+
+### Changed
+- Copied text reaches the other PC faster (within about a tenth of a second): Macs check the
+  clipboard every 100 ms instead of 300 ms, Linux every 250 ms, and the settle delay is 50 ms at most.
+
 ## [0.5.1] - 2026-11-30
 
 ### Fixed

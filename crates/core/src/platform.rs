@@ -33,6 +33,15 @@ pub trait Platform: Send + Sync {
             self.clipboard_write(t);
         }
     }
+    /// Put files on the clipboard whose data is read from `source` only when pasted. Returns
+    /// false where the platform can't (the caller then fetches the files right away).
+    fn clipboard_set_virtual(
+        &self,
+        _entries: Vec<flowkvm_input_windows::VirtualEntry>,
+        _source: Arc<dyn flowkvm_input_windows::VirtualSource>,
+    ) -> bool {
+        false
+    }
     fn process_sample(&self) -> ProcessSample;
     fn input_devices(&self) -> Vec<flowkvm_input_windows::InputDeviceInfo>;
     fn hook_stats(&self) -> Option<flowkvm_input_windows::HookStats>;
@@ -211,6 +220,20 @@ mod native {
                 s.set_clipboard(content);
             }
         }
+        #[cfg(windows)]
+        fn clipboard_set_virtual(
+            &self,
+            entries: Vec<w::VirtualEntry>,
+            source: Arc<dyn w::VirtualSource>,
+        ) -> bool {
+            match w::set_virtual_files(entries, source) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!(error = %e, "virtual files unavailable; fetching now");
+                    false
+                }
+            }
+        }
         fn process_sample(&self) -> ProcessSample {
             w::process_sample()
         }
@@ -314,7 +337,17 @@ pub struct FakePlatform {
     pub clipboard: parking_lot::Mutex<Option<String>>,
     /// Pictures and file lists (text stays in `clipboard`).
     pub rich: parking_lot::Mutex<Option<flowkvm_input_windows::ClipboardContent>>,
+    /// Accept files fetched on paste (like Windows); off: the engine fetches them at once.
+    pub virtual_ok: std::sync::atomic::AtomicBool,
+    /// Files put on the clipboard to be fetched on paste.
+    pub virtual_files: parking_lot::Mutex<Option<VirtualClip>>,
 }
+
+/// Files on the fake clipboard that are read when "pasted".
+pub type VirtualClip = (
+    Vec<flowkvm_input_windows::VirtualEntry>,
+    Arc<dyn flowkvm_input_windows::VirtualSource>,
+);
 
 impl FakePlatform {
     pub fn new(monitors: Vec<MonitorInfo>) -> Self {
@@ -322,6 +355,8 @@ impl FakePlatform {
             monitors: parking_lot::Mutex::new(monitors),
             clipboard: parking_lot::Mutex::new(None),
             rich: parking_lot::Mutex::new(None),
+            virtual_ok: std::sync::atomic::AtomicBool::new(false),
+            virtual_files: parking_lot::Mutex::new(None),
         }
     }
 }
@@ -370,6 +405,17 @@ impl Platform for FakePlatform {
             flowkvm_input_windows::ClipboardContent::Text(t) => self.clipboard_write(t),
             other => *self.rich.lock() = Some(other),
         }
+    }
+    fn clipboard_set_virtual(
+        &self,
+        entries: Vec<flowkvm_input_windows::VirtualEntry>,
+        source: Arc<dyn flowkvm_input_windows::VirtualSource>,
+    ) -> bool {
+        if !self.virtual_ok.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        *self.virtual_files.lock() = Some((entries, source));
+        true
     }
     fn process_sample(&self) -> ProcessSample {
         ProcessSample::default()

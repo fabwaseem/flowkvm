@@ -124,7 +124,8 @@ fn header_is_24_bytes_and_type_ids_are_stable() {
         ids,
         vec![
             0x01, 0x02, 0x03, 0x04, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x20,
-            0x21, 0x22, 0x23, 0x30, 0x31, 0x40, 0x41, 0x42, 0x50, 0x51, 0x52, 0x53
+            0x21, 0x22, 0x23, 0x30, 0x31, 0x40, 0x41, 0x42, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55,
+            0x56, 0x57
         ]
     );
 }
@@ -293,6 +294,13 @@ fn roundtrip_all_messages() {
     }));
     roundtrip(Message::ReleaseAll);
     roundtrip(Message::SwapRoles);
+    roundtrip(Message::ClipFetch { id: 7, index: 3 });
+    roundtrip(Message::ClipPartEnd { id: 7, index: 3 });
+    roundtrip(Message::ClipPart {
+        id: 7,
+        index: 3,
+        data: vec![1, 2, 3],
+    });
     roundtrip(Message::Disconnect(DisconnectReason::UserRequested));
     roundtrip(Message::Error(ErrorMsg {
         code: error_code::NOT_PAIRED,

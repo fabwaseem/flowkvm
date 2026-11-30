@@ -179,6 +179,8 @@ export interface TransferView {
   state: "active" | "done" | "cancelled" | "failed";
   error: string | null;
   ended_secs_ago: number | null;
+  /** Fetched when pasted: the data went where it was pasted. */
+  on_paste: boolean;
 }
 
 export interface HookStats {
@@ -348,6 +350,7 @@ export type EngineEvent =
 
 export const api = {
   status: () => invoke<StatusSnapshot>("get_status"),
+  transfers: () => invoke<TransferView[]>("get_transfers"),
   diagnostics: () => invoke<DiagnosticsSnapshot>("get_diagnostics"),
   config: () => invoke<Config>("get_config"),
   saveConfig: (config: Config) => invoke<void>("save_config", { config }),
