@@ -6,6 +6,15 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **Phone remote typing is live:** letters reach the PC as you type them, not when the phone's
+  keyboard closes or you press space; corrections and autocorrect are applied too. Touching the
+  touchpad puts the keyboard away.
+- **Copied pictures no longer show a "Sent to…" card;** they just arrive on the other PC's
+  clipboard. A card still appears if sending one fails.
+- **The Diagnostics page is gone;** **Save diagnostics** (in Settings, under FlowKVM) still saves
+  the logs, settings and statistics in one zip for a bug report.
+
 ## [0.9.0] - 2026-12-01
 
 ### Added
