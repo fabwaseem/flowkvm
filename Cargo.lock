@@ -1300,7 +1300,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-bench"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "flowkvm-core",
  "flowkvm-diagnostics",
@@ -1312,7 +1312,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "crossbeam-channel",
  "flowkvm-diagnostics",
@@ -1337,12 +1337,13 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-desktop"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "flowkvm-core",
  "flowkvm-protocol",
  "minisign-verify",
+ "qrcode",
  "reqwest",
  "rustls",
  "serde",
@@ -1360,14 +1361,14 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-diagnostics"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "flowkvm-headless"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "flowkvm-core",
  "flowkvm-protocol",
@@ -1377,7 +1378,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-input-linux"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "arboard",
  "ashpd",
@@ -1394,20 +1395,23 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-input-macos"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "arboard",
+ "cpal",
  "flowkvm-input-windows",
  "flowkvm-protocol",
  "libc",
  "objc2",
+ "objc2-foundation",
+ "objc2-game-controller",
  "png",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "flowkvm-input-windows"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "cpal",
  "flowkvm-protocol",
@@ -1421,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-networking"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "flowkvm-protocol",
  "flowkvm-security",
@@ -1438,7 +1442,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-protocol"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1446,14 +1450,24 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-protocol-test"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "flowkvm-protocol",
 ]
 
 [[package]]
+name = "flowkvm-relay"
+version = "0.8.0"
+dependencies = [
+ "flowkvm-networking",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "flowkvm-screen-layout"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "flowkvm-protocol",
  "serde",
@@ -1461,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-security"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "hkdf",
  "hmac",
@@ -1477,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "flowkvm-state"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "flowkvm-protocol",
 ]
@@ -3112,6 +3126,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-game-controller"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1962c1882c5abcedb18e5f01acffeaad7b3cbd0a9d4cd8f5ca259ba8a64cb9a3"
+dependencies = [
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-io-surface"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3568,6 +3592,12 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quick-error"

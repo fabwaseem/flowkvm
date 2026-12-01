@@ -122,6 +122,17 @@ pub fn random_session_id() -> u64 {
 
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
+/// Relay room for two paired PCs: SHA-256 over both certificate fingerprints (in a fixed
+/// order), as hex. Only these two PCs know both fingerprints, so only they can name the room.
+pub fn relay_room(a: &Fingerprint, b: &Fingerprint) -> String {
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let mut h = Sha256::new();
+    h.update(b"flowkvm-relay-room-v1");
+    h.update(lo);
+    h.update(hi);
+    hex(&h.finalize())
+}
+
 /// One-time pairing code: 8 Crockford base32 characters (40 bits), shown as `XXXX-XXXX`.
 pub fn generate_pairing_code() -> String {
     let b = random_bytes::<5>();

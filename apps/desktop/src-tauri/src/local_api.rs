@@ -7,6 +7,8 @@
 //! POST /switch/<n|name|this>   move the pointer to a PC
 //! POST /stay/<on|off|toggle>   Stay on this PC
 //! POST /wake/<name>            wake a sleeping paired PC
+//!
+//! The POST requests also work as GET (Stream Deck "Website" actions, a browser).
 //! ```
 
 use crate::AppState;
@@ -18,7 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// The token, created once.
-fn token(dir: &std::path::Path) -> Option<String> {
+pub(crate) fn token(dir: &std::path::Path) -> Option<String> {
     let p = dir.join("api-token");
     if let Ok(t) = std::fs::read_to_string(&p) {
         let t = t.trim().to_string();
@@ -35,6 +37,12 @@ fn token(dir: &std::path::Path) -> Option<String> {
     Some(t)
 }
 
+/// Make a new token (scripts using the old one must be updated).
+pub(crate) fn new_token(dir: &std::path::Path) -> Option<String> {
+    let _ = std::fs::remove_file(dir.join("api-token"));
+    token(dir)
+}
+
 /// Start or stop the server to match the settings.
 pub(crate) fn sync(app: &AppHandle) {
     let gen = GENERATION.fetch_add(1, Relaxed) + 1;
@@ -46,18 +54,29 @@ pub(crate) fn sync(app: &AppHandle) {
         return; // a running server notices the new generation and stops
     }
     let dir = std::path::PathBuf::from(s.engine.status().config_dir);
-    let Some(tok) = token(&dir) else {
+    let Some(_) = token(&dir) else {
         tracing::warn!("local API: can't write the token");
         return;
     };
     let port = cfg.app.local_api_port;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
-            Ok(l) => l,
-            Err(e) => {
-                tracing::warn!(port, error = %e, "local API can't listen");
-                return;
+        // The previous server (settings just changed) lets go of the port within a second.
+        let mut tries = 0;
+        let listener = loop {
+            match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                Ok(l) => break l,
+                Err(_) if tries < 8 => {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                    if GENERATION.load(Relaxed) != gen {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(port, error = %e, "local API can't listen");
+                    return;
+                }
             }
         };
         tracing::info!(port, "local API listening on 127.0.0.1");
@@ -70,8 +89,10 @@ pub(crate) fn sync(app: &AppHandle) {
             let Ok(Ok((stream, _))) = accepted else {
                 continue;
             };
-            let (app, tok) = (app.clone(), tok.clone());
+            let (app, dir) = (app.clone(), dir.clone());
             tauri::async_runtime::spawn(async move {
+                // The token as it is now (Settings can make a new one while this runs).
+                let tok = token(&dir).unwrap_or_default();
                 let _ = handle(stream, &app, &tok).await;
             });
         }
@@ -182,8 +203,8 @@ fn route(app: &AppHandle, method: &str, path: &str) -> (u16, serde_json::Value) 
                 }),
             )
         }
-        ("POST", ["switch", target]) => ok(crate::cli::switch(&s, target)),
-        ("POST", ["stay", v]) => {
+        ("POST" | "GET", ["switch", target]) => ok(crate::cli::switch(&s, target)),
+        ("POST" | "GET", ["stay", v]) => {
             let on = match *v {
                 "on" => true,
                 "off" => false,
@@ -193,7 +214,7 @@ fn route(app: &AppHandle, method: &str, path: &str) -> (u16, serde_json::Value) 
             crate::refresh_tray(&s);
             (200, json!({ "ok": true, "stay": on }))
         }
-        ("POST", ["wake", name]) => {
+        ("POST" | "GET", ["wake", name]) => {
             ok(crate::cli::find_peer(&s, name).and_then(|id| s.engine.wake_pc(&id)))
         }
         _ => (404, json!({ "error": "unknown request" })),

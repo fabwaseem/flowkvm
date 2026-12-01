@@ -20,6 +20,12 @@ pub enum Control {
     DeviceStatus(flowkvm_protocol::DeviceStatus),
     /// This PC was locked: lock the peer too (if it understands it).
     LockScreen,
+    /// Someone is using this PC: the peer turns its screen on.
+    KeepAwake,
+    /// What this PC can do changed (a driver was installed): tell the peer again.
+    PeerInfo(flowkvm_protocol::PeerInfo),
+    /// An option that works across PCs changed here (see [`crate::config::SHARED_SETTINGS`]).
+    Setting(String, bool),
     /// A game controller's state, for the PC that has the pointer.
     Gamepad(flowkvm_protocol::GamepadState),
     /// Two-way control: the host's screens and where the client's are (host → client).
@@ -96,6 +102,15 @@ impl ClipboardSync {
         }
         Some(text)
     }
+}
+
+/// Another PC is being used and asked this one to keep its screen on.
+pub fn keep_awake_for_peer(
+    hub: &crate::status::StatusHub,
+    platform: &std::sync::Arc<dyn Platform>,
+) {
+    *hub.woken_by_peer.lock() = Some(std::time::Instant::now());
+    platform.wake_display();
 }
 
 #[cfg(test)]

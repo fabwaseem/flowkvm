@@ -52,6 +52,8 @@ connection without allocating.
 | 0x25 | LOCK_SCREEN *(2)* | both | empty. The sender's screen was locked; the receiver locks too when "Lock together" is on. Only to peers with caps bit `128` |
 | 0x26 | GAMEPAD *(2)* | H→C | `index u8 (0-3), buttons u16 (XInput bits), left_trigger u8, right_trigger u8, lx i16, ly i16, rx i16, ry i16, reserved u16`. Only to peers with caps bit `512` |
 | 0x27 | ARRANGEMENT *(2)* | H→C | `count u8, count × Monitor` (the host's screens), `count u8, count × (x i32, y i32, w i32, h i32)` (each of the client's screens in the host's arrangement). Two-way control: only to peers with caps bit `1024` |
+| 0x28 | KEEP_AWAKE *(2)* | both | empty. Someone is using the sender (sent at once after a break, then every 20 s): the receiver turns its screen on and resets its sleep timers. Only to peers with caps bit `2048` |
+| 0x29 | SETTING_SYNC *(2)* | both | `name str16 (≤ 64), on u8`. An option that only works when connected PCs agree was changed on the sender (`two_way`, `follow_touch`, `audio_follows_pointer`, `lock_together`, `keep_awake_together`, `rich_text`); the receiver matches it unless it keeps them apart. Only to peers with caps bit `4096` |
 | 0x31 | CLIPBOARD_UPDATE | both | `format u8, data bytes32`. Format `1`: UTF-8 text. Format `2` (only to peers with caps bit `256`): `text_len u32, text, html` (UTF-8, HTML fragment) |
 | 0x40 | RELEASE_ALL | H→C | empty |
 | 0x41 | DISCONNECT | both | `reason u8` |
@@ -100,7 +102,9 @@ When exactly one side is a Mac, the host swaps Ctrl and Cmd/Windows on keys and 
 clipboard, `8` pictures and files, `16` lock-key sync, `32` understands SWAP_ROLES, `64` sends and understands DEVICE_STATUS, `128` understands
 LOCK_SCREEN, `256` understands formatted clipboard text (CLIPBOARD_UPDATE format 2), `512` can play game
 controller input, `1024` two-way control (the client also sends its own input to the host, as
-input messages on the same session). `detail` explains a missing capability for
+input messages on the same session), `2048` understands KEEP_AWAKE, `4096` understands
+SETTING_SYNC. A PEER_INFO may be sent again later when capabilities change (a controller
+driver was installed). `detail` explains a missing capability for
 display on the other PC (for example a macOS permission that is off).
 
 ## Handshake
@@ -185,3 +189,11 @@ the sizes to add up to `total`, write into a private folder, and set their clipb
 | Type | Name | Payload |
 |---|---|---|
 | 0x58 | AUDIO | `rate u32, channels u8, pcm bytes32` (interleaved 16-bit little-endian samples, at most 16 KiB). Sent only to peers reporting version 0.7 or later; played only while that peer has the pointer |
+
+## Relay
+
+PCs on different networks can reach each other through a relay. Each PC connects to it, names
+a room (SHA-256 of both PCs' certificate fingerprints) and a purpose (`main` for the input
+connection, `xfer` for the transfer connection); the relay joins the matching pair and copies
+bytes. The TLS handshake and everything above it are unchanged and end to end. See
+[RELAY.md](RELAY.md).

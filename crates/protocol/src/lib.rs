@@ -115,6 +115,12 @@ pub enum MessageType {
     /// Host → client (peers announcing [`crate::caps::TWO_WAY`]): the host's screens and
     /// where the client's screens are arranged, so the client can send its own input over.
     Arrangement = 0x27,
+    /// Someone is using the sender: turn the screen on and stay awake (peers announcing
+    /// [`crate::caps::KEEP_AWAKE`]).
+    KeepAwake = 0x28,
+    /// An option that works across PCs was changed on the sender: match it (peers announcing
+    /// [`crate::caps::SETTINGS_SYNC`]).
+    SettingSync = 0x29,
     ScreenTopology = 0x30,
     ClipboardUpdate = 0x31,
     ReleaseAll = 0x40,
@@ -153,7 +159,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 35] = [
+    pub const ALL: [MessageType; 37] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -175,6 +181,8 @@ impl MessageType {
         MessageType::LockScreen,
         MessageType::Gamepad,
         MessageType::Arrangement,
+        MessageType::KeepAwake,
+        MessageType::SettingSync,
         MessageType::ScreenTopology,
         MessageType::ClipboardUpdate,
         MessageType::ReleaseAll,
@@ -220,6 +228,8 @@ impl MessageType {
             SwapRoles => LengthRule::Exact(0),
             DeviceStatus => LengthRule::Max(6 + 6 * crate::MAX_MACS as u32),
             LockScreen => LengthRule::Exact(0),
+            KeepAwake => LengthRule::Exact(0),
+            SettingSync => LengthRule::Max(2 + 64 + 1),
             Gamepad => LengthRule::Exact(15),
             Arrangement => {
                 LengthRule::Max(2 + MAX_MONITORS as u32 * (2 + MAX_NAME_BYTES as u32 + 19 + 16))

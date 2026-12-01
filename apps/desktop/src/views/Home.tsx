@@ -1,3 +1,4 @@
+import { DeviceBadges } from "@/components/DeviceBadges";
 import { ArrowDataTransferHorizontalIcon, ArrowRight01Icon, Copy01Icon, Mouse01Icon, PlusSignIcon, Wifi01Icon } from "@hugeicons/core-free-icons";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { useAddPc } from "@/components/AddPc";
@@ -6,7 +7,7 @@ import { PermissionsCard } from "@/components/Permissions";
 import { Button, Dot, Ico, SectionTitle, SettingsCard, Stack, Toggle } from "@/components/ui/fluent";
 import type { View } from "@/App";
 import { api, errorText, type DeviceKind, type StatusSnapshot } from "@/lib/api";
-import { availableDevices, deviceState, deviceStatusText, headline, myDevices, swapLabel, type MyDevice } from "@/lib/describe";
+import { availableDevices, deviceState, headline, myDevices, swapLabel, type MyDevice } from "@/lib/describe";
 import { useConfig, type Push } from "@/lib/hooks";
 import { cn, fmtUs } from "@/lib/utils";
 
@@ -154,16 +155,7 @@ function DeviceRow({ d, push, refresh }: { d: MyDevice; push: Push; refresh: () 
           Wake
         </Button>
       )}
-      {d.status?.battery != null && (
-        <span className="text-caption text-fg-2 tabular" title={deviceStatusText(d.status).join(" · ")}>
-          Battery {d.status.battery}%{d.status.charging ? " ↑" : ""}
-        </span>
-      )}
-      {d.status?.wifi != null && (
-        <span className="text-caption text-fg-2 tabular" title="Wi-Fi signal">
-          Wi-Fi {d.status.wifi}%
-        </span>
-      )}
+      <DeviceBadges status={d.status} />
       {d.connected && d.rtt_us !== null && (
         <span className="text-caption text-fg-2 tabular" title="Network round trip (median)">
           {fmtUs(d.rtt_us)}

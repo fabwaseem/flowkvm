@@ -108,3 +108,55 @@ impl Default for VirtualPads {
 pub fn virtual_pads_available() -> bool {
     vigem_client::Client::connect().is_ok()
 }
+
+/// Install the virtual controller driver (ViGEmBus, by Nefarius): download its official
+/// installer, check it is signed by its publisher, and run it (Windows asks for permission).
+/// Blocking: returns when the installer has finished.
+pub fn install_virtual_pad_driver() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const URL: &str = "https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe";
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = format!(
+        "$ErrorActionPreference='Stop';\
+         $p=Join-Path $env:TEMP 'FlowKVM-ViGEmBus-setup.exe';\
+         Invoke-WebRequest -UseBasicParsing -Uri '{URL}' -OutFile $p;\
+         $s=Get-AuthenticodeSignature $p;\
+         if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'Nefarius'){{Remove-Item $p;exit 3}};\
+         try{{$r=Start-Process -FilePath $p -ArgumentList '/passive','/norestart' -Verb RunAs -Wait -PassThru}}catch{{exit 4}};\
+         Remove-Item $p -ErrorAction SilentlyContinue;\
+         exit $r.ExitCode"
+    );
+    let status = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| format!("Couldn't start the installer: {e}"))?;
+    match status.code() {
+        // 3010: installed, restart pending (the driver works without it).
+        Some(0) | Some(3010) => {
+            if virtual_pads_available() {
+                Ok(())
+            } else {
+                Err(
+                    "The driver was installed. Restart Windows if controllers don't work yet."
+                        .into(),
+                )
+            }
+        }
+        Some(3) => {
+            Err("The downloaded installer wasn't signed by its publisher, so it wasn't run.".into())
+        }
+        Some(4) | Some(1223) => Err("The installation was cancelled.".into()),
+        Some(c) => Err(format!(
+            "The driver installer stopped (code {c}). Check the internet connection and try again."
+        )),
+        None => Err("The driver installer stopped.".into()),
+    }
+}

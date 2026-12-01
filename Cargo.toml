@@ -12,13 +12,14 @@ members = [
     "crates/input-linux",
     "crates/core",
     "apps/headless",
+    "apps/relay",
     "apps/desktop/src-tauri",
     "tools/benchmark",
     "tools/protocol-test",
 ]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/fabwaseem/flowkvm"
