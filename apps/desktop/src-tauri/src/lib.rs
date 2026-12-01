@@ -342,6 +342,59 @@ fn switch_to(s: State<'_, AppState>, machine_id: String) -> Res<()> {
     s.engine.switch_to(&machine_id)
 }
 
+/// "UAC prompts and the sign-in screen": (set up, running) on this PC.
+#[tauri::command]
+fn secure_desktop_status() -> (bool, bool) {
+    #[cfg(windows)]
+    return flowkvm_core::platform::backend::secure::service_state();
+    #[cfg(not(windows))]
+    (false, false)
+}
+
+/// Set up or remove the secure desktop helper (one administrator prompt).
+#[tauri::command]
+async fn set_secure_desktop(on: bool) -> Res<(bool, bool)> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let arg = if on {
+            "--install-secure-service"
+        } else {
+            "--uninstall-secure-service"
+        };
+        let ps = format!(
+            "try {{ $p = Start-Process -FilePath '{}' -ArgumentList '{arg}' -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode }} catch {{ exit 1223 }}",
+            exe.display().to_string().replace('\'', "''")
+        );
+        let status = tauri::async_runtime::spawn_blocking(move || {
+            std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+                .creation_flags(0x0800_0000)
+                .status()
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        if status.code() == Some(1223) {
+            return Err("The administrator prompt was cancelled.".into());
+        }
+        if !status.success() {
+            return Err(if on {
+                "Couldn't set it up. See the log for details.".into()
+            } else {
+                "Couldn't remove it.".into()
+            });
+        }
+        Ok(flowkvm_core::platform::backend::secure::service_state())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = on;
+        Err("Only on Windows.".into())
+    }
+}
+
 /// Sleep, restart or shut down every connected PC, then this one.
 #[tauri::command]
 fn power_all(s: State<'_, AppState>, action: String) -> Res<()> {
@@ -696,6 +749,30 @@ pub(crate) fn refresh_tray(s: &AppState) {
 }
 
 pub fn run() {
+    // The secure desktop helper (UAC prompts and the sign-in screen): service modes of this
+    // same program, run by Windows, and its install / remove (run as administrator).
+    #[cfg(windows)]
+    {
+        use flowkvm_core::platform::backend::secure;
+        let arg = std::env::args().nth(1).unwrap_or_default();
+        let done = |r: Result<(), String>| -> ! {
+            if let Err(e) = &r {
+                eprintln!("{e}");
+            }
+            std::process::exit(if r.is_ok() { 0 } else { 1 })
+        };
+        match arg.as_str() {
+            "--secure-service" => done(secure::run_service()),
+            "--secure-helper" => done(secure::run_helper()),
+            "--install-secure-service" => done(
+                std::env::current_exe()
+                    .map_err(|e| e.to_string())
+                    .and_then(|exe| secure::install(&exe)),
+            ),
+            "--uninstall-secure-service" => done(secure::uninstall()),
+            _ => {}
+        }
+    }
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -1044,6 +1121,8 @@ pub fn run() {
             switch_to,
             wake_pc,
             power_all,
+            secure_desktop_status,
+            set_secure_desktop,
             diagnostics_bundle,
             pick_folder,
             save_profile,

@@ -7,6 +7,7 @@ mod hooks;
 mod inject;
 mod monitors;
 mod power;
+pub mod secure;
 mod sysevents;
 mod system;
 mod virtual_files;

@@ -239,10 +239,16 @@ mod native {
         }
     }
 
-    struct WinSink(w::Injector);
+    struct WinSink(w::Injector, #[cfg(windows)] w::secure::SecureLink);
 
     impl InputSink for WinSink {
         fn inject(&mut self, ev: &[flowkvm_protocol::InputEvent]) -> usize {
+            // A UAC prompt or the sign-in screen: only the SYSTEM helper can reach it (when
+            // "UAC prompts and the sign-in screen" is set up on this PC).
+            #[cfg(windows)]
+            if self.1.secure_now() && self.1.send(ev) {
+                return ev.len();
+            }
             self.0.inject(ev)
         }
         fn refresh_desktop(&mut self) {
@@ -342,7 +348,11 @@ mod native {
             }
         }
         fn input_sink(&self) -> Box<dyn InputSink> {
-            Box::new(WinSink(w::Injector::new()))
+            Box::new(WinSink(
+                w::Injector::new(),
+                #[cfg(windows)]
+                Default::default(),
+            ))
         }
         fn disable_power_throttling(&self) -> bool {
             w::disable_power_throttling()
