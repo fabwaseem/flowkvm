@@ -28,6 +28,8 @@ pub enum Control {
     Setting(String, bool),
     /// A game controller's state, for the PC that has the pointer.
     Gamepad(flowkvm_protocol::GamepadState),
+    /// Host → client: the pointer is on that client now, or has left it.
+    PointerHere(bool),
     /// Two-way control: the host's screens and where the client's are (host → client).
     Arrangement {
         host: Vec<MonitorInfo>,

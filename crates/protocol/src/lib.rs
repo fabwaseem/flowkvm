@@ -121,6 +121,9 @@ pub enum MessageType {
     /// An option that works across PCs was changed on the sender: match it (peers announcing
     /// [`crate::caps::SETTINGS_SYNC`]).
     SettingSync = 0x29,
+    /// Host → client: whether the pointer is on this client now (peers announcing
+    /// [`crate::caps::POINTER_HERE`]).
+    PointerHere = 0x2A,
     ScreenTopology = 0x30,
     ClipboardUpdate = 0x31,
     ReleaseAll = 0x40,
@@ -159,7 +162,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 37] = [
+    pub const ALL: [MessageType; 38] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -183,6 +186,7 @@ impl MessageType {
         MessageType::Arrangement,
         MessageType::KeepAwake,
         MessageType::SettingSync,
+        MessageType::PointerHere,
         MessageType::ScreenTopology,
         MessageType::ClipboardUpdate,
         MessageType::ReleaseAll,
@@ -230,6 +234,7 @@ impl MessageType {
             LockScreen => LengthRule::Exact(0),
             KeepAwake => LengthRule::Exact(0),
             SettingSync => LengthRule::Max(2 + 64 + 1),
+            PointerHere => LengthRule::Exact(1),
             Gamepad => LengthRule::Exact(15),
             Arrangement => {
                 LengthRule::Max(2 + MAX_MONITORS as u32 * (2 + MAX_NAME_BYTES as u32 + 19 + 16))

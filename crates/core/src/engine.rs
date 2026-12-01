@@ -127,6 +127,8 @@ pub struct StatusSnapshot {
     pub sharing_enabled: bool,
     pub control_owner: String,
     pub control_is_local: bool,
+    /// The pointer is on this PC right now (always true when no other PC is connected).
+    pub pointer_here: bool,
     pub peers: Vec<PeerView>,
     pub sessions: Vec<SessionView>,
     /// This PC is a laptop (has a battery).
@@ -824,6 +826,7 @@ impl Engine {
             None => (i.name(), None, false),
         };
         let sessions: Vec<SessionView> = i.hub.sessions.read().iter().map(|s| s.view()).collect();
+        let pointer_here = self.pointer_here();
         let (nearby, invites, outgoing) = i.nearby_state(&sessions);
         StatusSnapshot {
             app_version: crate::session::APP_VERSION.into(),
@@ -839,6 +842,7 @@ impl Engine {
             listen_address: conn.listen_address.clone(),
             sharing_enabled: cfg.input.sharing_enabled,
             control_is_local: cfg.role == Role::Client || owner_idx == 0,
+            pointer_here,
             control_owner,
             peers: i.store.peer_views(),
             sessions,
@@ -986,6 +990,26 @@ Uptime: {} s
 
     /// Input from the phone remote: goes to the PC that has the pointer (this one, or the PC
     /// this one controls right now).
+    /// The pointer is on this PC right now (always true when no other PC is connected).
+    pub fn pointer_here(&self) -> bool {
+        let i = &self.inner;
+        match &*i.service.lock() {
+            Some(Service::Host { .. }) => {
+                i.router_shared.owner.load(Relaxed) == flowkvm_state::LOCAL_OWNER
+            }
+            // A controlled PC: where the PC that shares put it, unless this PC's own mouse
+            // (two-way control) took it over to the other PC.
+            Some(Service::Client { ctx, .. }) => {
+                i.hub.session_count() == 0
+                    || (i.hub.pointer_here.load(Relaxed)
+                        && ctx.capture.lock().as_ref().is_none_or(|c| {
+                            c.state.owner.load(Relaxed) == flowkvm_state::LOCAL_OWNER
+                        }))
+            }
+            None => true,
+        }
+    }
+
     pub fn remote_input(&self, events: &[flowkvm_protocol::InputEvent]) {
         use flowkvm_protocol::InputEvent;
         // Pointer moves always go through the router (like this PC's own mouse), so they
@@ -1647,6 +1671,7 @@ impl Inner {
                             .map(|e| e.machine_id)
                     })
                     .flatten();
+                c.tell_pointer(*hub.pointer_on.read());
                 if to == flowkvm_state::LOCAL_OWNER
                     && matches!(reason, SwitchReason::Edge | SwitchReason::Jump)
                 {

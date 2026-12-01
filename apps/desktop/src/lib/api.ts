@@ -283,6 +283,7 @@ export interface Config {
     mouse_mode: "absolute" | "relative";
     ctrl_cmd_swap: "auto" | "always" | "never";
     highlight_pointer: boolean;
+    dim_other_screens: boolean;
     switch_modifiers: string;
     stay_hotkey: string;
     stay_in_fullscreen: boolean;
