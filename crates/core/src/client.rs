@@ -627,6 +627,12 @@ pub async fn run_session<R, W>(
                     }
                     w.push(&Message::DeviceStatus(d));
                 }
+                Control::Power(a) => {
+                    if !wlive.peer_can(flowkvm_protocol::caps::POWER) {
+                        continue;
+                    }
+                    w.push(&Message::Power(a));
+                }
                 Control::LockScreen => {
                     if !wlive.peer_can(flowkvm_protocol::caps::LOCK_SCREEN) {
                         continue;
@@ -817,6 +823,22 @@ pub async fn run_session<R, W>(
                 }
                 Message::KeepAwake => {
                     crate::sync::keep_awake_for_peer(&rctx.hub, &rctx.platform);
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
+                Message::Power(a) => {
+                    crate::sync::power_for_peer(
+                        &rctx.hub,
+                        &rctx.cfg,
+                        &rctx.platform,
+                        a,
+                        &host_name,
+                    );
                     forward(
                         &rctx,
                         InjectCmd::Seen {

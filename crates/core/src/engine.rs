@@ -998,6 +998,21 @@ Uptime: {} s
 
     /// Input from the phone remote: goes to the PC that has the pointer (this one, or the PC
     /// this one controls right now).
+    /// Sleep, restart or shut down every connected PC, then this one.
+    pub fn power_all(&self, action: flowkvm_protocol::PowerAction) {
+        tracing::info!(?action, "power action for all PCs");
+        self.inner
+            .send_to_peers(crate::sync::Control::Power(action));
+        let p = self.inner.platform.clone();
+        // Give the message time to leave before this PC goes.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            if !p.power(action) {
+                tracing::warn!(?action, "power action failed");
+            }
+        });
+    }
+
     /// The pointer is on this PC right now (always true when no other PC is connected).
     pub fn pointer_here(&self) -> bool {
         let i = &self.inner;

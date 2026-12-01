@@ -716,3 +716,41 @@ async fn controlled_pc_learns_whether_it_has_the_pointer() {
     .await
     .unwrap();
 }
+
+/// "Power actions for all PCs" reach the other PC, which follows unless it turned that off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn power_actions_reach_the_other_pc_unless_refused() {
+    use flowkvm_protocol::PowerAction;
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    let mut events = h.client.hub.events.subscribe();
+    wait_until("peer info exchanged", T, || {
+        h.host
+            .hub
+            .sessions
+            .read()
+            .first()
+            .is_some_and(|s| s.peer_can(flowkvm_protocol::caps::POWER))
+    })
+    .await
+    .unwrap();
+    let asked = |events: &mut tokio::sync::broadcast::Receiver<crate::status::EngineEvent>| {
+        let mut got = None;
+        while let Ok(e) = events.try_recv() {
+            if let crate::status::EngineEvent::Notice { message } = e {
+                if message.contains("asked this PC to") {
+                    got = Some(message);
+                }
+            }
+        }
+        got
+    };
+    h.host.broadcast(Control::Power(PowerAction::Sleep));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let m = asked(&mut events).expect("the laptop was asked");
+    assert!(m.ends_with("to sleep"), "{m}");
+
+    h.client.cfg.write().input.accept_power_actions = false;
+    h.host.broadcast(Control::Power(PowerAction::ShutDown));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(asked(&mut events).is_none(), "refused when turned off");
+}

@@ -279,6 +279,9 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         >
           <Toggle disabled={controlled} checked={cfg.input.keep_awake_together} onChange={(v) => update((c) => (c.input.keep_awake_together = v))} label="Keep awake together" />
         </SettingsCard>
+        <SettingsCard icon={LockIcon} title="Sleep and shut down with the other PCs" description="Other PCs may put this one to sleep, restart or shut it down (All PCs in the tray and on Devices)" keywords="power sleep restart shutdown shut down all">
+          <Toggle checked={cfg.input.accept_power_actions} onChange={(v) => update((c) => (c.input.accept_power_actions = v))} label="Sleep and shut down with the other PCs" />
+        </SettingsCard>
         <SettingsCard icon={LockIcon} both title="Lock together" description={`Locking one PC locks the connected PCs too.${bothNote}`} keywords="lock screen security">
           <Toggle disabled={controlled} checked={cfg.input.lock_together} onChange={(v) => update((c) => (c.input.lock_together = v))} label="Lock together" />
         </SettingsCard>

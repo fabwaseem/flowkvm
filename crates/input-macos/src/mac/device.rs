@@ -136,6 +136,24 @@ pub fn lock_screen() -> bool {
     command("pmset", &["displaysleepnow"]).is_some()
 }
 
+/// Sleep (1), restart (2) or shut down (3) this Mac.
+pub fn power_action(action: u8) -> bool {
+    match action {
+        1 => command("pmset", &["sleepnow"]).is_some(),
+        2 => command(
+            "osascript",
+            &["-e", "tell application \"System Events\" to restart"],
+        )
+        .is_some(),
+        3 => command(
+            "osascript",
+            &["-e", "tell application \"System Events\" to shut down"],
+        )
+        .is_some(),
+        _ => false,
+    }
+}
+
 /// The app in front ("Photoshop"), from `lsappinfo`.
 pub fn foreground_app() -> Option<String> {
     let front = command("lsappinfo", &["front"])?;

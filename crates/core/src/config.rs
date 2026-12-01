@@ -123,6 +123,9 @@ pub struct InputConfig {
     pub stay_apps: Vec<String>,
     /// What pushing into each screen corner does.
     pub hot_corners: HotCorners,
+    /// Other PCs may put this one to sleep, restart or shut it down ("power actions for all
+    /// PCs").
+    pub accept_power_actions: bool,
     /// What it takes to cross an edge onto another PC (unless a PC has its own rule).
     pub edge: EdgeConfig,
     /// Settings for single PCs.
@@ -240,6 +243,7 @@ impl Default for InputConfig {
             stay_in_fullscreen: false,
             stay_apps: Vec::new(),
             hot_corners: HotCorners::default(),
+            accept_power_actions: true,
             edge: EdgeConfig::default(),
             per_pc: Vec::new(),
             lock_together: false,

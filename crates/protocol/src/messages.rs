@@ -44,6 +44,16 @@ pub struct Hello {
 /// Hello purpose: the second connection that carries pictures and files.
 pub const PURPOSE_TRANSFER: u8 = 1;
 
+/// What "power actions for all PCs" does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum PowerAction {
+    Sleep = 1,
+    Restart = 2,
+    ShutDown = 3,
+}
+
 /// What a ClipOffer carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -281,6 +291,8 @@ pub mod caps {
     pub const POINTER_HERE: u32 = 8192;
     /// Understands [`crate::Message::FindPointer`].
     pub const FIND_POINTER: u32 = 16384;
+    /// Understands [`crate::Message::Power`].
+    pub const POWER: u32 = 32768;
 }
 
 /// A game controller in XInput terms (what Xbox controllers report on every OS).
@@ -494,6 +506,8 @@ pub enum Message {
     PointerHere(bool),
     /// Host → client: show where the pointer is.
     FindPointer,
+    /// Sleep, restart or shut down along with the sender.
+    Power(PowerAction),
     Gamepad(GamepadState),
     /// The host's screens, and where each of the client's screens is in the host's arrangement
     /// (x, y, width, height in the host's units, in the client's screen order).
@@ -579,6 +593,7 @@ impl Message {
             Message::SettingSync { .. } => T::SettingSync,
             Message::PointerHere(_) => T::PointerHere,
             Message::FindPointer => T::FindPointer,
+            Message::Power(_) => T::Power,
             Message::Gamepad(_) => T::Gamepad,
             Message::Arrangement { .. } => T::Arrangement,
             Message::Disconnect(_) => T::Disconnect,
@@ -636,6 +651,7 @@ impl Message {
             | Message::SettingSync { .. }
             | Message::PointerHere(_)
             | Message::FindPointer
+            | Message::Power(_)
             | Message::Gamepad(_)
             | Message::Arrangement { .. }
             | Message::Audio { .. } => return None,
@@ -753,6 +769,7 @@ impl Message {
                 w.u8(*on as u8);
             }
             Message::PointerHere(here) => w.u8(*here as u8),
+            Message::Power(a) => w.u8(*a as u8),
             Message::Audio {
                 rate,
                 channels,
@@ -1049,6 +1066,12 @@ impl Message {
             },
             MessageType::PointerHere => Message::PointerHere(r.u8()? != 0),
             MessageType::FindPointer => Message::FindPointer,
+            MessageType::Power => Message::Power(match r.u8()? {
+                1 => PowerAction::Sleep,
+                2 => PowerAction::Restart,
+                3 => PowerAction::ShutDown,
+                _ => return Err(ProtocolError::InvalidField("power action")),
+            }),
             MessageType::Audio => {
                 let rate = r.u32()?;
                 let channels = r.u8()?;

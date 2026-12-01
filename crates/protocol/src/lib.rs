@@ -127,6 +127,9 @@ pub enum MessageType {
     /// Host → client: show where the pointer is (Ctrl tapped or mouse shaken on the host;
     /// peers announcing [`crate::caps::FIND_POINTER`]).
     FindPointer = 0x2B,
+    /// Sleep (1), restart (2) or shut down (3) with the sender: "power actions for all PCs"
+    /// (peers announcing [`crate::caps::POWER`]).
+    Power = 0x2C,
     ScreenTopology = 0x30,
     ClipboardUpdate = 0x31,
     ReleaseAll = 0x40,
@@ -165,7 +168,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 39] = [
+    pub const ALL: [MessageType; 40] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -191,6 +194,7 @@ impl MessageType {
         MessageType::SettingSync,
         MessageType::PointerHere,
         MessageType::FindPointer,
+        MessageType::Power,
         MessageType::ScreenTopology,
         MessageType::ClipboardUpdate,
         MessageType::ReleaseAll,
@@ -240,6 +244,7 @@ impl MessageType {
             SettingSync => LengthRule::Max(2 + 64 + 1),
             PointerHere => LengthRule::Exact(1),
             FindPointer => LengthRule::Exact(0),
+            Power => LengthRule::Exact(1),
             Gamepad => LengthRule::Exact(15),
             Arrangement => {
                 LengthRule::Max(2 + MAX_MONITORS as u32 * (2 + MAX_NAME_BYTES as u32 + 19 + 16))

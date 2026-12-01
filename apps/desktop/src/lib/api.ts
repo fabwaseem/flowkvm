@@ -287,6 +287,7 @@ export interface Config {
     find_pointer: boolean;
     stay_apps: string[];
     hot_corners: { top_left: string; top_right: string; bottom_left: string; bottom_right: string };
+    accept_power_actions: boolean;
     switch_modifiers: string;
     stay_hotkey: string;
     stay_in_fullscreen: boolean;
@@ -463,6 +464,7 @@ export const api = {
   switchTo: (machineId: string) => invoke<void>("switch_to", { machineId }),
   wakePc: (machineId: string) => invoke<void>("wake_pc", { machineId }),
   diagnosticsBundle: () => invoke<string>("diagnostics_bundle"),
+  powerAll: (action: PowerAction) => invoke<void>("power_all", { action }),
   pickFolder: () => invoke<string | null>("pick_folder"),
   saveProfile: (name: string) => invoke<void>("save_profile", { name }),
   deleteProfile: (name: string) => invoke<void>("delete_profile", { name }),
@@ -479,3 +481,5 @@ export const api = {
 export function errorText(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
 }
+
+export type PowerAction = "sleep" | "restart" | "shut_down";

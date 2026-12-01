@@ -32,11 +32,51 @@ pub enum Control {
     PointerHere(bool),
     /// Host → client: show where the pointer is.
     FindPointer,
+    /// Sleep, restart or shut down along with this PC.
+    Power(flowkvm_protocol::PowerAction),
     /// Two-way control: the host's screens and where the client's are (host → client).
     Arrangement {
         host: Vec<MonitorInfo>,
         yours: Vec<(i32, i32, i32, i32)>,
     },
+}
+
+/// Another PC asked this one to sleep, restart or shut down with it ("power actions for all
+/// PCs"), allowed unless this PC turned that off.
+pub fn power_for_peer(
+    hub: &crate::status::StatusHub,
+    cfg: &parking_lot::RwLock<crate::config::Config>,
+    platform: &std::sync::Arc<dyn Platform>,
+    action: flowkvm_protocol::PowerAction,
+    from: &str,
+) {
+    if !cfg.read().input.accept_power_actions {
+        tracing::info!(
+            ?action,
+            from,
+            "power action from another PC refused (turned off)"
+        );
+        return;
+    }
+    tracing::info!(?action, from, "power action from another PC");
+    hub.emit(crate::status::EngineEvent::Notice {
+        message: format!("{from} asked this PC to {}", action_words(action)),
+    });
+    let p = platform.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        if !p.power(action) {
+            tracing::warn!(?action, "power action failed");
+        }
+    });
+}
+
+pub fn action_words(a: flowkvm_protocol::PowerAction) -> &'static str {
+    match a {
+        flowkvm_protocol::PowerAction::Sleep => "sleep",
+        flowkvm_protocol::PowerAction::Restart => "restart",
+        flowkvm_protocol::PowerAction::ShutDown => "shut down",
+    }
 }
 
 /// Another PC was locked: lock this one too, when "Lock together" is on. The lock that
