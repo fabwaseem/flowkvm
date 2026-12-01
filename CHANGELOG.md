@@ -6,6 +6,8 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-01
+
 ### Added
 - **Dim the other screens** (Settings, off by default): this PC's screens dim a little while the
   pointer is on another PC, so it is always clear where you are.
