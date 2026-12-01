@@ -1880,7 +1880,7 @@ impl Inner {
         }
         let out = child.wait_with_output().map_err(|e| e.to_string())?;
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string()
-            + &String::from_utf8_lossy(&out.stderr).trim().to_string();
+            + String::from_utf8_lossy(&out.stderr).trim();
         let text: String = text.chars().take(300).collect();
         Ok(match (out.status.code(), text.is_empty()) {
             (Some(0), true) => "Ran and finished without errors.".into(),
@@ -2060,6 +2060,7 @@ impl Inner {
             transfers: self.transfers.clone(),
             wake: self.wake.clone(),
             capture: Mutex::new(None),
+            relay_route: Mutex::new(None),
         });
         *self.hub.local_monitors.write() = self.platform.monitors();
         let mut tasks = Vec::new();

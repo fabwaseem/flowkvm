@@ -166,6 +166,33 @@ async fn handle(
             );
             s.write_all(resp.as_bytes()).await
         }
+        // The page checks the PIN first, to say exactly what is wrong.
+        "/check" => {
+            let given = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("pin="))
+                .unwrap_or("");
+            let status = if blocked(ip) {
+                "429 Too Many Requests"
+            } else if pin.is_empty() || given != pin {
+                failed(ip);
+                "401 Unauthorized"
+            } else {
+                "204 No Content"
+            };
+            s.write_all(
+                format!(
+                    "HTTP/1.1 {status}
+Cache-Control: no-store
+Content-Length: 0
+Connection: close
+
+"
+                )
+                .as_bytes(),
+            )
+            .await
+        }
         "/ws" => {
             let given = query
                 .split('&')

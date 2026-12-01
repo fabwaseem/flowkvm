@@ -295,6 +295,20 @@ fn local_api_info(s: State<'_, AppState>, renew: bool) -> Res<(String, String)> 
     ))
 }
 
+/// A QR code (SVG) of a phone remote address, for the phone's camera.
+#[tauri::command]
+fn qr_svg(text: String) -> Res<String> {
+    if !text.starts_with("http://") || text.len() > 200 {
+        return Err("Not an address.".into());
+    }
+    let code = qrcode::QrCode::new(text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(180, 180)
+        .quiet_zone(true)
+        .build())
+}
+
 /// Phone remote: the addresses to open and the PIN.
 #[tauri::command]
 fn phone_info(s: State<'_, AppState>, renew: bool) -> Res<(Vec<String>, String)> {
@@ -997,6 +1011,7 @@ pub fn run() {
             current_network,
             phone_info,
             local_api_info,
+            qr_svg,
             test_hook,
             gamepad_info,
             setup_gamepads,

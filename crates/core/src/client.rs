@@ -54,6 +54,8 @@ pub struct ClientCtx {
     pub transfers: Arc<Transfers>,
     /// Network adapters of paired PCs, for Wake-on-LAN.
     pub wake: Arc<crate::wake::WakeBook>,
+    /// Set while connected through a relay: the transfer connection goes the same way.
+    pub relay_route: Mutex<Option<RelayRoute>>,
     /// Two-way control: this PC's own keyboard and mouse, captured for the host.
     pub capture: Mutex<Option<TwoWay>>,
 }
@@ -156,6 +158,42 @@ mod address_tests {
         );
         assert!(parse_host_address("", 47800).is_none());
     }
+}
+
+/// How to reach the host through a relay.
+#[derive(Debug, Clone)]
+pub struct RelayRoute {
+    pub relay: String,
+    pub token: String,
+    pub room: String,
+    /// The relay's address (shown as the other PC's address).
+    pub addr: SocketAddr,
+}
+
+/// The relay route to the paired host, when a relay is set.
+async fn relay_route(ctx: &ClientCtx) -> Option<RelayRoute> {
+    let (relay, token) = {
+        let c = ctx.cfg.read();
+        (
+            c.network.relay.trim().to_string(),
+            c.network.relay_token.trim().to_string(),
+        )
+    };
+    if relay.is_empty() {
+        return None;
+    }
+    let host = ctx
+        .store
+        .peers()
+        .into_iter()
+        .find(|p| p.role == Role::Host)?;
+    let addr = flowkvm_networking::relay::resolve(&relay).await.ok()?;
+    Some(RelayRoute {
+        room: flowkvm_security::relay_room(&ctx.store.identity.fingerprint, &host.fingerprint),
+        relay,
+        token,
+        addr,
+    })
 }
 
 /// This PC's own capture while two-way control is on.
@@ -268,7 +306,15 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
             continue;
         }
         let pairing = ctx.pending_pair.lock().clone();
-        let Some(addr) = ctx.choose_target(pairing.as_ref()) else {
+        // Not on this network: through the relay, when one is set and this PC is paired.
+        let direct = ctx.choose_target(pairing.as_ref());
+        let relay = if direct.is_none() && pairing.is_none() {
+            relay_route(&ctx).await
+        } else {
+            None
+        };
+        let addr = direct.or(relay.as_ref().map(|r| r.addr));
+        let Some(addr) = addr else {
             let detail = if ctx.store.peers().iter().any(|p| p.role == Role::Host) {
                 "Looking for the paired PC on the network…"
             } else {
@@ -288,10 +334,35 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
         } else {
             ConnState::Connecting
         };
-        ctx.hub.set_state(state, format!("Connecting to {addr}"));
+        ctx.hub.set_state(
+            state,
+            match &relay {
+                Some(r) => format!("Connecting through the relay {}", r.relay),
+                None => format!("Connecting to {addr}"),
+            },
+        );
+        *ctx.relay_route.lock() = relay.clone();
 
         let attempt = async {
-            let conn = transport.connect(addr).await.map_err(Attempt::Net)?;
+            let conn = match &relay {
+                None => transport.connect(addr).await.map_err(Attempt::Net)?,
+                Some(r) => {
+                    let tcp = flowkvm_networking::relay::relay_connect(
+                        &r.relay,
+                        &r.room,
+                        "main",
+                        flowkvm_networking::relay::RelayRole::Client,
+                        &r.token,
+                        Duration::from_secs(8),
+                    )
+                    .await
+                    .map_err(Attempt::Net)?;
+                    transport
+                        .connect_stream(tcp, addr)
+                        .await
+                        .map_err(Attempt::Net)?
+                }
+            };
             if let Some(expected) = pairing.as_ref().and_then(|p| p.expect_host) {
                 if conn.peer_fingerprint != expected {
                     return Err(Attempt::Net(NetError::Other(
@@ -894,7 +965,24 @@ fn spawn_transfer_link(
         };
         let transport = TcpTlsTransport::new(tls, Duration::from_secs(5));
         loop {
-            match transport.connect(addr).await {
+            let route = ctx.relay_route.lock().clone();
+            let conn = match route {
+                None => transport.connect(addr).await,
+                Some(r) => match flowkvm_networking::relay::relay_connect(
+                    &r.relay,
+                    &r.room,
+                    "xfer",
+                    flowkvm_networking::relay::RelayRole::Client,
+                    &r.token,
+                    Duration::from_secs(8),
+                )
+                .await
+                {
+                    Ok(tcp) => transport.connect_stream(tcp, addr).await,
+                    Err(e) => Err(e),
+                },
+            };
+            match conn {
                 Ok(conn) => {
                     let (r, w) = tokio::io::split(conn.stream);
                     let mut r = FrameReader::new(r);
