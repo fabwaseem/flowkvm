@@ -2,6 +2,7 @@ mod audio;
 mod clipboard;
 mod device;
 mod gamepad;
+mod gestures;
 mod hooks;
 mod inject;
 mod monitors;

@@ -14,12 +14,14 @@ pub(crate) fn sync(enabled: bool) {
             let _ = std::fs::remove_file(&link);
             return;
         }
+        // A development build never takes over the menu (it would point it at itself).
+        if cfg!(debug_assertions) {
+            return;
+        }
         let Ok(exe) = std::env::current_exe() else {
             return;
         };
-        if link.exists() {
-            return;
-        }
+        // Always written again: it may point at an older install or a development build.
         let ps = format!(
             "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.Arguments='--send';$s.IconLocation='{},0';$s.Description='Send to the PC connected with FlowKVM';$s.Save()",
             link.display().to_string().replace('\'', "''"),
