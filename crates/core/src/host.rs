@@ -453,6 +453,14 @@ impl HostCtx {
         }
     }
 
+    /// Tell each connected PC whether the pointer is on it now (`on`: the PC that has it, or
+    /// None for this one).
+    pub fn tell_pointer(&self, on: Option<[u8; 16]>) {
+        for (id, (_, tx)) in self.controls.lock().iter() {
+            let _ = tx.try_send(Control::PointerHere(Some(*id) == on));
+        }
+    }
+
     /// Remember a machine's OS so its screens keep their size while it is offline.
     fn persist_os(&self, id: [u8; 16], os: Option<Os>) {
         let name = os.and_then(os_name).map(str::to_string);
@@ -806,6 +814,12 @@ async fn run_session<R, W>(
                             w.flush().await?;
                         }
                     }
+                    Control::PointerHere(here) => {
+                        if wlive.peer_can(flowkvm_protocol::caps::POINTER_HERE) {
+                            w.push(&Message::PointerHere(here));
+                            w.flush().await?;
+                        }
+                    }
                     Control::KeepAwake => {
                         if wlive.peer_can(flowkvm_protocol::caps::KEEP_AWAKE) {
                             w.push(&Message::KeepAwake);
@@ -927,6 +941,10 @@ async fn run_session<R, W>(
                                 let _ = rctl.try_send(Control::Setting(name.to_string(), on));
                             }
                         }
+                    }
+                    if info.caps & flowkvm_protocol::caps::POINTER_HERE != 0 {
+                        let here = *rctx.hub.pointer_on.read() == Some(client_id);
+                        let _ = rctl.try_send(Control::PointerHere(here));
                     }
                     rctx.hub.set_peer_info(sid, info);
                     let changed = match rctx.machines.lock().entry_mut(idx) {
@@ -1072,7 +1090,8 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
             | flowkvm_protocol::caps::LOCK_SCREEN
             | flowkvm_protocol::caps::RICH_TEXT
             | flowkvm_protocol::caps::KEEP_AWAKE
-            | flowkvm_protocol::caps::SETTINGS_SYNC,
+            | flowkvm_protocol::caps::SETTINGS_SYNC
+            | flowkvm_protocol::caps::POINTER_HERE,
         detail,
     }
 }

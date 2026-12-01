@@ -691,3 +691,28 @@ async fn transfers_are_paced_while_input_flows_and_can_be_cancelled() {
     assert!(!dest.join("big.bin").exists(), "nothing was saved");
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// The PC that shares tells a controlled PC whether the pointer is on it (to dim the screens
+/// without the pointer).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn controlled_pc_learns_whether_it_has_the_pointer() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_until("told the pointer isn't there", T, || {
+        !h.client.hub.pointer_here.load(Relaxed)
+    })
+    .await
+    .unwrap();
+    let id = h.client_store.machine_id;
+    h.host.tell_pointer(Some(id));
+    wait_until("told the pointer arrived", T, || {
+        h.client.hub.pointer_here.load(Relaxed)
+    })
+    .await
+    .unwrap();
+    h.host.tell_pointer(None);
+    wait_until("told the pointer left", T, || {
+        !h.client.hub.pointer_here.load(Relaxed)
+    })
+    .await
+    .unwrap();
+}

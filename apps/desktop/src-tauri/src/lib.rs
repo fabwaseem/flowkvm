@@ -17,6 +17,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tokio::sync::broadcast::error::RecvError;
 
 mod cli;
+mod dim;
 mod dropzone;
 mod halo;
 mod phone;
@@ -821,6 +822,14 @@ pub fn run() {
                         Err(RecvError::Lagged(_)) => EngineEvent::Status,
                         Err(RecvError::Closed) => break,
                     };
+                    if let Some(s) = handle.try_state::<AppState>() {
+                        let dim =
+                            s.engine.config().input.dim_other_screens && !s.engine.pointer_here();
+                        // Development aid: FLOWKVM_DIM_TEST=1 dims as if the pointer were away.
+                        #[cfg(debug_assertions)]
+                        let dim = dim || std::env::var_os("FLOWKVM_DIM_TEST").is_some();
+                        dim::set(&handle, dim);
+                    }
                     if let EngineEvent::PointerArrived { x, y } = ev {
                         let on = handle
                             .try_state::<AppState>()

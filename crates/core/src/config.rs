@@ -109,6 +109,8 @@ pub struct InputConfig {
     pub ctrl_cmd_swap: String,
     /// Briefly ring the pointer when it arrives on this PC from another one.
     pub highlight_pointer: bool,
+    /// Dim this PC's screens while the pointer is on another PC.
+    pub dim_other_screens: bool,
     /// Modifiers + 1-9 jump straight to a PC (numbered left to right as arranged). Empty: off.
     pub switch_modifiers: String,
     /// Turns "Stay on this PC" on and off. Empty: no hotkey.
@@ -225,6 +227,7 @@ impl Default for InputConfig {
             mouse_mode: MoveMode::Absolute,
             ctrl_cmd_swap: "auto".into(),
             highlight_pointer: true,
+            dim_other_screens: false,
             switch_modifiers: "Ctrl+Alt".into(),
             stay_hotkey: "Ctrl+Alt+Shift+S".into(),
             stay_in_fullscreen: false,

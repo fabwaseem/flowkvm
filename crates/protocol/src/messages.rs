@@ -277,6 +277,8 @@ pub mod caps {
     pub const KEEP_AWAKE: u32 = 2048;
     /// Understands [`crate::Message::SettingSync`].
     pub const SETTINGS_SYNC: u32 = 4096;
+    /// Understands [`crate::Message::PointerHere`].
+    pub const POINTER_HERE: u32 = 8192;
 }
 
 /// A game controller in XInput terms (what Xbox controllers report on every OS).
@@ -486,6 +488,8 @@ pub enum Message {
         name: String,
         on: bool,
     },
+    /// Host → client: the pointer is on this client now (true) or has left it (false).
+    PointerHere(bool),
     Gamepad(GamepadState),
     /// The host's screens, and where each of the client's screens is in the host's arrangement
     /// (x, y, width, height in the host's units, in the client's screen order).
@@ -569,6 +573,7 @@ impl Message {
             Message::LockScreen => T::LockScreen,
             Message::KeepAwake => T::KeepAwake,
             Message::SettingSync { .. } => T::SettingSync,
+            Message::PointerHere(_) => T::PointerHere,
             Message::Gamepad(_) => T::Gamepad,
             Message::Arrangement { .. } => T::Arrangement,
             Message::Disconnect(_) => T::Disconnect,
@@ -624,6 +629,7 @@ impl Message {
             | Message::LockScreen
             | Message::KeepAwake
             | Message::SettingSync { .. }
+            | Message::PointerHere(_)
             | Message::Gamepad(_)
             | Message::Arrangement { .. }
             | Message::Audio { .. } => return None,
@@ -737,6 +743,7 @@ impl Message {
                 w.str16(name, 64);
                 w.u8(*on as u8);
             }
+            Message::PointerHere(here) => w.u8(*here as u8),
             Message::Audio {
                 rate,
                 channels,
@@ -1031,6 +1038,7 @@ impl Message {
                 name: r.str16(64)?,
                 on: r.u8()? != 0,
             },
+            MessageType::PointerHere => Message::PointerHere(r.u8()? != 0),
             MessageType::Audio => {
                 let rate = r.u32()?;
                 let channels = r.u8()?;

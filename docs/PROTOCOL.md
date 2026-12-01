@@ -54,6 +54,7 @@ connection without allocating.
 | 0x27 | ARRANGEMENT *(2)* | H→C | `count u8, count × Monitor` (the host's screens), `count u8, count × (x i32, y i32, w i32, h i32)` (each of the client's screens in the host's arrangement). Two-way control: only to peers with caps bit `1024` |
 | 0x28 | KEEP_AWAKE *(2)* | both | empty. Someone is using the sender (sent at once after a break, then every 20 s): the receiver turns its screen on and resets its sleep timers. Only to peers with caps bit `2048` |
 | 0x29 | SETTING_SYNC *(2)* | both | `name str16 (≤ 64), on u8`. An option that only works when connected PCs agree is set on the host (`two_way`, `audio_follows_pointer`, `lock_together`, `keep_awake_together`, `rich_text`). H→C, sent for every option after the client's PEER_INFO and whenever one changes; the client follows the host's value. Only to peers with caps bit `4096` |
+| 0x2A | POINTER_HERE *(2)* | H→C | `here u8`. Sent when the pointer arrives on this client (1) or leaves it (0), and once after PEER_INFO; used to dim the screens without the pointer. Only to peers with caps bit `8192` |
 | 0x31 | CLIPBOARD_UPDATE | both | `format u8, data bytes32`. Format `1`: UTF-8 text. Format `2` (only to peers with caps bit `256`): `text_len u32, text, html` (UTF-8, HTML fragment) |
 | 0x40 | RELEASE_ALL | H→C | empty |
 | 0x41 | DISCONNECT | both | `reason u8` |
