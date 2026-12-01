@@ -246,6 +246,10 @@ export interface DiagnosticsSnapshot {
   held_keys: number;
   held_buttons: number;
   clipboard_sent: number;
+  two_way_keys_sent: number;
+  two_way_mouse_sent: number;
+  two_way_keys_played: number;
+  two_way_mouse_played: number;
   clipboard_received: number;
   hook: HookStats | null;
   cpu_percent: number;
@@ -317,7 +321,6 @@ export interface Config {
     cross_gaps: boolean;
   };
   profiles: { auto: boolean; list: { name: string; network: string }[] };
-  hooks: { event: string; command: string }[];
 }
 
 export type EdgeMode = "instant" | "push" | "dwell" | "modifier";
@@ -413,6 +416,7 @@ export type EngineEvent =
 export const api = {
   status: () => invoke<StatusSnapshot>("get_status"),
   transfers: () => invoke<TransferView[]>("get_transfers"),
+  cancelTransfer: (key: string) => invoke<void>("cancel_transfer", { key }),
   diagnostics: () => invoke<DiagnosticsSnapshot>("get_diagnostics"),
   config: () => invoke<Config>("get_config"),
   saveConfig: (config: Config) => invoke<void>("save_config", { config }),
@@ -459,9 +463,10 @@ export const api = {
   deleteProfile: (name: string) => invoke<void>("delete_profile", { name }),
   applyProfile: (name: string) => invoke<void>("apply_profile", { name }),
   currentNetwork: () => invoke<string>("current_network"),
-  phoneInfo: (renew: boolean) => invoke<[string[], string]>("phone_info", { renew }),
+  phoneInfo: () => invoke<[string[], { id: string; name: string }[]]>("phone_info"),
+  phoneDecide: (id: string, accept: boolean) => invoke<void>("phone_decide", { id, accept }),
+  phoneForget: (id: string) => invoke<void>("phone_forget", { id }),
   qrSvg: (text: string) => invoke<string>("qr_svg", { text }),
-  testHook: (event: string, command: string) => invoke<string>("test_hook", { event, command }),
   gamepadInfo: () => invoke<[boolean, number]>("gamepad_info"),
   setupGamepads: () => invoke<void>("setup_gamepads"),
 };

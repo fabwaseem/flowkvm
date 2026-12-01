@@ -244,16 +244,6 @@ fn reconnect(s: State<'_, AppState>) {
     s.engine.reconnect();
 }
 
-/// Try a "Run commands" command now.
-#[tauri::command]
-async fn test_hook(s: State<'_, AppState>, event: String, command: String) -> Res<String> {
-    let engine = s.engine.clone();
-    tauri::async_runtime::spawn_blocking(move || engine.test_hook(&event, &command))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// Controllers: (other PCs' controllers can be played here, controllers connected here).
 #[tauri::command]
 async fn gamepad_info(s: State<'_, AppState>) -> Res<(bool, usize)> {
     let engine = s.engine.clone();
@@ -284,24 +274,30 @@ fn qr_svg(text: String) -> Res<String> {
         .build())
 }
 
-/// Phone remote: the addresses to open and the PIN.
+/// Phone remote: the addresses to open, and the phones allowed to connect.
 #[tauri::command]
-fn phone_info(s: State<'_, AppState>, renew: bool) -> Res<(Vec<String>, String)> {
+fn phone_info(s: State<'_, AppState>) -> (Vec<String>, Vec<phone::Phone>) {
     let st = s.engine.status();
     let dir = std::path::PathBuf::from(&st.config_dir);
-    let pin = if renew {
-        phone::new_pin(&dir)
-    } else {
-        phone::pin(&dir)
-    }
-    .ok_or("Couldn't save the PIN.")?;
     let port = s.engine.config().app.phone_port;
     let urls = st
         .interfaces
         .iter()
         .map(|i| format!("http://{}:{port}", i.ip))
         .collect();
-    Ok((urls, pin))
+    (urls, phone::phones(&dir))
+}
+
+/// Accept or decline a phone that asks to connect.
+#[tauri::command]
+fn phone_decide(id: String, accept: bool) {
+    phone::decide(&id, accept);
+}
+
+/// Stop allowing a phone.
+#[tauri::command]
+fn phone_forget(s: State<'_, AppState>, id: String) {
+    phone::forget(std::path::Path::new(&s.engine.status().config_dir), &id);
 }
 
 #[tauri::command]
@@ -352,6 +348,12 @@ fn emergency_release(s: State<'_, AppState>) {
 #[tauri::command]
 fn get_transfers(s: State<'_, AppState>) -> Vec<flowkvm_core::transfer::TransferView> {
     s.engine.transfer_views()
+}
+
+/// Stop a transfer.
+#[tauri::command]
+fn cancel_transfer(s: State<'_, AppState>, key: String) {
+    s.engine.cancel_transfer(&key);
 }
 
 /// Swap host and client with the connected PC.
@@ -587,7 +589,7 @@ fn native_alert(title: &str, message: &str) {
     }
 }
 
-fn show_main(app: &AppHandle) {
+pub(crate) fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -974,6 +976,7 @@ pub fn run() {
             get_permissions,
             reverse_connection,
             get_transfers,
+            cancel_transfer,
             set_stay,
             switch_to,
             wake_pc,
@@ -984,8 +987,9 @@ pub fn run() {
             apply_profile,
             current_network,
             phone_info,
+            phone_decide,
+            phone_forget,
             qr_svg,
-            test_hook,
             gamepad_info,
             setup_gamepads,
             request_permissions,

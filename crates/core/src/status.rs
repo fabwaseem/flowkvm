@@ -186,6 +186,12 @@ pub struct NetDiag {
     pub inject_queue_overflows: Counter,
     pub clipboard_sent: Counter,
     pub clipboard_received: Counter,
+    /// Two-way control: this PC's own keys and mouse events sent to the PC that shares.
+    pub two_way_keys_sent: Counter,
+    pub two_way_mouse_sent: Counter,
+    /// Two-way control: keys and mouse events from the controlled PC played here.
+    pub two_way_keys_played: Counter,
+    pub two_way_mouse_played: Counter,
 }
 
 impl Default for NetDiag {
@@ -203,6 +209,10 @@ impl Default for NetDiag {
             inject_queue_overflows: Counter::new(),
             clipboard_sent: Counter::new(),
             clipboard_received: Counter::new(),
+            two_way_keys_sent: Counter::new(),
+            two_way_mouse_sent: Counter::new(),
+            two_way_keys_played: Counter::new(),
+            two_way_mouse_played: Counter::new(),
         }
     }
 }

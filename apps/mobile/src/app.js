@@ -21,6 +21,18 @@ const prefs = Object.assign(
 const savePrefs = () => localStorage.setItem("prefs", JSON.stringify(prefs));
 const buzz = () => prefs.haptics && navigator.vibrate && navigator.vibrate(8);
 
+/* ───────────── This phone ───────────── */
+
+// Its id: made once; the PC remembers it once accepted there.
+let phoneId = localStorage.getItem("id");
+if (!phoneId || !/^[0-9a-f]{32}$/.test(phoneId)) {
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  phoneId = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  localStorage.setItem("id", phoneId);
+}
+const phoneName = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android phone" : "Phone";
+
 /* ───────────── Your PCs ───────────── */
 
 const load = () => {
@@ -63,9 +75,8 @@ function drawList() {
 
 $("add").onsubmit = async (e) => {
   e.preventDefault();
-  const pc = { name: $("name").value.trim(), addr: $("addr").value.trim(), pin: $("pin").value.trim() };
+  const pc = { name: $("name").value.trim(), addr: $("addr").value.trim() };
   if (!pc.addr) return ($("adderr").textContent = "Enter the address shown on the PC.");
-  if (!/^\d{6}$/.test(pc.pin)) return ($("adderr").textContent = "The PIN has 6 digits.");
   $("adderr").textContent = "";
   const pcs = load().filter((p) => p.addr !== pc.addr);
   pcs.push(pc);
@@ -88,7 +99,7 @@ async function openRemote(pc) {
   setState(false, "Connecting…");
   $("pcs").innerHTML = "";
   try {
-    await invoke("connect", { addr: pc.addr, pin: pc.pin });
+    await invoke("connect", { addr: pc.addr, id: phoneId, name: phoneName });
   } catch (e) {
     back();
     $("adderr").textContent = String(e);
@@ -113,6 +124,7 @@ function setState(on, text) {
 listen("remote-state", ({ payload }) => {
   if (payload.state === "connected") setState(true, "Connected");
   else if (payload.state === "connecting") setState(false, "Connecting…");
+  else if (payload.state === "waiting") setState(false, "Accept this phone on the PC");
   else setState(false, payload.detail || "Disconnected");
 });
 
