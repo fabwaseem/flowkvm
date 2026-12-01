@@ -65,6 +65,12 @@ pub enum EngineEvent {
         x: i32,
         y: i32,
     },
+    /// Show where the pointer is on this PC (Ctrl tapped on its own or the mouse shaken):
+    /// physical pixels on Windows and Linux, points on macOS.
+    FindPointer {
+        x: i32,
+        y: i32,
+    },
     /// Settings changed without the settings page (the sharing PC set a shared option):
     /// the page reloads them.
     ConfigChanged,

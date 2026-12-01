@@ -244,6 +244,7 @@ pub(crate) fn router_options(cfg: &Config) -> RouterOptions {
             .unwrap_or_else(|_| Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap()),
         jump_modifiers: crate::hotkey::parse_modifiers(&cfg.input.switch_modifiers).ok(),
         stay_hotkey: Hotkey::parse(&cfg.input.stay_hotkey).ok(),
+        find_pointer: cfg.input.find_pointer,
     }
 }
 
@@ -1647,6 +1648,22 @@ impl Inner {
                                 x: at.0,
                                 y: at.1,
                             });
+                        }
+                        continue;
+                    }
+                    RouterEvent::FindPointer { on, at } => {
+                        if on == flowkvm_state::LOCAL_OWNER {
+                            hub.emit(EngineEvent::FindPointer { x: at.0, y: at.1 });
+                        } else {
+                            let id = c
+                                .machines
+                                .lock()
+                                .entries
+                                .get(on as usize - 1)
+                                .map(|e| e.machine_id);
+                            if let Some(id) = id {
+                                c.tell(id, crate::sync::Control::FindPointer);
+                            }
                         }
                         continue;
                     }

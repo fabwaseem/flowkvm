@@ -86,6 +86,8 @@ pub struct RouterOptions {
     pub jump_modifiers: Option<Hotkey>,
     /// Turns "Stay on this PC" on and off. `None`: no hotkey.
     pub stay_hotkey: Option<Hotkey>,
+    /// Tapping Ctrl on its own, or shaking the mouse, shows where the pointer is.
+    pub find_pointer: bool,
 }
 
 /// What it takes to cross an edge onto a PC.
@@ -187,6 +189,93 @@ pub enum RouterEvent {
     /// Something is being dragged (a button is held) against an edge that leads to PC `to`:
     /// the app offers a drop zone there that sends the dragged files to it.
     DragAtEdge { to: MachineIdx, at: (i32, i32) },
+    /// Ctrl was tapped on its own or the mouse was shaken: show where the pointer is, on PC
+    /// `on` (at `at` in its coordinates when it is this PC).
+    FindPointer { on: MachineIdx, at: (i32, i32) },
+}
+
+/// Tapping Ctrl on its own or shaking the mouse asks "where is my pointer?".
+#[derive(Debug, Default)]
+struct Finder {
+    /// Ctrl went down with nothing else held, at this time.
+    ctrl_down: Option<Instant>,
+    /// Shake: the direction the mouse is going (-1, 0, 1), how far it went that way, when it
+    /// last turned, and how many quick turns in a row.
+    dir: i8,
+    run: i32,
+    turned: Option<Instant>,
+    turns: u8,
+    last_shown: Option<Instant>,
+}
+
+const CTRL_TAP: Duration = Duration::from_millis(400);
+/// A shake: this many turns, each after at least SHAKE_RUN pixels, less than SHAKE_GAP apart.
+const SHAKE_TURNS: u8 = 4;
+const SHAKE_RUN: i32 = 40;
+const SHAKE_GAP: Duration = Duration::from_millis(220);
+/// Not shown again sooner than this.
+const FIND_COOLDOWN: Duration = Duration::from_millis(900);
+
+impl Finder {
+    /// A key went down or up; true when it completes a Ctrl tap.
+    fn key(&mut self, code: KeyCode, up: bool, mods_held: bool, now: Instant) -> bool {
+        use flowkvm_protocol::keys::hid;
+        let ctrl = code == hid::LEFT_CTRL || code == hid::RIGHT_CTRL;
+        if !ctrl {
+            self.ctrl_down = None;
+            return false;
+        }
+        if !up {
+            // Held down (key repeat) keeps the first time; with other modifiers it's a shortcut.
+            if self.ctrl_down.is_none() && !mods_held {
+                self.ctrl_down = Some(now);
+            }
+            return false;
+        }
+        self.ctrl_down
+            .take()
+            .is_some_and(|t| now.duration_since(t) <= CTRL_TAP)
+    }
+
+    /// Horizontal motion; true when it completes a shake.
+    fn motion(&mut self, dx: i32, now: Instant) -> bool {
+        if dx == 0 {
+            return false;
+        }
+        let d = dx.signum() as i8;
+        if d == self.dir {
+            self.run = self.run.saturating_add(dx.abs());
+            return false;
+        }
+        let fast = self
+            .turned
+            .is_some_and(|t| now.duration_since(t) <= SHAKE_GAP);
+        if self.run >= SHAKE_RUN && (fast || self.turns == 0) {
+            self.turns += 1;
+        } else {
+            self.turns = 0;
+        }
+        self.dir = d;
+        self.run = dx.abs();
+        self.turned = Some(now);
+        if self.turns >= SHAKE_TURNS {
+            self.turns = 0;
+            return true;
+        }
+        false
+    }
+
+    /// Show it now, unless it was just shown.
+    fn show(&mut self, now: Instant) -> bool {
+        if self
+            .last_shown
+            .is_some_and(|t| now.duration_since(t) < FIND_COOLDOWN)
+        {
+            return false;
+        }
+        self.last_shown = Some(now);
+        true
+    }
 }
 
 /// Counters shared with the engine/UI.
@@ -250,6 +339,7 @@ pub struct Router<IO: RouterIo> {
     swallowed: Option<KeyCode>,
     /// DragAtEdge was sent for the button press in progress.
     drag_told: bool,
+    finder: Finder,
     shared: Arc<RouterShared>,
     events: Option<mpsc::UnboundedSender<RouterEvent>>,
 }
@@ -285,6 +375,7 @@ impl<IO: RouterIo> Router<IO> {
             frac: (0.0, 0.0),
             swallowed: None,
             drag_told: false,
+            finder: Finder::default(),
             shared,
             events,
         }
@@ -532,6 +623,7 @@ impl<IO: RouterIo> Router<IO> {
         let r = match ev {
             RawMouse::Move { x, y } => self.on_move(x, y, now),
             RawMouse::Button { button, down, .. } => {
+                self.finder.ctrl_down = None;
                 let b = MouseButtonEvent { button, down };
                 let to = self.ownership.route_button(&b, self.owner);
                 if to == LOCAL_OWNER {
@@ -544,6 +636,7 @@ impl<IO: RouterIo> Router<IO> {
                 }
             }
             RawMouse::Wheel { axis, delta, .. } => {
+                self.finder.ctrl_down = None; // Ctrl + wheel is zooming, not a tap
                 if self.owner == LOCAL_OWNER {
                     false
                 } else {
@@ -574,7 +667,32 @@ impl<IO: RouterIo> Router<IO> {
         r
     }
 
+    /// Show where the pointer is: here, or on the PC that has it.
+    fn find_pointer(&mut self, now: Instant) {
+        if !self.finder.show(now) {
+            return;
+        }
+        let at = if self.owner == LOCAL_OWNER {
+            self.last_local
+        } else {
+            self.remote_pos
+        };
+        if let Some(tx) = &self.events {
+            let _ = tx.send(RouterEvent::FindPointer { on: self.owner, at });
+        }
+    }
+
     fn on_move(&mut self, x: i32, y: i32, now: Instant) -> bool {
+        if self.opts.find_pointer && !self.ownership.any_button_held() {
+            let dx = if self.owner == LOCAL_OWNER {
+                x - self.last_local.0
+            } else {
+                x - self.park.0
+            };
+            if self.finder.motion(dx, now) {
+                self.find_pointer(now);
+            }
+        }
         let button_lock = self.opts.lock_while_button_held && self.ownership.any_button_held();
         if self.owner == LOCAL_OWNER {
             let prev = self.last_local;
@@ -719,6 +837,12 @@ impl<IO: RouterIo> Router<IO> {
     pub fn on_key(&mut self, code: KeyCode, up: bool) -> bool {
         let now = self.io.now();
         self.check_owner_alive();
+        if self.opts.find_pointer {
+            let others = self.mods.any_held();
+            if self.finder.key(code, up, others, now) {
+                self.find_pointer(now);
+            }
+        }
         self.mods.update(code, !up);
         if !up && self.mods.matches(&self.opts.hotkey, code) {
             self.emergency();
