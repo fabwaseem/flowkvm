@@ -282,6 +282,7 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         >
           <Toggle disabled={controlled} checked={cfg.input.keep_awake_together} onChange={(v) => update((c) => (c.input.keep_awake_together = v))} label="Keep awake together" />
         </SettingsCard>
+        {os === "windows" && <SecureDesktopCard push={push} />}
         <SettingsCard icon={LockIcon} title="Sleep and shut down with the other PCs" description="Other PCs may put this one to sleep, restart or shut it down (All PCs in the tray and on Devices)" keywords="power sleep restart shutdown shut down all">
           <Toggle checked={cfg.input.accept_power_actions} onChange={(v) => update((c) => (c.input.accept_power_actions = v))} label="Sleep and shut down with the other PCs" />
         </SettingsCard>
@@ -791,5 +792,43 @@ function UpdateGlyph() {
       <path d="M20 11a8 8 0 1 0-2.34 5.66" />
       <path d="M20 4v7h-7" />
     </svg>
+  );
+}
+
+/** Windows: a SYSTEM helper so the other PC's mouse and keyboard work on UAC prompts and the
+ * sign-in screen here (they are on a separate desktop that ordinary programs can't reach). */
+function SecureDesktopCard({ push }: { push: Push }) {
+  const [state, setState] = useState<[boolean, boolean] | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.secureDesktopStatus().then(setState).catch(() => {});
+  }, []);
+  const set = (on: boolean) => {
+    setBusy(true);
+    api
+      .setSecureDesktop(on)
+      .then((s) => {
+        setState(s);
+        push("success", on ? "UAC prompts and the sign-in screen can now be used from the other PCs." : "Removed.");
+      })
+      .catch((e) => push("error", errorText(e)))
+      .finally(() => setBusy(false));
+  };
+  const on = !!state?.[0];
+  return (
+    <SettingsCard
+      icon={Shield01Icon}
+      title="UAC prompts and the sign-in screen"
+      description={
+        on
+          ? state?.[1]
+            ? "On: the other PCs' mouse and keyboard work on UAC prompts and the lock screen here."
+            : "Set up, but its service isn't running. Turn it off and on again."
+          : "Windows puts these on a separate screen other PCs can't reach. A helper service (needs administrator, once) makes them work. Other programs you run could then also answer UAC prompts, so turn it on only if you need it."
+      }
+      keywords="uac admin administrator elevation prompt lock sign in login secure desktop winlogon"
+    >
+      {busy ? <ProgressRing /> : <Toggle checked={on} onChange={set} label="UAC prompts and the sign-in screen" />}
+    </SettingsCard>
   );
 }

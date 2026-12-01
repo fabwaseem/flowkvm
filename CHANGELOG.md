@@ -7,6 +7,10 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **UAC prompts and the sign-in screen on a Windows PC you control** (Settings, off by
+  default): Windows shows these on a separate desktop that ordinary programs can't reach, so the
+  pointer seemed stuck there. Turning this on installs a small helper service (one
+  administrator prompt) that plays the other PC's mouse and keyboard there.
 - **Phone remote:** a **More** panel with presentation controls (back, next, start, black
   screen, end) and a laser pointer you hold, an **air mouse** (hold and tilt the phone; in the
   app), the **clipboard** both ways, and **sending photos and files** to the PC. A **number
