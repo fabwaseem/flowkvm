@@ -22,6 +22,10 @@ pub enum Control {
     LockScreen,
     /// Someone is using this PC: the peer turns its screen on.
     KeepAwake,
+    /// What this PC can do changed (a driver was installed): tell the peer again.
+    PeerInfo(flowkvm_protocol::PeerInfo),
+    /// An option that works across PCs changed here (see [`crate::config::SHARED_SETTINGS`]).
+    Setting(String, bool),
     /// A game controller's state, for the PC that has the pointer.
     Gamepad(flowkvm_protocol::GamepadState),
     /// Two-way control: the host's screens and where the client's are (host → client).

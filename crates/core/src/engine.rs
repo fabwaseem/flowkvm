@@ -549,6 +549,24 @@ impl Engine {
         self.inner.reverse_connection()
     }
 
+    /// Whether controllers from other PCs can be played here.
+    pub fn gamepads_ready(&self) -> bool {
+        self.inner.platform.gamepads_available()
+    }
+
+    /// Install what playing controllers needs (blocking; may ask for permission), then
+    /// reconnect so the other PC learns this one can play them now.
+    pub fn setup_gamepads(&self) -> Result<(), String> {
+        self.inner.platform.setup_gamepads()?;
+        let mut info = crate::host::local_peer_info(&*self.inner.platform, false);
+        if self.inner.cfg.read().input.two_way {
+            info.caps |= flowkvm_protocol::caps::TWO_WAY;
+        }
+        self.inner
+            .send_to_peers(crate::sync::Control::PeerInfo(info));
+        Ok(())
+    }
+
     pub fn reconnect(&self) {
         if let Some(Service::Client { ctx, .. }) = &*self.inner.service.lock() {
             ctx.paused.store(false, Relaxed);
@@ -1465,6 +1483,11 @@ impl Inner {
         let task = self.rt.spawn(async move {
             loop {
                 match rx.recv().await {
+                    Ok(EngineEvent::PeerSetting { name, on, peer }) => {
+                        let Some(i) = weak.upgrade() else { break };
+                        // May restart the service, which waits for its tasks: not on the runtime.
+                        std::thread::spawn(move || i.apply_peer_setting(&name, on, &peer));
+                    }
                     Ok(EngineEvent::SwapRequested { machine_id }) => {
                         let Some(i) = weak.upgrade() else { break };
                         if let Some(id) = flowkvm_security::unhex::<16>(&machine_id) {
@@ -1667,6 +1690,60 @@ impl Inner {
     }
 
     fn update_config(self: &Arc<Self>, new: Config) -> Result<(), String> {
+        let new = self.policy.apply(&new);
+        let old = self.cfg.read().clone();
+        // Options that work across PCs: changed here, changed on the connected PCs too.
+        let changed: Vec<(&str, bool)> = if new.app.sync_shared_settings {
+            crate::config::SHARED_SETTINGS
+                .iter()
+                .filter_map(|(name, _)| {
+                    let v = new.shared_setting(name)?;
+                    (old.shared_setting(name) != Some(v)).then_some((*name, v))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for (name, on) in &changed {
+            self.send_to_peers(crate::sync::Control::Setting(name.to_string(), *on));
+        }
+        if changed.iter().any(|(n, _)| *n == "two_way") {
+            // That one restarts the connection: let the message go out first.
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        self.apply_config(new)
+    }
+
+    /// A connected PC changed an option that works across PCs: match it here (unless this PC
+    /// doesn't keep them in step, or the setting is managed).
+    fn apply_peer_setting(self: &Arc<Self>, name: &str, on: bool, peer: &str) {
+        let mut c = self.cfg.read().clone();
+        if !c.app.sync_shared_settings || c.shared_setting(name) == Some(on) {
+            return;
+        }
+        if !c.set_shared_setting(name, on) {
+            return;
+        }
+        let label = crate::config::SHARED_SETTINGS
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, l)| *l)
+            .unwrap_or(name);
+        match self.apply_config(c) {
+            Ok(()) if self.cfg.read().shared_setting(name) == Some(on) => {
+                self.hub.emit(EngineEvent::Notice {
+                    message: format!(
+                        "\u{201c}{label}\u{201d} turned {} here too, to match {peer}.",
+                        if on { "on" } else { "off" }
+                    ),
+                })
+            }
+            Ok(()) => {} // managed by the organization: unchanged
+            Err(e) => tracing::warn!(error = %e, name, "couldn't match a shared setting"),
+        }
+    }
+
+    fn apply_config(self: &Arc<Self>, new: Config) -> Result<(), String> {
         // Managed settings always win.
         let new = self.policy.apply(&new);
         new.validate()?;

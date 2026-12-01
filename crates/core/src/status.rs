@@ -65,6 +65,12 @@ pub enum EngineEvent {
         x: i32,
         y: i32,
     },
+    /// A connected PC changed an option that works across PCs (handled by the engine).
+    PeerSetting {
+        name: String,
+        on: bool,
+        peer: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]

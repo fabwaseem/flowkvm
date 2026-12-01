@@ -19,3 +19,8 @@ libc = "0.2"
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 png = "0.18"
 objc2 = "0.6"
+# Controllers plugged into this Mac (shared with other PCs).
+objc2-game-controller = { version = "0.3", default-features = false, features = ["std", "GCController", "GCExtendedGamepad", "GCPhysicalInputProfile", "GCControllerElement", "GCControllerButtonInput", "GCControllerAxisInput", "GCControllerDirectionPad"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray"] }
+# Sound that follows the pointer (Core Audio).
+cpal = "0.15"

@@ -310,6 +310,9 @@ pub struct AppConfig {
     /// Serve the phone remote (touchpad and keyboard in a phone's browser) on the network.
     pub phone_remote: bool,
     pub phone_port: u16,
+    /// Options that work across PCs (both keyboards both ways, lock together…) are kept the
+    /// same on connected PCs: changing one here changes it there, and the other way round.
+    pub sync_shared_settings: bool,
 }
 
 impl Default for AppConfig {
@@ -325,6 +328,7 @@ impl Default for AppConfig {
             language: String::new(),
             phone_remote: false,
             phone_port: 47812,
+            sync_shared_settings: true,
         }
     }
 }
@@ -723,5 +727,46 @@ allow_new_pairings = false
         );
         assert!(Policy::from_path(&dir.join("none.toml")).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Options that only make sense when connected PCs agree, with their names in Settings; kept
+/// the same on all of them when `app.sync_shared_settings` is on.
+pub const SHARED_SETTINGS: [(&str, &str); 6] = [
+    ("two_way", "Both keyboards and mice work both ways"),
+    ("follow_touch", "Use whichever keyboard and mouse you touch"),
+    ("audio_follows_pointer", "Sound follows the pointer"),
+    ("lock_together", "Lock together"),
+    ("keep_awake_together", "Keep awake together"),
+    ("rich_text", "Keep text formatting"),
+];
+
+impl Config {
+    /// A shared option's value (see [`SHARED_SETTINGS`]).
+    pub fn shared_setting(&self, name: &str) -> Option<bool> {
+        Some(match name {
+            "two_way" => self.input.two_way,
+            "follow_touch" => self.input.follow_touch,
+            "audio_follows_pointer" => self.input.audio_follows_pointer,
+            "lock_together" => self.input.lock_together,
+            "keep_awake_together" => self.input.keep_awake_together,
+            "rich_text" => self.clipboard.rich_text,
+            _ => return None,
+        })
+    }
+
+    /// Set a shared option; false for an unknown name.
+    pub fn set_shared_setting(&mut self, name: &str, on: bool) -> bool {
+        let slot = match name {
+            "two_way" => &mut self.input.two_way,
+            "follow_touch" => &mut self.input.follow_touch,
+            "audio_follows_pointer" => &mut self.input.audio_follows_pointer,
+            "lock_together" => &mut self.input.lock_together,
+            "keep_awake_together" => &mut self.input.keep_awake_together,
+            "rich_text" => &mut self.clipboard.rich_text,
+            _ => return false,
+        };
+        *slot = on;
+        true
     }
 }
