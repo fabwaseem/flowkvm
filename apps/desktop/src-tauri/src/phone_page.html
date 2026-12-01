@@ -123,10 +123,13 @@
         padding: 24px;
         text-align: center;
       }
+      /* The hidden attribute must win over display: flex above. */
+      #login[hidden] {
+        display: none;
+      }
       #login input {
-        font-size: 28px;
-        letter-spacing: 8px;
-        width: 220px;
+        font-size: 20px;
+        width: 240px;
         text-align: center;
         padding: 10px;
         border-radius: 10px;

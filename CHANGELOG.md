@@ -6,6 +6,20 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-01
+
+### Fixed
+- **Phone remote in the browser:** after the phone was accepted, the connect panel stayed on
+  top of the touchpad (the phone was connected underneath). Tested end to end: connect, Accept
+  on the PC, touchpad moves the pointer.
+- **FlowKVM Remote app:** on Android 16 and later the app couldn't reach the PC; it now asks
+  for "Nearby devices / local network" access when it opens.
+- **Mac permissions shown as missing after an update** although they are on in System
+  Settings: macOS ties them to the app's signature, which changes with every update of an
+  unsigned build. After an update FlowKVM now clears its stale entries and asks again, and
+  **Fix permissions** under "Finish setting up this PC" does the same by hand. (Without the
+  permissions the Mac also couldn't be controlled, so the pointer didn't reach it.)
+
 ## [0.8.3] - 2026-12-01
 
 ### Added

@@ -80,6 +80,42 @@ pub fn request() {
     flowkvm_input_macos::request_permissions();
 }
 
+/// macOS ties these permissions to the app's exact signature. Builds that aren't signed with
+/// a fixed certificate get a new signature with every update: System Settings still shows
+/// FlowKVM as allowed, but that entry no longer matches the new app, and switching it off and
+/// on doesn't help. Clearing FlowKVM's entries and asking again fixes it.
+pub fn reset() {
+    #[cfg(target_os = "macos")]
+    {
+        const BUNDLE_ID: &str = "dev.flowkvm.desktop";
+        for service in ["Accessibility", "ListenEvent", "PostEvent"] {
+            let _ = std::process::Command::new("tccutil")
+                .args(["reset", service, BUNDLE_ID])
+                .status();
+        }
+        flowkvm_input_macos::request_permissions();
+    }
+}
+
+/// After an update on a Mac whose permissions now show as missing, clear the stale entries
+/// once so macOS asks again (see [`reset`]). `dir` holds the version that last ran.
+pub fn after_update(dir: &std::path::Path, version: &str) {
+    let marker = dir.join("last-version");
+    let last = std::fs::read_to_string(&marker).unwrap_or_default();
+    let _ = std::fs::write(&marker, version);
+    if last.trim().is_empty() || last.trim() == version {
+        return;
+    }
+    if status().iter().any(|p| !p.granted && p.action.is_some()) {
+        tracing::info!(
+            from = last.trim(),
+            to = version,
+            "updated with permissions missing: asking again"
+        );
+        reset();
+    }
+}
+
 /// Open the settings page for a permission. Returns false if there is none.
 pub fn open_settings(id: &str) -> bool {
     #[cfg(target_os = "macos")]

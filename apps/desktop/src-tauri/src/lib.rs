@@ -224,6 +224,12 @@ fn request_permissions() {
     flowkvm_core::permissions::request();
 }
 
+/// Clear this app's stale privacy entries (macOS) and ask again.
+#[tauri::command]
+fn reset_permissions() {
+    flowkvm_core::permissions::reset();
+}
+
 #[tauri::command]
 fn open_permission_settings(id: String) -> bool {
     flowkvm_core::permissions::open_settings(&id)
@@ -865,6 +871,12 @@ pub fn run() {
                 mica,
             });
             send_to::sync(app.state::<AppState>().engine.config().app.send_to_menu);
+            {
+                let st = app.state::<AppState>().engine.status();
+                let dir = std::path::PathBuf::from(st.config_dir);
+                let version = app.package_info().version.to_string();
+                std::thread::spawn(move || flowkvm_core::permissions::after_update(&dir, &version));
+            }
             phone::sync(app.handle());
             // Started with a command line action and no window wanted (e.g. --send).
             let args: Vec<String> = std::env::args().collect();
@@ -993,6 +1005,7 @@ pub fn run() {
             gamepad_info,
             setup_gamepads,
             request_permissions,
+            reset_permissions,
             open_permission_settings,
         ])
         .build(tauri::generate_context!())

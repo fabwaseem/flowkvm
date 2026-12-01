@@ -52,6 +52,22 @@ export function PermissionsCard() {
             )}
           </SettingsCard>
         ))}
+        {missing.some((i) => i.action) && (
+          <SettingsCard
+            icon={ShieldAlertIcon}
+            title="Already turned on, but still shown here?"
+            description="After an update, macOS can keep showing FlowKVM as allowed while no longer trusting the new version. Fix clears FlowKVM's old entries and asks again; then turn FlowKVM on in the windows that open and restart FlowKVM."
+          >
+            <Button
+              onClick={async () => {
+                await api.resetPermissions();
+                await api.openPermissionSettings("accessibility");
+              }}
+            >
+              Fix permissions
+            </Button>
+          </SettingsCard>
+        )}
       </Stack>
     </div>
   );
