@@ -546,7 +546,7 @@ async fn big_sent_file_arrives_past_the_clipboard_limit() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// Options that work across PCs reach the other PC (which matches them), and a keep-awake
+/// Options that work across PCs reach the controlled PC (which follows them), and a keep-awake
 /// request lights the other PC's screen.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shared_settings_and_keep_awake_reach_the_other_pc() {
@@ -566,10 +566,13 @@ async fn shared_settings_and_keep_awake_reach_the_other_pc() {
         .broadcast(Control::Setting("lock_together".into(), true));
     let got = tokio::time::timeout(T, async {
         loop {
+            // (The host also sends all its shared options when a PC connects.)
             if let Ok(crate::status::EngineEvent::PeerSetting { name, on, .. }) =
                 events.recv().await
             {
-                return (name, on);
+                if name == "lock_together" && on {
+                    return (name, on);
+                }
             }
         }
     })

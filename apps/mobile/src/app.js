@@ -1,10 +1,27 @@
 // FlowKVM Remote. The connection itself lives in Rust (see src-tauri/src/lib.rs); this page
 // keeps the list of PCs, draws the remote and turns touches into the PC remote's messages.
-const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
+const tauri = window.__TAURI__;
+const invoke = tauri ? tauri.core.invoke : async () => {};
+const listen = tauri ? tauri.event.listen : async () => {};
 const $ = (id) => document.getElementById(id);
+const icon = (name) => `<svg><use href="#i-${name}"/></svg>`;
 
-/* ───────────── Your PCs (kept on the phone) ───────────── */
+/* ───────────── Preferences (kept on the phone) ───────────── */
+
+const prefs = Object.assign(
+  { speed: 2.2, scroll: 4, natural: false, haptics: true },
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem("prefs") || "{}");
+    } catch {
+      return {};
+    }
+  })(),
+);
+const savePrefs = () => localStorage.setItem("prefs", JSON.stringify(prefs));
+const buzz = () => prefs.haptics && navigator.vibrate && navigator.vibrate(8);
+
+/* ───────────── Your PCs ───────────── */
 
 const load = () => {
   try {
@@ -18,25 +35,28 @@ const save = (pcs) => localStorage.setItem("pcs", JSON.stringify(pcs));
 function drawList() {
   const box = $("saved");
   box.innerHTML = "";
-  for (const [i, pc] of load().entries()) {
+  const pcs = load();
+  $("empty").hidden = pcs.length > 0;
+  for (const [i, pc] of pcs.entries()) {
     const row = document.createElement("div");
-    row.className = "pc card";
-    const open = document.createElement("button");
-    open.className = "open";
-    open.textContent = pc.name || pc.addr;
-    const small = document.createElement("small");
-    small.textContent = pc.addr;
-    open.append(small);
-    open.onclick = () => openRemote(pc);
-    const del = document.createElement("button");
-    del.textContent = "Remove";
-    del.onclick = () => {
-      const pcs = load();
-      pcs.splice(i, 1);
-      save(pcs);
+    row.className = "card pc";
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+    row.innerHTML = `<span class="ic">${icon("monitor")}</span>
+      <span class="meta"><b></b><small></small></span>
+      <button class="del" aria-label="Remove">${icon("trash")}</button>
+      <span class="go">${icon("chevron")}</span>`;
+    row.querySelector("b").textContent = pc.name || "PC";
+    row.querySelector("small").textContent = pc.addr;
+    row.onclick = () => openRemote(pc);
+    row.querySelector(".del").onclick = (e) => {
+      e.stopPropagation();
+      if (!confirm(`Remove ${pc.name || pc.addr}?`)) return;
+      const list = load();
+      list.splice(i, 1);
+      save(list);
       drawList();
     };
-    row.append(open, del);
     box.append(row);
   }
 }
@@ -64,8 +84,8 @@ async function openRemote(pc) {
   current = pc;
   $("list").hidden = true;
   $("remote").hidden = false;
-  $("statetext").textContent = "Connecting…";
-  $("owner").textContent = "";
+  $("title").textContent = pc.name || pc.addr;
+  setState(false, "Connecting…");
   $("pcs").innerHTML = "";
   try {
     await invoke("connect", { addr: pc.addr, pin: pc.pin });
@@ -78,48 +98,49 @@ async function openRemote(pc) {
 function back() {
   invoke("disconnect").catch(() => {});
   current = null;
+  $("keys").hidden = true;
+  $("keysbtn").classList.remove("on");
   $("remote").hidden = true;
   $("list").hidden = false;
 }
 $("back").onclick = back;
 
-listen("remote-state", ({ payload }) => {
-  const on = payload.state === "connected";
+function setState(on, text) {
   $("state").classList.toggle("off", !on);
-  $("statetext").textContent =
-    payload.state === "connected"
-      ? current?.name || "Connected"
-      : payload.state === "connecting"
-        ? "Connecting…"
-        : payload.detail || "Disconnected";
+  $("statetext").textContent = text;
+}
+
+listen("remote-state", ({ payload }) => {
+  if (payload.state === "connected") setState(true, "Connected");
+  else if (payload.state === "connecting") setState(false, "Connecting…");
+  else setState(false, payload.detail || "Disconnected");
 });
 
 listen("remote-status", ({ payload: s }) => {
-  $("owner").innerHTML = "";
-  const b = document.createElement("b");
-  b.textContent = s.pointer_on;
-  $("owner").append("Pointer on ", b);
-  const pcs = $("pcs");
-  pcs.innerHTML = "";
-  if (s.pcs && s.pcs.length > 1)
-    for (const p of s.pcs) {
-      const x = document.createElement("button");
-      x.textContent = p.name;
-      if (p.name === s.pointer_on) x.className = "on";
-      x.onclick = () => send({ t: "sw", id: p.id });
-      pcs.append(x);
-    }
+  const box = $("pcs");
+  box.innerHTML = "";
+  if (s.pointer_on) setState(true, `Pointer on ${s.pointer_on}`);
+  if (!s.pcs || s.pcs.length < 2) return;
+  for (const p of s.pcs) {
+    const b = document.createElement("button");
+    b.className = "chip" + (p.name === s.pointer_on ? " on" : "");
+    b.innerHTML = icon("monitor") + "<span></span>";
+    b.querySelector("span").textContent = p.name;
+    b.onclick = () => (buzz(), send({ t: "sw", id: p.id }));
+    box.append(b);
+  }
 });
 
-/* Touchpad: one finger moves, a tap clicks, two fingers scroll (a two-finger tap right-clicks). */
+/* Touchpad: one finger moves, a tap clicks (two fingers: right click), two fingers scroll;
+   the strip on the right edge scrolls with one finger. */
 const pad = $("pad");
 let last = null,
   touchStart = 0,
   moved = 0,
   fingers = 0,
+  onStrip = false,
   acc = { x: 0, y: 0 },
   pending = null;
-const SPEED = 2.2;
 const flush = () => {
   pending = null;
   const x = Math.trunc(acc.x),
@@ -130,8 +151,22 @@ const flush = () => {
     send({ t: "m", x, y });
   }
 };
+const scroll = (dx, dy) => {
+  const k = prefs.scroll * (prefs.natural ? 1 : -1);
+  send({ t: "w", y: Math.round(dy * k), x: Math.round(-dx * k) });
+};
+const ripple = (x, y) => {
+  const r = document.createElement("span");
+  const box = pad.getBoundingClientRect();
+  r.className = "ripple";
+  r.style.left = `${x - box.left}px`;
+  r.style.top = `${y - box.top}px`;
+  pad.append(r);
+  setTimeout(() => r.remove(), 400);
+};
 pad.addEventListener("touchstart", (e) => {
   e.preventDefault();
+  pad.classList.add("touching");
   fingers = Math.max(fingers, e.touches.length);
   const t = e.touches[0];
   last = { x: t.clientX, y: t.clientY };
@@ -139,6 +174,8 @@ pad.addEventListener("touchstart", (e) => {
     touchStart = Date.now();
     moved = 0;
     fingers = 1;
+    const box = pad.getBoundingClientRect();
+    onStrip = t.clientX > box.right - 36;
   }
 });
 pad.addEventListener("touchmove", (e) => {
@@ -148,37 +185,58 @@ pad.addEventListener("touchmove", (e) => {
     dy = t.clientY - last.y;
   last = { x: t.clientX, y: t.clientY };
   moved += Math.abs(dx) + Math.abs(dy);
-  if (e.touches.length >= 2) {
-    send({ t: "w", y: Math.round(-dy * 4), x: Math.round(dx * 4) });
-    return;
-  }
+  if (e.touches.length >= 2 || onStrip) return scroll(dx, dy);
   const v = Math.min(3, 1 + Math.hypot(dx, dy) / 12); // faster swipes go further
-  acc.x += dx * SPEED * v;
-  acc.y += dy * SPEED * v;
+  acc.x += dx * prefs.speed * v;
+  acc.y += dy * prefs.speed * v;
   if (!pending) pending = requestAnimationFrame(flush);
 });
 pad.addEventListener("touchend", (e) => {
   e.preventDefault();
   if (e.touches.length) return;
-  if (Date.now() - touchStart < 250 && moved < 10) {
+  pad.classList.remove("touching");
+  if (Date.now() - touchStart < 250 && moved < 10 && !onStrip) {
     const b = fingers >= 2 ? 2 : 1;
     send({ t: "b", b, d: true });
     send({ t: "b", b, d: false });
+    ripple(last.x, last.y);
+    buzz();
   }
   fingers = 0;
 });
+
+/* Click buttons: held for dragging. */
 const hold = (id, b) => {
   const el = $(id);
-  el.addEventListener("touchstart", (e) => (e.preventDefault(), send({ t: "b", b, d: true })));
-  el.addEventListener("touchend", (e) => (e.preventDefault(), send({ t: "b", b, d: false })));
+  el.addEventListener("touchstart", (e) => {
+    e.preventDefault();
+    el.classList.add("held");
+    buzz();
+    send({ t: "b", b, d: true });
+  });
+  el.addEventListener("touchend", (e) => {
+    e.preventDefault();
+    el.classList.remove("held");
+    send({ t: "b", b, d: false });
+  });
 };
 hold("left", 1);
 hold("right", 2);
-document.querySelectorAll("[data-k]").forEach((el) => (el.onclick = () => send({ t: "s", k: el.dataset.k })));
 
-/* Keyboard: typed characters go as keys; the hidden field stays empty. */
+/* Keys and shortcuts. */
+document.querySelectorAll("[data-k]").forEach((el) => (el.onclick = () => (buzz(), send({ t: "s", k: el.dataset.k }))));
+document.querySelectorAll("[data-x]").forEach((el) => (el.onclick = () => (buzz(), send({ t: "x", c: el.dataset.x }))));
+$("keysbtn").onclick = () => {
+  const show = $("keys").hidden;
+  $("keys").hidden = !show;
+  $("keysbtn").classList.toggle("on", show);
+};
+
+/* Typing: characters go as keys; the hidden field stays empty. */
 const kb = $("kb");
 $("kbtn").onclick = () => kb.focus();
+kb.addEventListener("focus", () => $("kbtn").classList.add("on"));
+kb.addEventListener("blur", () => $("kbtn").classList.remove("on"));
 kb.addEventListener("input", () => {
   if (kb.value) send({ t: "k", c: kb.value });
   kb.value = "";
@@ -189,5 +247,25 @@ kb.addEventListener("keydown", (e) => {
     send({ t: "s", k: e.key });
   }
 });
+
+/* Remote settings. */
+const sheet = $("sheet");
+$("settingsbtn").onclick = () => {
+  $("speed").value = prefs.speed;
+  $("sspeed").value = prefs.scroll;
+  $("natural").checked = prefs.natural;
+  $("haptics").checked = prefs.haptics;
+  sheet.hidden = false;
+};
+const closeSheet = () => {
+  prefs.speed = Number($("speed").value);
+  prefs.scroll = Number($("sspeed").value);
+  prefs.natural = $("natural").checked;
+  prefs.haptics = $("haptics").checked;
+  savePrefs();
+  sheet.hidden = true;
+};
+$("sheetclose").onclick = closeSheet;
+sheet.onclick = (e) => e.target === sheet && closeSheet();
 
 drawList();
