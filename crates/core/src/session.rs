@@ -51,6 +51,8 @@ pub struct PairingWindow {
     pub expires: Instant,
     /// One-click invites: only this client certificate may pair.
     pub expect_peer: Option<flowkvm_security::Fingerprint>,
+    /// Kept open for a pre-paired fleet (not shown on screen).
+    pub fleet: bool,
 }
 
 impl PairingWindow {
@@ -62,6 +64,7 @@ impl PairingWindow {
             display,
             expires: Instant::now() + ttl,
             expect_peer: None,
+            fleet: false,
         }
     }
 
@@ -73,6 +76,7 @@ impl PairingWindow {
             normalized,
             expires: Instant::now() + ttl,
             expect_peer: Some(peer),
+            fleet: false,
         }
     }
     pub fn is_valid(&self) -> bool {

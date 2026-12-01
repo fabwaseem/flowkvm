@@ -37,6 +37,8 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 pub const PAIRING_TTL: Duration = Duration::from_secs(120);
+/// How often the fleet keeper looks (and so at most one fleet pairing attempt per tick).
+const FLEET_TICK: Duration = Duration::from_secs(5);
 
 pub struct EngineOptions {
     pub home: PathBuf,
@@ -159,6 +161,8 @@ pub struct StatusSnapshot {
     pub disconnected_peers: Vec<String>,
     /// "Stay on this PC" is on: edges don't switch PCs.
     pub stay: bool,
+    /// "Type on all PCs" is on.
+    pub broadcast: bool,
     /// A full-screen app keeps the pointer on this PC right now.
     pub auto_stay: bool,
     /// PCs in PC-switch hotkey order (1, 2, ...): hex ids, "" for this PC. Host only.
@@ -244,6 +248,7 @@ pub(crate) fn router_options(cfg: &Config) -> RouterOptions {
             .unwrap_or_else(|_| Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap()),
         jump_modifiers: crate::hotkey::parse_modifiers(&cfg.input.switch_modifiers).ok(),
         stay_hotkey: Hotkey::parse(&cfg.input.stay_hotkey).ok(),
+        broadcast_hotkey: Hotkey::parse(&cfg.input.broadcast_hotkey).ok(),
         find_pointer: cfg.input.find_pointer,
         hot_corners: [
             &cfg.input.hot_corners.top_left,
@@ -502,6 +507,24 @@ impl Engine {
     }
 
     /// "Stay on this PC": edges stop switching PCs (hotkeys and the switcher still work).
+    /// "Type on all PCs": every key typed here is typed on every connected PC too (only on the
+    /// PC that shares its keyboard).
+    pub fn set_broadcast(&self, on: bool) -> Result<(), String> {
+        match &*self.inner.service.lock() {
+            Some(Service::Host { ctx, .. }) => ctx.router.send(RouterCommand::SetBroadcast(on)),
+            _ => return Err("Only the PC that shares its keyboard can type on all PCs.".into()),
+        }
+        self.inner.hub.emit(EngineEvent::Notice {
+            message: if on {
+                "Typing on all PCs".into()
+            } else {
+                "Typing on one PC again".into()
+            },
+        });
+        self.inner.hub.emit(EngineEvent::Status);
+        Ok(())
+    }
+
     pub fn set_stay(&self, on: bool) {
         self.inner.router_shared.stay.store(on, Relaxed);
         self.inner.hub.emit(EngineEvent::Status);
@@ -812,7 +835,7 @@ impl Engine {
                     .pairing
                     .lock()
                     .clone()
-                    .filter(|w| w.is_valid())
+                    .filter(|w| w.is_valid() && !w.fleet)
                     .map(|w| PairingView {
                         code: w.display,
                         expires_in_secs: w
@@ -879,6 +902,7 @@ impl Engine {
                 .collect(),
             managed: i.policy.locked(),
             stay: i.router_shared.stay.load(Relaxed),
+            broadcast: i.router_shared.broadcast.load(Relaxed),
             auto_stay: i.router_shared.auto_stay.load(Relaxed),
             switch_order,
             wakeable: i
@@ -999,6 +1023,63 @@ Uptime: {} s
 
     /// Input from the phone remote: goes to the PC that has the pointer (this one, or the PC
     /// this one controls right now).
+    /// Show where the pointer is now, on whichever PC has it (the phone's laser pointer).
+    pub fn find_pointer(&self) {
+        match &*self.inner.service.lock() {
+            Some(Service::Host { ctx, .. }) => ctx.router.send(RouterCommand::FindPointer),
+            Some(Service::Client { ctx, .. }) => {
+                if let Some(c) = ctx.capture.lock().as_ref() {
+                    c.sink.send(RouterCommand::FindPointer);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Text copied lately on any PC, newest first: (text, the PC it was copied on, seconds ago).
+    pub fn clipboard_history(&self) -> Vec<(String, String, u64)> {
+        self.inner
+            .hub
+            .clip_history
+            .lock()
+            .iter()
+            .map(|e| (e.text.clone(), e.from.clone(), e.at.elapsed().as_secs()))
+            .collect()
+    }
+
+    /// Put an entry of the clipboard history back on the clipboard (and so on the other PCs).
+    pub fn copy_from_history(&self, i: usize) -> bool {
+        let text = self
+            .inner
+            .hub
+            .clip_history
+            .lock()
+            .get(i)
+            .map(|e| e.text.clone());
+        match text {
+            Some(t) => {
+                self.inner.platform.clipboard_write(t);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Forget the clipboard history.
+    pub fn clear_clipboard_history(&self) {
+        self.inner.hub.clip_history.lock().clear();
+    }
+
+    /// The text on this PC's clipboard (it is shared with the other PCs as usual).
+    pub fn clipboard_text(&self) -> Option<String> {
+        self.inner.platform.clipboard_read(1 << 20)
+    }
+
+    /// Put text on this PC's clipboard (it is shared with the other PCs as usual).
+    pub fn set_clipboard_text(&self, text: String) {
+        self.inner.platform.clipboard_write(text);
+    }
+
     /// Sleep, restart or shut down every connected PC, then this one.
     pub fn power_all(&self, action: flowkvm_protocol::PowerAction) {
         tracing::info!(?action, "power action for all PCs");
@@ -1724,6 +1805,17 @@ impl Inner {
                         }
                         continue;
                     }
+                    RouterEvent::BroadcastChanged(on) => {
+                        hub.emit(EngineEvent::Notice {
+                            message: if on {
+                                "Typing on all PCs".into()
+                            } else {
+                                "Typing on one PC again".into()
+                            },
+                        });
+                        hub.emit(EngineEvent::Status);
+                        continue;
+                    }
                     RouterEvent::StayChanged(on) => {
                         hub.emit(EngineEvent::Notice {
                             message: if on {
@@ -1769,6 +1861,7 @@ impl Inner {
         }));
         tasks.push(self.spawn_wifi_keeper());
         tasks.push(self.spawn_fullscreen_watcher());
+        tasks.push(self.spawn_fleet_keeper());
         spawn_gamepad_poller(&ctx, self.router_shared.clone(), self.platform.clone());
         Ok(Service::Host { ctx, tasks })
     }
@@ -2043,6 +2136,7 @@ impl Inner {
         let c = ctx.clone();
         tasks.push(self.rt.spawn(run_client(c)));
         tasks.push(self.spawn_wifi_keeper());
+        tasks.push(self.spawn_fleet_keeper());
         self.sync_audio(true);
         Ok(Service::Client {
             ctx,
@@ -2168,6 +2262,61 @@ impl Inner {
     }
 
     /// "Stay on this PC while a full-screen app is in front": checks the foreground window.
+    /// Pre-paired fleets (`network.fleet_code`): the PC that shares keeps a pairing window
+    /// open with the fleet's code (re-opened a few seconds after each attempt, so the code
+    /// can't be guessed quickly); a controlled PC that has no PC yet pairs with it.
+    fn spawn_fleet_keeper(self: &Arc<Self>) -> JoinHandle<()> {
+        let inner = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(FLEET_TICK);
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                i.fleet_tick();
+            }
+        })
+    }
+
+    fn fleet_tick(&self) {
+        let raw = self.cfg.read().network.fleet_code.clone();
+        if raw.trim().is_empty() {
+            return;
+        }
+        let Some(code) = normalize_pairing_code(&raw) else {
+            tracing::warn!("fleet_code must be 8 characters (e.g. ABCD-1234); ignoring it");
+            return;
+        };
+        match &*self.service.lock() {
+            Some(Service::Host { ctx, .. }) => {
+                let mut w = ctx.pairing.lock();
+                // Leave a window someone opened by hand alone.
+                if w.as_ref().is_none_or(|w| !w.is_valid()) {
+                    *w = Some(PairingWindow {
+                        display: format!("{}-{}", &code[..4], &code[4..]),
+                        normalized: code,
+                        expires: Instant::now() + FLEET_TICK * 3,
+                        expect_peer: None,
+                        fleet: true,
+                    });
+                }
+            }
+            Some(Service::Client { ctx, .. }) => {
+                let has_host = self.store.peers().iter().any(|p| p.role == Role::Host);
+                if !has_host && ctx.pending_pair.lock().is_none() {
+                    tracing::info!("fleet: pairing with the PC that shares");
+                    *ctx.pending_pair.lock() = Some(PendingPair {
+                        code,
+                        target: None,
+                        expect_host: None,
+                    });
+                    ctx.paused.store(false, Relaxed);
+                    ctx.kick.notify_one();
+                }
+            }
+            None => {}
+        }
+    }
+
     fn spawn_fullscreen_watcher(self: &Arc<Self>) -> JoinHandle<()> {
         let inner = Arc::downgrade(self);
         self.rt.spawn(async move {
@@ -2474,6 +2623,7 @@ async fn schedule_clipboard(inner: Arc<Inner>) {
             ClipboardContent::Files(_) => (None, None),
         };
         if let Some(t) = text {
+            i2.hub.remember_clip(&t, &i2.name());
             let svc = i2.service.lock();
             match &*svc {
                 Some(Service::Host { ctx, .. }) => {

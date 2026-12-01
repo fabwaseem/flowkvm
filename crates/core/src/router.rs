@@ -86,6 +86,8 @@ pub struct RouterOptions {
     pub jump_modifiers: Option<Hotkey>,
     /// Turns "Stay on this PC" on and off. `None`: no hotkey.
     pub stay_hotkey: Option<Hotkey>,
+    /// Turns "Type on all PCs" on and off. `None`: no hotkey.
+    pub broadcast_hotkey: Option<Hotkey>,
     /// Tapping Ctrl on its own, or shaking the mouse, shows where the pointer is.
     pub find_pointer: bool,
     /// What pushing into each screen corner does: top left, top right, bottom left, bottom
@@ -158,6 +160,45 @@ pub struct PcRule {
     /// Scroll speed multiplier on that PC (1 = unchanged).
     pub scroll_speed: f32,
     pub invert_scroll: bool,
+    /// Keys typed as other keys on that PC.
+    pub key_map: KeyMap,
+}
+
+/// Up to [`KeyMap::MAX`] key mappings for one PC (fixed size, so rules stay `Copy`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeyMap {
+    pairs: [(KeyCode, KeyCode); KeyMap::MAX],
+    len: u8,
+}
+
+impl Default for KeyMap {
+    fn default() -> Self {
+        Self {
+            pairs: [(KeyCode::kb(0), KeyCode::kb(0)); Self::MAX],
+            len: 0,
+        }
+    }
+}
+
+impl KeyMap {
+    pub const MAX: usize = 16;
+
+    pub fn from_pairs(pairs: impl IntoIterator<Item = (KeyCode, KeyCode)>) -> Self {
+        let mut m = Self::default();
+        for (from, to) in pairs.into_iter().take(Self::MAX) {
+            m.pairs[m.len as usize] = (from, to);
+            m.len += 1;
+        }
+        m
+    }
+
+    /// The key `code` types on that PC.
+    pub fn map(&self, code: KeyCode) -> KeyCode {
+        self.pairs[..self.len as usize]
+            .iter()
+            .find(|(from, _)| *from == code)
+            .map_or(code, |(_, to)| *to)
+    }
 }
 
 impl Default for PcRule {
@@ -167,6 +208,7 @@ impl Default for PcRule {
             pointer_speed: 1.0,
             scroll_speed: 1.0,
             invert_scroll: false,
+            key_map: KeyMap::default(),
         }
     }
 }
@@ -204,6 +246,10 @@ pub enum RouterCommand {
     SetRules(Box<PcRules>),
     /// Move the pointer straight to a machine (center of its main screen).
     JumpTo(MachineIdx),
+    /// Turn "Type on all PCs" on or off (off releases the keys it typed elsewhere).
+    SetBroadcast(bool),
+    /// Show where the pointer is now (the phone remote's laser pointer).
+    FindPointer,
     /// Input from somewhere other than this PC's keyboard and mouse (the phone remote),
     /// handled as if it came from them: it goes to the PC that has the pointer.
     Synthetic(InputEvent),
@@ -232,6 +278,8 @@ pub enum RouterEvent {
     },
     /// "Stay on this PC" was turned on or off with its hotkey.
     StayChanged(bool),
+    /// "Type on all PCs" was turned on or off with its hotkey.
+    BroadcastChanged(bool),
     /// Something is being dragged (a button is held) against an edge that leads to PC `to`:
     /// the app offers a drop zone there that sends the dragged files to it.
     DragAtEdge { to: MachineIdx, at: (i32, i32) },
@@ -335,6 +383,8 @@ pub struct RouterShared {
     pub sharing: AtomicBool,
     /// "Stay on this PC": edges don't switch PCs (hotkeys still do).
     pub stay: AtomicBool,
+    /// "Type on all PCs": every key goes to this PC and every connected PC.
+    pub broadcast: AtomicBool,
     /// Set while a full-screen app is in front on this PC (when that option is on): the
     /// pointer doesn't leave this PC through an edge.
     pub auto_stay: AtomicBool,
@@ -353,6 +403,7 @@ impl Default for RouterShared {
             owner: AtomicU8::new(LOCAL_OWNER),
             sharing: AtomicBool::new(true),
             stay: AtomicBool::new(false),
+            broadcast: AtomicBool::new(false),
             auto_stay: AtomicBool::new(false),
             switches: Counter::new(),
             emergencies: Counter::new(),
@@ -1069,6 +1120,23 @@ impl<IO: RouterIo> Router<IO> {
             self.swallowed = Some(code);
             return true;
         }
+        if self.shared.broadcast.load(Relaxed) {
+            // Type on all PCs: this PC types it as usual, and so does every connected PC.
+            let k = KeyEvent {
+                code,
+                up,
+                repeat: false,
+            };
+            for idx in 1..MAX_TARGETS as MachineIdx {
+                if self.alive(idx) {
+                    let _ = self.send(idx, OutMsg::Input(InputEvent::Key(k)), now);
+                }
+            }
+            self.shared
+                .route_latency
+                .record(self.io.now().duration_since(now));
+            return false;
+        }
         let k = KeyEvent {
             code,
             up,
@@ -1078,6 +1146,11 @@ impl<IO: RouterIo> Router<IO> {
         let r = if to == LOCAL_OWNER {
             false
         } else {
+            // That PC's own key mappings (the release maps the same way as the press).
+            let k = KeyEvent {
+                code: self.rule(to).key_map.map(k.code),
+                ..k
+            };
             if self.alive(to) && !self.send(to, OutMsg::Input(InputEvent::Key(k)), now) {
                 self.force_local(SwitchReason::QueueOverflow);
             }
@@ -1089,8 +1162,32 @@ impl<IO: RouterIo> Router<IO> {
         r
     }
 
+    /// Turn "Type on all PCs" on or off. Turning it off lets go of every key on the other PCs
+    /// (one may still be down there).
+    fn set_broadcast(&mut self, on: bool) {
+        let was = self.shared.broadcast.swap(on, Relaxed);
+        if was && !on {
+            let now = self.io.now();
+            for idx in 1..MAX_TARGETS as MachineIdx {
+                if self.alive(idx) && idx != self.owner {
+                    let _ = self.send(idx, OutMsg::ReleaseAll, now);
+                }
+            }
+        }
+    }
+
     /// PC-switch and "Stay on this PC" hotkeys. Returns true when `code` was one of them.
     fn on_hotkey(&mut self, code: KeyCode) -> bool {
+        if let Some(hk) = self.opts.broadcast_hotkey {
+            if self.mods.matches(&hk, code) {
+                let on = !self.shared.broadcast.load(Relaxed);
+                self.set_broadcast(on);
+                if let Some(tx) = &self.events {
+                    let _ = tx.send(RouterEvent::BroadcastChanged(on));
+                }
+                return true;
+            }
+        }
         if let Some(hk) = self.opts.stay_hotkey {
             if self.mods.matches(&hk, code) {
                 let on = !self.shared.stay.load(Relaxed);
@@ -1209,6 +1306,12 @@ impl<IO: RouterIo> Router<IO> {
                 self.edge_wait = None;
             }
             RouterCommand::JumpTo(m) => self.jump_to(m),
+            RouterCommand::SetBroadcast(on) => self.set_broadcast(on),
+            RouterCommand::FindPointer => {
+                self.finder.last_shown = None;
+                let now = self.io.now();
+                self.find_pointer(now);
+            }
             RouterCommand::Synthetic(ev) => {
                 let now = self.io.now();
                 match ev {

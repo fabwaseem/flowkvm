@@ -754,3 +754,26 @@ async fn power_actions_reach_the_other_pc_unless_refused() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(asked(&mut events).is_none(), "refused when turned off");
 }
+
+/// Copied text joins the clipboard history on both PCs, with the PC it was copied on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clipboard_history_remembers_where_text_was_copied() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    crate::host::on_local_clipboard(&h.host, "copied on the desk".into(), None);
+    wait_until("the laptop remembers it", T, || {
+        h.client
+            .hub
+            .clip_history
+            .lock()
+            .front()
+            .is_some_and(|e| e.text == "copied on the desk" && e.from == h.host.name)
+    })
+    .await
+    .unwrap();
+    // Landing on the laptop's clipboard doesn't relabel it as copied there.
+    h.client.hub.remember_clip("copied on the desk", "LAPTOP");
+    assert_eq!(h.client.hub.clip_history.lock()[0].from, h.host.name);
+    h.client.hub.remember_clip("second", "LAPTOP");
+    assert_eq!(h.client.hub.clip_history.lock().len(), 2);
+    assert_eq!(h.client.hub.clip_history.lock()[0].text, "second");
+}

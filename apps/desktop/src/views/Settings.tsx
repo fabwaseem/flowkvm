@@ -180,11 +180,9 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
           <SubRow title="Shortcut" description="Turns it on and off from anywhere. Leave empty for none.">
             <CommitText value={cfg.input.stay_hotkey} className="w-[200px] font-mono" placeholder="None" onCommit={(v) => update((c) => (c.input.stay_hotkey = v))} />
           </SubRow>
-          {os !== "macos" && (
-            <SubRow title="While a full-screen app is in front" description="Games, videos and presentations keep the pointer on this PC">
-              <Toggle checked={cfg.input.stay_in_fullscreen} onChange={(v) => update((c) => (c.input.stay_in_fullscreen = v))} label="Stay during full-screen apps" />
-            </SubRow>
-          )}
+          <SubRow title="While a full-screen app is in front" description={os === "linux" ? "Games, videos and presentations keep the pointer on this PC (X11)" : "Games, videos and presentations keep the pointer on this PC"}>
+            <Toggle checked={cfg.input.stay_in_fullscreen} onChange={(v) => update((c) => (c.input.stay_in_fullscreen = v))} label="Stay during full-screen apps" />
+          </SubRow>
           <SubRow title="While one of these apps is in front" description={os === "linux" ? "App names, separated by commas (X11 only)" : "App names, separated by commas, for example photoshop, blender"}>
             <CommitText
               value={cfg.input.stay_apps.join(", ")}
@@ -237,6 +235,17 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
             </SubRow>
           ))}
         </Expander>
+        <Expander
+          icon={KeyboardIcon}
+          title="Type on all PCs"
+          description="Everything you type here is typed on every connected PC too: for setting up several PCs at once"
+          keywords="broadcast type all pcs same time keyboard multiple"
+          header={<Toggle checked={status.broadcast} onChange={(v) => api.setBroadcast(v).then(refresh).catch((e) => push("error", errorText(e)))} label="Type on all PCs" />}
+        >
+          <SubRow title="Shortcut" description="Turns it on and off from anywhere. Leave empty for none.">
+            <CommitText value={cfg.input.broadcast_hotkey} className="w-[200px] font-mono" placeholder="None" onCommit={(v) => update((c) => (c.input.broadcast_hotkey = v))} />
+          </SubRow>
+        </Expander>
         <SettingsCard icon={KeyboardIcon} title="Release shortcut" description="Brings the pointer back to this PC and releases every key, from anywhere" keywords="emergency stuck keys hotkey">
           <CommitText value={cfg.input.emergency_hotkey} className="w-[200px] font-mono" onCommit={(v) => update((c) => (c.input.emergency_hotkey = v))} />
         </SettingsCard>
@@ -282,6 +291,7 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         >
           <Toggle disabled={controlled} checked={cfg.input.keep_awake_together} onChange={(v) => update((c) => (c.input.keep_awake_together = v))} label="Keep awake together" />
         </SettingsCard>
+        {os === "windows" && <SecureDesktopCard push={push} />}
         <SettingsCard icon={LockIcon} title="Sleep and shut down with the other PCs" description="Other PCs may put this one to sleep, restart or shut it down (All PCs in the tray and on Devices)" keywords="power sleep restart shutdown shut down all">
           <Toggle checked={cfg.input.accept_power_actions} onChange={(v) => update((c) => (c.input.accept_power_actions = v))} label="Sleep and shut down with the other PCs" />
         </SettingsCard>
@@ -683,7 +693,7 @@ export function EdgeRule({ value, onChange }: { value: EdgeConfig; onChange: (e:
 }
 
 /** Text setting applied on Enter or when focus leaves. */
-function CommitText({ value, onCommit, placeholder, className }: { value: string; onCommit: (v: string) => void; placeholder?: string; className?: string }) {
+export function CommitText({ value, onCommit, placeholder, className }: { value: string; onCommit: (v: string) => void; placeholder?: string; className?: string }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   const commit = () => {
@@ -791,5 +801,43 @@ function UpdateGlyph() {
       <path d="M20 11a8 8 0 1 0-2.34 5.66" />
       <path d="M20 4v7h-7" />
     </svg>
+  );
+}
+
+/** Windows: a SYSTEM helper so the other PC's mouse and keyboard work on UAC prompts and the
+ * sign-in screen here (they are on a separate desktop that ordinary programs can't reach). */
+function SecureDesktopCard({ push }: { push: Push }) {
+  const [state, setState] = useState<[boolean, boolean] | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.secureDesktopStatus().then(setState).catch(() => {});
+  }, []);
+  const set = (on: boolean) => {
+    setBusy(true);
+    api
+      .setSecureDesktop(on)
+      .then((s) => {
+        setState(s);
+        push("success", on ? "UAC prompts and the sign-in screen can now be used from the other PCs." : "Removed.");
+      })
+      .catch((e) => push("error", errorText(e)))
+      .finally(() => setBusy(false));
+  };
+  const on = !!state?.[0];
+  return (
+    <SettingsCard
+      icon={Shield01Icon}
+      title="UAC prompts and the sign-in screen"
+      description={
+        on
+          ? state?.[1]
+            ? "On: the other PCs' mouse and keyboard work on UAC prompts and the lock screen here."
+            : "Set up, but its service isn't running. Turn it off and on again."
+          : "Windows puts these on a separate screen other PCs can't reach. A helper service (needs administrator, once) makes them work. Other programs you run could then also answer UAC prompts, so turn it on only if you need it."
+      }
+      keywords="uac admin administrator elevation prompt lock sign in login secure desktop winlogon"
+    >
+      {busy ? <ProgressRing /> : <Toggle checked={on} onChange={set} label="UAC prompts and the sign-in screen" />}
+    </SettingsCard>
   );
 }

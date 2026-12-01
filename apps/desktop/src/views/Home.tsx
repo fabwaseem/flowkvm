@@ -1,6 +1,7 @@
 import { DeviceBadges } from "@/components/DeviceBadges";
 import { ArrowDataTransferHorizontalIcon, ArrowRight01Icon, Copy01Icon, Mouse01Icon, PlusSignIcon, Wifi01Icon } from "@hugeicons/core-free-icons";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
+import { ClipHistory } from "@/components/ClipHistory";
 import { useAddPc } from "@/components/AddPc";
 import { NearbyList } from "@/components/NearbyList";
 import { PermissionsCard } from "@/components/Permissions";
@@ -101,6 +102,8 @@ export function Home({
           </Stack>
         </>
       )}
+
+      <ClipHistory push={push} />
 
       <div id="available">
         <SectionTitle>{devices.length ? "Other PCs on your network" : "Connect a PC"}</SectionTitle>
