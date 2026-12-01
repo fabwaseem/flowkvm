@@ -746,7 +746,10 @@ fn tapping_ctrl_alone_or_shaking_finds_the_pointer() {
     }
     assert!(matches!(
         f.events.try_recv().unwrap(),
-        RouterEvent::FindPointer { on: LOCAL_OWNER, .. }
+        RouterEvent::FindPointer {
+            on: LOCAL_OWNER,
+            ..
+        }
     ));
     // Slow back and forth isn't a shake.
     f.advance(2000);

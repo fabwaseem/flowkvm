@@ -285,6 +285,7 @@ export interface Config {
     highlight_pointer: boolean;
     dim_other_screens: boolean;
     find_pointer: boolean;
+    stay_apps: string[];
     switch_modifiers: string;
     stay_hotkey: string;
     stay_in_fullscreen: boolean;

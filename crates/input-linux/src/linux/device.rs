@@ -161,6 +161,40 @@ pub fn foreground_is_fullscreen() -> bool {
     fullscreen_x11().unwrap_or(false)
 }
 
+/// The program of the window in front ("gimp"). X11 only (the window's _NET_WM_PID).
+pub fn foreground_app() -> Option<String> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+    if super::session() != super::Session::X11 {
+        return None;
+    }
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let atom = |name: &[u8]| -> Option<u32> {
+        Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom)
+    };
+    let (active, pid_atom) = (atom(b"_NET_ACTIVE_WINDOW")?, atom(b"_NET_WM_PID")?);
+    let w = conn
+        .get_property(false, root, active, AtomEnum::WINDOW, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?
+        .value32()?
+        .next()?;
+    if w == 0 {
+        return None;
+    }
+    let pid = conn
+        .get_property(false, w, pid_atom, AtomEnum::CARDINAL, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?
+        .value32()?
+        .next()?;
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    flowkvm_input_windows::app_name(&exe.to_string_lossy())
+}
+
 fn fullscreen_x11() -> Option<bool> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};

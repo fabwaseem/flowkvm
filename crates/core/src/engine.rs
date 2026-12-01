@@ -2118,11 +2118,20 @@ impl Inner {
             loop {
                 tick.tick().await;
                 let Some(i) = inner.upgrade() else { break };
-                let want = i.cfg.read().input.stay_in_fullscreen && i.hub.session_count() > 0;
-                let on = want && i.platform.foreground_is_fullscreen();
+                let (full, apps) = {
+                    let c = i.cfg.read();
+                    (c.input.stay_in_fullscreen, c.input.stay_apps.clone())
+                };
+                let connected = i.hub.session_count() > 0;
+                let on = connected
+                    && ((full && i.platform.foreground_is_fullscreen())
+                        || (!apps.is_empty()
+                            && i.platform
+                                .foreground_app()
+                                .is_some_and(|a| flowkvm_input_windows::app_listed(&apps, &a))));
                 let was = i.router_shared.auto_stay.swap(on, Relaxed);
                 if was != on {
-                    tracing::info!(on, "full-screen app: staying on this PC");
+                    tracing::info!(on, "full-screen or chosen app in front: staying on this PC");
                     i.hub.emit(EngineEvent::Status);
                 }
             }

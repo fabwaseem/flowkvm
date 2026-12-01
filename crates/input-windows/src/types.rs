@@ -163,3 +163,44 @@ pub struct InputDeviceInfo {
     pub kind: String,
     pub name: String,
 }
+
+/// A program's name from its path, the way people know it: no folder, no ".exe" / ".app",
+/// lower case ("C:\Program Files\Adobe\Photoshop.exe" → "photoshop").
+pub fn app_name(path: &str) -> Option<String> {
+    let file = path.rsplit(['/', '\\']).next()?.trim();
+    let lower = file.to_lowercase();
+    let name = lower
+        .strip_suffix(".exe")
+        .or_else(|| lower.strip_suffix(".app"))
+        .unwrap_or(&lower);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// One of `wanted` ("Photoshop", "game.exe", …) is the app `name` (as [`app_name`] gives).
+pub fn app_listed(wanted: &[String], name: &str) -> bool {
+    wanted
+        .iter()
+        .filter_map(|w| app_name(w))
+        .any(|w| w == name.to_lowercase())
+}
+
+#[cfg(test)]
+mod app_name_tests {
+    use super::*;
+
+    #[test]
+    fn names_programs_like_people_do() {
+        assert_eq!(
+            app_name(r"C:\Program Files\Adobe\Photoshop.exe").as_deref(),
+            Some("photoshop")
+        );
+        assert_eq!(app_name("/usr/bin/gimp-2.10").as_deref(), Some("gimp-2.10"));
+        assert_eq!(app_name("Safari").as_deref(), Some("safari"));
+        assert!(app_listed(
+            &["Photoshop.exe".into(), " ".into()],
+            "photoshop"
+        ));
+        assert!(app_listed(&["Safari".into()], "Safari"));
+        assert!(!app_listed(&["code".into()], "photoshop"));
+    }
+}

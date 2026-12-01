@@ -136,6 +136,15 @@ pub fn lock_screen() -> bool {
     command("pmset", &["displaysleepnow"]).is_some()
 }
 
+/// The app in front ("Photoshop"), from `lsappinfo`.
+pub fn foreground_app() -> Option<String> {
+    let front = command("lsappinfo", &["front"])?;
+    let info = command("lsappinfo", &["info", "-only", "name", front.trim()])?;
+    // "LSDisplayName"="Safari"  or  "name"="Safari"
+    let name = info.rsplit('=').next()?.trim().trim_matches('"').trim();
+    flowkvm_input_windows::app_name(name)
+}
+
 /// Full-screen detection isn't available on macOS yet.
 pub fn foreground_is_fullscreen() -> bool {
     false
