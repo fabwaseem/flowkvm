@@ -11,7 +11,7 @@ use flowkvm_protocol::{
     InputEvent, KeyCode, KeyEvent, Message, MouseButtonEvent, MouseMove, MouseWheel, MoveMode,
     StateSnapshot,
 };
-use flowkvm_screen_layout::{Layout, MachineIdx, Transition, WorldMove, HOST};
+use flowkvm_screen_layout::{Layout, MachineIdx, Side, Transition, WorldMove, HOST};
 use flowkvm_state::{OwnershipTracker, LOCAL_OWNER};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 use std::sync::Arc;
@@ -86,7 +86,55 @@ pub struct RouterOptions {
     pub jump_modifiers: Option<Hotkey>,
     /// Turns "Stay on this PC" on and off. `None`: no hotkey.
     pub stay_hotkey: Option<Hotkey>,
+    /// Tapping Ctrl on its own, or shaking the mouse, shows where the pointer is.
+    pub find_pointer: bool,
+    /// What pushing into each screen corner does: top left, top right, bottom left, bottom
+    /// right.
+    pub hot_corners: [CornerAction; 4],
+    /// Near a screen edge that leads to another PC, show that PC's name there.
+    pub edge_hint: bool,
 }
+
+/// How close to an edge (pixels) its PC's name shows, and how far along the edge the pointer
+/// moves before the label follows.
+const HINT_NEAR: i32 = 48;
+const HINT_STEP: i32 = 24;
+
+/// The name of the PC across an edge, shown near the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EdgeHint {
+    pub to: MachineIdx,
+    pub side: Side,
+    /// The point on the edge next to the pointer (this PC's coordinates).
+    pub at: (i32, i32),
+}
+
+/// What pushing into a screen corner does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CornerAction {
+    #[default]
+    None,
+    /// Go to the next PC (left to right as arranged, then back to the first).
+    NextPc,
+    /// Turn "Stay on this PC" on or off.
+    Stay,
+    /// Lock this PC (the others follow with "Lock together").
+    Lock,
+}
+
+impl CornerAction {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "next_pc" => Self::NextPc,
+            "stay" => Self::Stay,
+            "lock" => Self::Lock,
+            _ => Self::None,
+        }
+    }
+}
+
+/// Pushing this far into a corner (pixels of mouse travel) sets it off.
+const CORNER_PUSH: i32 = 90;
 
 /// What it takes to cross an edge onto a PC.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -187,6 +235,98 @@ pub enum RouterEvent {
     /// Something is being dragged (a button is held) against an edge that leads to PC `to`:
     /// the app offers a drop zone there that sends the dragged files to it.
     DragAtEdge { to: MachineIdx, at: (i32, i32) },
+    /// Ctrl was tapped on its own or the mouse was shaken: show where the pointer is, on PC
+    /// `on` (at `at` in its coordinates when it is this PC).
+    FindPointer { on: MachineIdx, at: (i32, i32) },
+    /// A screen corner set to "Lock" was pushed into.
+    LockFromCorner,
+    /// The pointer came near an edge that leads to another PC (show its name there), or
+    /// moved away (None).
+    EdgeHint(Option<EdgeHint>),
+}
+
+/// Tapping Ctrl on its own or shaking the mouse asks "where is my pointer?".
+#[derive(Debug, Default)]
+struct Finder {
+    /// Ctrl went down with nothing else held, at this time.
+    ctrl_down: Option<Instant>,
+    /// Shake: the direction the mouse is going (-1, 0, 1), how far it went that way, when it
+    /// last turned, and how many quick turns in a row.
+    dir: i8,
+    run: i32,
+    turned: Option<Instant>,
+    turns: u8,
+    last_shown: Option<Instant>,
+}
+
+const CTRL_TAP: Duration = Duration::from_millis(400);
+/// A shake: this many turns, each after at least SHAKE_RUN pixels, less than SHAKE_GAP apart.
+const SHAKE_TURNS: u8 = 4;
+const SHAKE_RUN: i32 = 40;
+const SHAKE_GAP: Duration = Duration::from_millis(220);
+/// Not shown again sooner than this.
+const FIND_COOLDOWN: Duration = Duration::from_millis(900);
+
+impl Finder {
+    /// A key went down or up; true when it completes a Ctrl tap.
+    fn key(&mut self, code: KeyCode, up: bool, mods_held: bool, now: Instant) -> bool {
+        use flowkvm_protocol::keys::hid;
+        let ctrl = code == hid::LEFT_CTRL || code == hid::RIGHT_CTRL;
+        if !ctrl {
+            self.ctrl_down = None;
+            return false;
+        }
+        if !up {
+            // Held down (key repeat) keeps the first time; with other modifiers it's a shortcut.
+            if self.ctrl_down.is_none() && !mods_held {
+                self.ctrl_down = Some(now);
+            }
+            return false;
+        }
+        self.ctrl_down
+            .take()
+            .is_some_and(|t| now.duration_since(t) <= CTRL_TAP)
+    }
+
+    /// Horizontal motion; true when it completes a shake.
+    fn motion(&mut self, dx: i32, now: Instant) -> bool {
+        if dx == 0 {
+            return false;
+        }
+        let d = dx.signum() as i8;
+        if d == self.dir {
+            self.run = self.run.saturating_add(dx.abs());
+            return false;
+        }
+        let fast = self
+            .turned
+            .is_some_and(|t| now.duration_since(t) <= SHAKE_GAP);
+        if self.run >= SHAKE_RUN && (fast || self.turns == 0) {
+            self.turns += 1;
+        } else {
+            self.turns = 0;
+        }
+        self.dir = d;
+        self.run = dx.abs();
+        self.turned = Some(now);
+        if self.turns >= SHAKE_TURNS {
+            self.turns = 0;
+            return true;
+        }
+        false
+    }
+
+    /// Show it now, unless it was just shown.
+    fn show(&mut self, now: Instant) -> bool {
+        if self
+            .last_shown
+            .is_some_and(|t| now.duration_since(t) < FIND_COOLDOWN)
+        {
+            return false;
+        }
+        self.last_shown = Some(now);
+        true
+    }
 }
 
 /// Counters shared with the engine/UI.
@@ -250,6 +390,11 @@ pub struct Router<IO: RouterIo> {
     swallowed: Option<KeyCode>,
     /// DragAtEdge was sent for the button press in progress.
     drag_told: bool,
+    finder: Finder,
+    /// The corner the pointer is pushing into (0 top left … 3 bottom right), how far, and
+    /// whether it already went off.
+    corner: Option<(usize, i32, bool)>,
+    hint: Option<EdgeHint>,
     shared: Arc<RouterShared>,
     events: Option<mpsc::UnboundedSender<RouterEvent>>,
 }
@@ -285,6 +430,9 @@ impl<IO: RouterIo> Router<IO> {
             frac: (0.0, 0.0),
             swallowed: None,
             drag_told: false,
+            finder: Finder::default(),
+            corner: None,
+            hint: None,
             shared,
             events,
         }
@@ -437,6 +585,11 @@ impl<IO: RouterIo> Router<IO> {
 
     fn enter_remote(&mut self, t: Transition, now: Instant, reason: SwitchReason) {
         let from = self.owner;
+        if self.hint.take().is_some() {
+            if let Some(tx) = &self.events {
+                let _ = tx.send(RouterEvent::EdgeHint(None));
+            }
+        }
         if from == LOCAL_OWNER {
             self.park = self.layout.primary_center(HOST).unwrap_or(self.last_local);
             self.io.set_cursor(self.park.0, self.park.1);
@@ -532,6 +685,7 @@ impl<IO: RouterIo> Router<IO> {
         let r = match ev {
             RawMouse::Move { x, y } => self.on_move(x, y, now),
             RawMouse::Button { button, down, .. } => {
+                self.finder.ctrl_down = None;
                 let b = MouseButtonEvent { button, down };
                 let to = self.ownership.route_button(&b, self.owner);
                 if to == LOCAL_OWNER {
@@ -544,6 +698,7 @@ impl<IO: RouterIo> Router<IO> {
                 }
             }
             RawMouse::Wheel { axis, delta, .. } => {
+                self.finder.ctrl_down = None; // Ctrl + wheel is zooming, not a tap
                 if self.owner == LOCAL_OWNER {
                     false
                 } else {
@@ -574,7 +729,183 @@ impl<IO: RouterIo> Router<IO> {
         r
     }
 
+    /// Show where the pointer is: here, or on the PC that has it.
+    fn find_pointer(&mut self, now: Instant) {
+        if !self.finder.show(now) {
+            return;
+        }
+        let at = if self.owner == LOCAL_OWNER {
+            self.last_local
+        } else {
+            self.remote_pos
+        };
+        if let Some(tx) = &self.events {
+            let _ = tx.send(RouterEvent::FindPointer { on: self.owner, at });
+        }
+    }
+
+    /// Hot corners: `pos` is where the pointer is on PC `on` (its own coordinates) and
+    /// (dx, dy) the mouse's motion.
+    fn corner_push(&mut self, on: MachineIdx, pos: (i32, i32), dx: i32, dy: i32) {
+        if self
+            .opts
+            .hot_corners
+            .iter()
+            .all(|a| *a == CornerAction::None)
+        {
+            return;
+        }
+        // An outer corner of the screen it is on: no other screen of that PC continues
+        // past it on either side.
+        let Some(b) = self
+            .layout
+            .monitor_at(on, pos.0, pos.1)
+            .and_then(|i| self.layout.machine(on)?.monitors.get(i))
+            .map(|m| m.rect)
+        else {
+            self.corner = None;
+            return;
+        };
+        let open = |x: i32, y: i32| self.layout.monitor_at(on, x, y).is_none();
+        let left = pos.0 <= b.x && open(b.x - 1, pos.1);
+        let right = pos.0 >= b.right() - 1 && open(b.right(), pos.1);
+        let top = pos.1 <= b.y && open(pos.0, b.y - 1);
+        let bottom = pos.1 >= b.bottom() - 1 && open(pos.0, b.bottom());
+        let which = match (left, right, top, bottom) {
+            (true, _, true, _) => Some(0),
+            (_, true, true, _) => Some(1),
+            (true, _, _, true) => Some(2),
+            (_, true, _, true) => Some(3),
+            _ => None,
+        };
+        let Some(c) = which.filter(|c| self.opts.hot_corners[*c] != CornerAction::None) else {
+            self.corner = None;
+            return;
+        };
+        let out_x = if left { -dx } else { dx };
+        let out_y = if top { -dy } else { dy };
+        let push = out_x.max(0) + out_y.max(0);
+        // Only pushing on once it is there counts (not the move that reached the corner).
+        let (total, fired) = match self.corner {
+            Some((k, t, f)) if k == c => (t.saturating_add(push), f),
+            _ => (0, false),
+        };
+        self.corner = Some((c, total, fired || total >= CORNER_PUSH));
+        if fired || total < CORNER_PUSH {
+            return;
+        }
+        match self.opts.hot_corners[c] {
+            CornerAction::NextPc => {
+                let alive: Vec<MachineIdx> = self
+                    .layout
+                    .order_left_to_right()
+                    .into_iter()
+                    .filter(|m| *m == HOST || self.alive(*m))
+                    .collect();
+                if let Some(i) = alive.iter().position(|m| *m == self.owner) {
+                    let next = alive[(i + 1) % alive.len()];
+                    if next != self.owner {
+                        self.jump_to(next);
+                    }
+                }
+            }
+            CornerAction::Stay => {
+                let on = !self.shared.stay.load(Relaxed);
+                self.shared.stay.store(on, Relaxed);
+                if let Some(tx) = &self.events {
+                    let _ = tx.send(RouterEvent::StayChanged(on));
+                }
+            }
+            CornerAction::Lock => {
+                if let Some(tx) = &self.events {
+                    let _ = tx.send(RouterEvent::LockFromCorner);
+                }
+            }
+            CornerAction::None => {}
+        }
+    }
+
+    /// Show or move the name of the PC across a nearby edge.
+    fn update_hint(&mut self, pos: (i32, i32)) {
+        let want = if self.opts.edge_hint
+            && self.opts.sharing_enabled
+            && self.owner == LOCAL_OWNER
+            && !self.staying()
+            && !self.shared.auto_stay.load(Relaxed)
+        {
+            self.hint_at(pos)
+        } else {
+            None
+        };
+        let changed = match (self.hint, want) {
+            (None, None) => false,
+            (Some(a), Some(b)) => {
+                a.to != b.to
+                    || a.side != b.side
+                    || (a.at.0 - b.at.0).abs() + (a.at.1 - b.at.1).abs() >= HINT_STEP
+            }
+            _ => true,
+        };
+        if changed {
+            self.hint = want;
+            if let Some(tx) = &self.events {
+                let _ = tx.send(RouterEvent::EdgeHint(want));
+            }
+        }
+    }
+
+    fn hint_at(&self, (x, y): (i32, i32)) -> Option<EdgeHint> {
+        let mon = self.layout.monitor_at(HOST, x, y)?;
+        let r = self.layout.machine(HOST)?.monitors.get(mon)?.rect;
+        let (wx, wy) = self.layout.to_world(HOST, mon, x, y);
+        let mut best: Option<(i32, EdgeHint)> = None;
+        for side in Side::ALL {
+            let (dist, along, at) = match side {
+                Side::Left => (x - r.x, wy, (r.x, y)),
+                Side::Right => (r.right() - 1 - x, wy, (r.right() - 1, y)),
+                Side::Top => (y - r.y, wx, (x, r.y)),
+                Side::Bottom => (r.bottom() - 1 - y, wx, (x, r.bottom() - 1)),
+            };
+            if dist > HINT_NEAR || best.is_some_and(|(d, _)| d <= dist) {
+                continue;
+            }
+            let Some(t) = self.layout.link_at(HOST, mon, side, along) else {
+                continue;
+            };
+            if t.to_machine != HOST && self.alive(t.to_machine) {
+                best = Some((
+                    dist,
+                    EdgeHint {
+                        to: t.to_machine,
+                        side,
+                        at,
+                    },
+                ));
+            }
+        }
+        best.map(|(_, h)| h)
+    }
+
     fn on_move(&mut self, x: i32, y: i32, now: Instant) -> bool {
+        if self.owner == LOCAL_OWNER {
+            let (px, py) = self.last_local;
+            let pos = self.layout.clamp_to_machine(HOST, x, y);
+            self.corner_push(HOST, pos, x - px, y - py);
+            self.update_hint(pos);
+        } else {
+            let (o, pos) = (self.owner, self.remote_pos);
+            self.corner_push(o, pos, x - self.park.0, y - self.park.1);
+        }
+        if self.opts.find_pointer && !self.ownership.any_button_held() {
+            let dx = if self.owner == LOCAL_OWNER {
+                x - self.last_local.0
+            } else {
+                x - self.park.0
+            };
+            if self.finder.motion(dx, now) {
+                self.find_pointer(now);
+            }
+        }
         let button_lock = self.opts.lock_while_button_held && self.ownership.any_button_held();
         if self.owner == LOCAL_OWNER {
             let prev = self.last_local;
@@ -719,6 +1050,12 @@ impl<IO: RouterIo> Router<IO> {
     pub fn on_key(&mut self, code: KeyCode, up: bool) -> bool {
         let now = self.io.now();
         self.check_owner_alive();
+        if self.opts.find_pointer {
+            let others = self.mods.any_held();
+            if self.finder.key(code, up, others, now) {
+                self.find_pointer(now);
+            }
+        }
         self.mods.update(code, !up);
         if !up && self.mods.matches(&self.opts.hotkey, code) {
             self.emergency();

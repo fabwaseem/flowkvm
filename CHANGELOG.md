@@ -6,6 +6,32 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-01
+
+### Added
+- **Dim the other screens** (Settings, off by default): this PC's screens dim a little while the
+  pointer is on another PC, so it is always clear where you are.
+- **Stay on this PC for chosen apps:** list apps (Settings → Stay on this PC) and the pointer
+  stays on this PC while one of them is in front, like the full-screen rule. Windows, macOS and
+  Linux X11.
+- **Hot corners** (Settings → Hot corners): push the pointer into a corner of a screen, on
+  whichever PC has it, to go to the next PC, turn "Stay on this PC" on or off, or lock.
+- **Sleep, restart or shut down all PCs** from the tray (All PCs) or the Devices page, after a
+  confirmation. Each PC can refuse it (Settings → Sleep and shut down with the other PCs).
+- **Show where the pointer will go** (on by default): near a screen edge that leads to another
+  PC, a small label with that PC's name shows at the edge before the pointer crosses.
+- **Find my pointer** (on by default): tap Ctrl on its own or shake the mouse and a ring shows
+  where the pointer is, on whichever PC has it.
+
+### Changed
+- **Phone remote typing is live:** letters reach the PC as you type them, not when the phone's
+  keyboard closes or you press space; corrections and autocorrect are applied too. Touching the
+  touchpad puts the keyboard away.
+- **Copied pictures no longer show a "Sent to…" card;** they just arrive on the other PC's
+  clipboard. A card still appears if sending one fails.
+- **The Diagnostics page is gone;** **Save diagnostics** (in Settings, under FlowKVM) still saves
+  the logs, settings and statistics in one zip for a bug report.
+
 ## [0.9.0] - 2026-12-01
 
 ### Added

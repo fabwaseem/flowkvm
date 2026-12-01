@@ -24,7 +24,9 @@ fn visible(views: &[TransferView]) -> usize {
     views
         .iter()
         .filter(|v| {
-            v.state == TransferState::Active || v.ended_secs_ago.is_some_and(|s| s < LINGER_SECS)
+            v.has_card()
+                && (v.state == TransferState::Active
+                    || v.ended_secs_ago.is_some_and(|s| s < LINGER_SECS))
         })
         .count()
         .min(MAX_CARDS)

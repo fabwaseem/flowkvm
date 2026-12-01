@@ -33,6 +33,38 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | **Pre-paired fleets** | Deploy pairings with managed settings, for offices that set up many desks | M |
 | **Full-screen detection on macOS and Wayland** | "Stay on this PC while a full-screen app is in front" works on Windows and Linux X11 | S |
 
+## Quick wins
+
+| Feature | What it does | Effort |
+|---|---|---|
+| **Dim the other screens** | Screens of the PCs that don't have the pointer dim a little, so you always see where you are; off during full-screen video | S |
+| **Find my pointer** | Shake the mouse or tap Ctrl and the pointer pulses on whichever PC it is on | S |
+| **Stay on a PC for chosen apps** | "Stay on this PC while a game or Photoshop is in front", per app, next to the full-screen rule | S |
+| **Hot corners** | Push into a screen corner to switch PCs, lock all PCs or open the PC switcher | S |
+| **Power actions for all PCs** | Sleep, restart or shut down every PC from the tray, next to Wake-on-LAN and lock together | S |
+| **Where the pointer will appear** | A mark on the next PC's screen edge shows where the pointer will arrive before it crosses | S |
+
+## Phone remote
+
+| Feature | What it does | Effort |
+|---|---|---|
+| **Presentation mode** | Big next / previous slide buttons, blank screen, and a laser-pointer highlight while held | S |
+| **Air mouse** | Tilt the phone to move the pointer (motion sensor) | S |
+| **Number pad and macro pad** | A full number pad, and buttons of your own that send any shortcut | S |
+| **Phone clipboard** | Send text and photos from the phone to the PC, and get the PC's clipboard on the phone | M |
+| **Wake a PC from the phone** | Wake-on-LAN from the app's PC list | S |
+
+## Bigger features
+
+| Feature | What it does | Effort |
+|---|---|---|
+| **Clipboard history across PCs** | Pick one of the last things copied on any PC | M |
+| **Type on all PCs at once** | Broadcast keyboard input to several PCs, for setting up many machines | M |
+| **Notifications from other PCs** | A notification on the laptop shows on the screen you are using | M |
+| **A phone or tablet as a screen** | Use a phone or tablet as a small extra screen for a PC | L |
+| **Key mappings per PC** | Your own key remaps for each PC, beyond the Ctrl / Cmd swap | M |
+| **Share a USB device** | Use a webcam, printer or other USB device of one PC from another | L |
+
 ## Cross-platform (macOS and Linux)
 
 Research is done: see [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) for the feasibility verdict,
@@ -51,7 +83,6 @@ per-OS designs, risks and costs.
 
 - **Shared screensaver**: one screensaver timer across all PCs (0.7 keeps connected PCs awake
   while one is in use).
-- **Pointer trails across PCs**: show where the pointer will appear before it crosses.
 
 ## Principles
 

@@ -65,6 +65,20 @@ pub enum EngineEvent {
         x: i32,
         y: i32,
     },
+    /// The pointer is near an edge that leads to PC `name` ("left", "right", "top", "bottom";
+    /// the edge point next to the pointer); `name` None: hide it.
+    EdgeHint {
+        name: Option<String>,
+        side: String,
+        x: i32,
+        y: i32,
+    },
+    /// Show where the pointer is on this PC (Ctrl tapped on its own or the mouse shaken):
+    /// physical pixels on Windows and Linux, points on macOS.
+    FindPointer {
+        x: i32,
+        y: i32,
+    },
     /// Settings changed without the settings page (the sharing PC set a shared option):
     /// the page reloads them.
     ConfigChanged,
@@ -237,6 +251,9 @@ pub struct StatusHub {
     pub locked_by_peer: parking_lot::Mutex<Option<Instant>>,
     /// The paired PC that has the pointer right now (on the PC that shares), if not this one.
     pub pointer_on: RwLock<Option<[u8; 16]>>,
+    /// On a controlled PC: the PC that shares says the pointer is here (true when it hasn't
+    /// said otherwise, or isn't connected).
+    pub pointer_here: std::sync::atomic::AtomicBool,
     /// When another PC last asked this one to keep its screen on (that wake-up isn't someone
     /// using this PC, so it isn't passed back).
     pub woken_by_peer: parking_lot::Mutex<Option<Instant>>,
@@ -262,6 +279,7 @@ impl StatusHub {
             wakeable: RwLock::new(Vec::new()),
             locked_by_peer: parking_lot::Mutex::new(None),
             pointer_on: RwLock::new(None),
+            pointer_here: std::sync::atomic::AtomicBool::new(true),
             woken_by_peer: Default::default(),
         }
     }

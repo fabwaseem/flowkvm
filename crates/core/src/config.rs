@@ -109,12 +109,25 @@ pub struct InputConfig {
     pub ctrl_cmd_swap: String,
     /// Briefly ring the pointer when it arrives on this PC from another one.
     pub highlight_pointer: bool,
+    /// Dim this PC's screens while the pointer is on another PC.
+    pub dim_other_screens: bool,
+    /// Tapping Ctrl on its own, or shaking the mouse, shows where the pointer is.
+    pub find_pointer: bool,
     /// Modifiers + 1-9 jump straight to a PC (numbered left to right as arranged). Empty: off.
     pub switch_modifiers: String,
     /// Turns "Stay on this PC" on and off. Empty: no hotkey.
     pub stay_hotkey: String,
     /// Stay on this PC while a full-screen app (a game, a video) is in front.
     pub stay_in_fullscreen: bool,
+    /// Stay on this PC while one of these apps is in front ("photoshop", "game.exe").
+    pub stay_apps: Vec<String>,
+    /// What pushing into each screen corner does.
+    pub hot_corners: HotCorners,
+    /// Other PCs may put this one to sleep, restart or shut it down ("power actions for all
+    /// PCs").
+    pub accept_power_actions: bool,
+    /// Near a screen edge that leads to another PC, show that PC's name there.
+    pub edge_hint: bool,
     /// What it takes to cross an edge onto another PC (unless a PC has its own rule).
     pub edge: EdgeConfig,
     /// Settings for single PCs.
@@ -225,9 +238,15 @@ impl Default for InputConfig {
             mouse_mode: MoveMode::Absolute,
             ctrl_cmd_swap: "auto".into(),
             highlight_pointer: true,
+            dim_other_screens: false,
+            find_pointer: true,
             switch_modifiers: "Ctrl+Alt".into(),
             stay_hotkey: "Ctrl+Alt+Shift+S".into(),
             stay_in_fullscreen: false,
+            stay_apps: Vec::new(),
+            hot_corners: HotCorners::default(),
+            accept_power_actions: true,
+            edge_hint: true,
             edge: EdgeConfig::default(),
             per_pc: Vec::new(),
             lock_together: false,
@@ -739,4 +758,14 @@ impl Config {
         *slot = on;
         true
     }
+}
+
+/// What pushing into each screen corner does: "" (nothing), "next_pc", "stay" or "lock".
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotCorners {
+    pub top_left: String,
+    pub top_right: String,
+    pub bottom_left: String,
+    pub bottom_right: String,
 }

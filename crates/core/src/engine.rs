@@ -127,6 +127,8 @@ pub struct StatusSnapshot {
     pub sharing_enabled: bool,
     pub control_owner: String,
     pub control_is_local: bool,
+    /// The pointer is on this PC right now (always true when no other PC is connected).
+    pub pointer_here: bool,
     pub peers: Vec<PeerView>,
     pub sessions: Vec<SessionView>,
     /// This PC is a laptop (has a battery).
@@ -242,6 +244,15 @@ pub(crate) fn router_options(cfg: &Config) -> RouterOptions {
             .unwrap_or_else(|_| Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap()),
         jump_modifiers: crate::hotkey::parse_modifiers(&cfg.input.switch_modifiers).ok(),
         stay_hotkey: Hotkey::parse(&cfg.input.stay_hotkey).ok(),
+        find_pointer: cfg.input.find_pointer,
+        hot_corners: [
+            &cfg.input.hot_corners.top_left,
+            &cfg.input.hot_corners.top_right,
+            &cfg.input.hot_corners.bottom_left,
+            &cfg.input.hot_corners.bottom_right,
+        ]
+        .map(|s| crate::router::CornerAction::parse(s)),
+        edge_hint: cfg.input.edge_hint,
     }
 }
 
@@ -824,6 +835,7 @@ impl Engine {
             None => (i.name(), None, false),
         };
         let sessions: Vec<SessionView> = i.hub.sessions.read().iter().map(|s| s.view()).collect();
+        let pointer_here = self.pointer_here();
         let (nearby, invites, outgoing) = i.nearby_state(&sessions);
         StatusSnapshot {
             app_version: crate::session::APP_VERSION.into(),
@@ -839,6 +851,7 @@ impl Engine {
             listen_address: conn.listen_address.clone(),
             sharing_enabled: cfg.input.sharing_enabled,
             control_is_local: cfg.role == Role::Client || owner_idx == 0,
+            pointer_here,
             control_owner,
             peers: i.store.peer_views(),
             sessions,
@@ -986,6 +999,41 @@ Uptime: {} s
 
     /// Input from the phone remote: goes to the PC that has the pointer (this one, or the PC
     /// this one controls right now).
+    /// Sleep, restart or shut down every connected PC, then this one.
+    pub fn power_all(&self, action: flowkvm_protocol::PowerAction) {
+        tracing::info!(?action, "power action for all PCs");
+        self.inner
+            .send_to_peers(crate::sync::Control::Power(action));
+        let p = self.inner.platform.clone();
+        // Give the message time to leave before this PC goes.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            if !p.power(action) {
+                tracing::warn!(?action, "power action failed");
+            }
+        });
+    }
+
+    /// The pointer is on this PC right now (always true when no other PC is connected).
+    pub fn pointer_here(&self) -> bool {
+        let i = &self.inner;
+        match &*i.service.lock() {
+            Some(Service::Host { .. }) => {
+                i.router_shared.owner.load(Relaxed) == flowkvm_state::LOCAL_OWNER
+            }
+            // A controlled PC: where the PC that shares put it, unless this PC's own mouse
+            // (two-way control) took it over to the other PC.
+            Some(Service::Client { ctx, .. }) => {
+                i.hub.session_count() == 0
+                    || (i.hub.pointer_here.load(Relaxed)
+                        && ctx.capture.lock().as_ref().is_none_or(|c| {
+                            c.state.owner.load(Relaxed) == flowkvm_state::LOCAL_OWNER
+                        }))
+            }
+            None => true,
+        }
+    }
+
     pub fn remote_input(&self, events: &[flowkvm_protocol::InputEvent]) {
         use flowkvm_protocol::InputEvent;
         // Pointer moves always go through the router (like this PC's own mouse), so they
@@ -1626,6 +1674,56 @@ impl Inner {
                         }
                         continue;
                     }
+                    RouterEvent::EdgeHint(h) => {
+                        let ev = match h {
+                            Some(h) => {
+                                let name = c
+                                    .machines
+                                    .lock()
+                                    .entries
+                                    .get((h.to as usize).wrapping_sub(1))
+                                    .map(|e| e.name.clone())
+                                    .unwrap_or_default();
+                                EngineEvent::EdgeHint {
+                                    name: Some(name),
+                                    side: format!("{:?}", h.side).to_lowercase(),
+                                    x: h.at.0,
+                                    y: h.at.1,
+                                }
+                            }
+                            None => EngineEvent::EdgeHint {
+                                name: None,
+                                side: String::new(),
+                                x: 0,
+                                y: 0,
+                            },
+                        };
+                        hub.emit(ev);
+                        continue;
+                    }
+                    RouterEvent::LockFromCorner => {
+                        let p = c.platform.clone();
+                        std::thread::spawn(move || {
+                            p.lock_screen();
+                        });
+                        continue;
+                    }
+                    RouterEvent::FindPointer { on, at } => {
+                        if on == flowkvm_state::LOCAL_OWNER {
+                            hub.emit(EngineEvent::FindPointer { x: at.0, y: at.1 });
+                        } else {
+                            let id = c
+                                .machines
+                                .lock()
+                                .entries
+                                .get(on as usize - 1)
+                                .map(|e| e.machine_id);
+                            if let Some(id) = id {
+                                c.tell(id, crate::sync::Control::FindPointer);
+                            }
+                        }
+                        continue;
+                    }
                     RouterEvent::StayChanged(on) => {
                         hub.emit(EngineEvent::Notice {
                             message: if on {
@@ -1647,6 +1745,7 @@ impl Inner {
                             .map(|e| e.machine_id)
                     })
                     .flatten();
+                c.tell_pointer(*hub.pointer_on.read());
                 if to == flowkvm_state::LOCAL_OWNER
                     && matches!(reason, SwitchReason::Edge | SwitchReason::Jump)
                 {
@@ -2076,11 +2175,20 @@ impl Inner {
             loop {
                 tick.tick().await;
                 let Some(i) = inner.upgrade() else { break };
-                let want = i.cfg.read().input.stay_in_fullscreen && i.hub.session_count() > 0;
-                let on = want && i.platform.foreground_is_fullscreen();
+                let (full, apps) = {
+                    let c = i.cfg.read();
+                    (c.input.stay_in_fullscreen, c.input.stay_apps.clone())
+                };
+                let connected = i.hub.session_count() > 0;
+                let on = connected
+                    && ((full && i.platform.foreground_is_fullscreen())
+                        || (!apps.is_empty()
+                            && i.platform
+                                .foreground_app()
+                                .is_some_and(|a| flowkvm_input_windows::app_listed(&apps, &a))));
                 let was = i.router_shared.auto_stay.swap(on, Relaxed);
                 if was != on {
-                    tracing::info!(on, "full-screen app: staying on this PC");
+                    tracing::info!(on, "full-screen or chosen app in front: staying on this PC");
                     i.hub.emit(EngineEvent::Status);
                 }
             }
