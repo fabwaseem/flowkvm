@@ -432,6 +432,7 @@ export const api = {
   uiInfo: () => invoke<{ mica: boolean; os: PeerOs }>("ui_info"),
   permissions: () => invoke<PermissionItem[]>("get_permissions"),
   requestPermissions: () => invoke<void>("request_permissions"),
+  resetPermissions: () => invoke<void>("reset_permissions"),
   openPermissionSettings: (id: string) => invoke<boolean>("open_permission_settings", { id }),
   unpair: (machineId: string) => invoke<void>("unpair", { machineId }),
   disconnect: () => invoke<void>("disconnect"),
