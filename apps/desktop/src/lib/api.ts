@@ -286,6 +286,7 @@ export interface Config {
     dim_other_screens: boolean;
     find_pointer: boolean;
     stay_apps: string[];
+    hot_corners: { top_left: string; top_right: string; bottom_left: string; bottom_right: string };
     switch_modifiers: string;
     stay_hotkey: string;
     stay_in_fullscreen: boolean;
