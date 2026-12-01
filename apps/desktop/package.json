@@ -1,7 +1,7 @@
 {
   "name": "flowkvm-desktop",
   "private": true,
-  "version": "0.8.2",
+  "version": "0.8.3",
   "author": "fabwaseem (Anjum Labs) (https://fabwaseem.com)",
   "homepage": "https://fabwaseem.github.io/flowkvm/",
   "type": "module",

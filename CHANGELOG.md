@@ -6,6 +6,23 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-01
+
+### Added
+- **Three- and four-finger touchpad gestures on the other PC (Windows):** while the pointer is
+  on another PC, swipes and taps on a laptop's precision touchpad are sent there as the
+  matching shortcuts (Task View, show desktop, switch apps, switch desktops, search,
+  notifications).
+- **One pointer on screen:** while the pointer is on another PC, this PC hides its own cursor
+  (Windows); it comes back as soon as the pointer returns.
+- The FlowKVM Remote phone app has FlowKVM's icon.
+
+### Fixed
+- **Phone remote:** accepting a phone sometimes left it waiting (a repeated request from the
+  phone took the answer meant for the first one).
+- **Send to:** a development build could take over the "FlowKVM (other PC)" entry, which then
+  opened a console window and sent nothing; the app now always points it at itself.
+
 ## [0.8.2] - 2026-12-01
 
 ### Added
