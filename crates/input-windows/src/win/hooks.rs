@@ -207,6 +207,8 @@ fn hook_thread_main<F>(
 
     let mut ticks: u32 = 0;
     let mut last_reinstall = Instant::now();
+    // A cursor left hidden by a previous run that ended suddenly comes back.
+    show_system_cursors();
     let catcher = ScrollCatcher::create();
     let mut msg = MSG::default();
     loop {
@@ -257,6 +259,7 @@ fn hook_thread_main<F>(
     unsafe {
         let _ = KillTimer(None, timer);
     }
+    show_system_cursors();
     uninstall(&hooks);
     STATE.with(|s| *s.borrow_mut() = None);
 }
@@ -319,6 +322,8 @@ impl ScrollCatcher {
                 None,
             )
             .ok()?;
+            // Three- and four-finger gestures, read from the touchpad itself.
+            super::gestures::register(hwnd);
             // Nearly invisible (fully transparent windows don't receive mouse messages).
             let _ = SetLayeredWindowAttributes(
                 hwnd,
@@ -333,8 +338,16 @@ impl ScrollCatcher {
         }
     }
 
-    /// Show it under the cursor while the pointer is on another PC; hide it otherwise.
+    /// Show it under the cursor while the pointer is on another PC; hide it otherwise. The
+    /// cursor itself is hidden meanwhile, so only the PC that has the pointer shows one.
     fn update(&self, remote: bool) {
+        if remote != self.shown.get() {
+            if remote {
+                hide_system_cursors();
+            } else {
+                show_system_cursors();
+            }
+        }
         use windows::Win32::Foundation::POINT;
         use windows::Win32::UI::WindowsAndMessaging::{
             GetCursorPos, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
@@ -361,6 +374,84 @@ impl ScrollCatcher {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
         }
+    }
+}
+
+thread_local! {
+    static LAST_REMOTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static GESTURES: RefCell<super::gestures::Gestures> = RefCell::new(Default::default());
+}
+
+/// A touchpad gesture made while the pointer is on another PC: press its shortcut there.
+fn send_gesture(g: super::gestures::Gesture) {
+    let keys = super::gestures::gesture_keys(g);
+    let code = |k: u16| Some(flowkvm_protocol::KeyCode::kb(k));
+    for &k in keys {
+        with_handler(|h| h.on_hid_key(code(k), false));
+    }
+    for &k in keys.iter().rev() {
+        with_handler(|h| h.on_hid_key(code(k), true));
+    }
+}
+
+/// The pointer just moved to or from another PC: wake this thread's loop, which updates the
+/// cursor and the scroll catcher right after the hook returns (not inside it).
+fn note_remote_change() {
+    let remote = with_handler(|h| h.is_remote());
+    if LAST_REMOTE.with(|l| l.replace(remote)) != remote {
+        // SAFETY: posting to our own thread.
+        unsafe {
+            let _ = PostThreadMessageW(GetCurrentThreadId(), WM_FLOWKVM_WAKE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Every standard cursor shape, replaced by an invisible one while the pointer is elsewhere.
+const CURSOR_IDS: [u32; 14] = [
+    32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650,
+    32651,
+];
+
+fn hide_system_cursors() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateCursor, SetSystemCursor, SYSTEM_CURSOR_ID,
+    };
+    let and = [0xFFu8; 32 * 4];
+    let xor = [0u8; 32 * 4];
+    // SAFETY: masks are 32x32 monochrome (4 bytes a row); SetSystemCursor takes ownership.
+    unsafe {
+        let Ok(hinst) = GetModuleHandleW(None) else {
+            return;
+        };
+        for id in CURSOR_IDS {
+            if let Ok(c) = CreateCursor(
+                windows::Win32::Foundation::HINSTANCE(hinst.0),
+                0,
+                0,
+                32,
+                32,
+                and.as_ptr() as *const _,
+                xor.as_ptr() as *const _,
+            ) {
+                let _ = SetSystemCursor(c, SYSTEM_CURSOR_ID(id));
+            }
+        }
+    }
+}
+
+/// Put the user's cursors back (reloads the cursor scheme).
+fn show_system_cursors() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_SETCURSORS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    // SAFETY: no pointers.
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETCURSORS,
+            0,
+            None,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
     }
 }
 
@@ -392,6 +483,15 @@ unsafe extern "system" fn catcher_proc(
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        // WM_INPUT: touchpad reports (only while the pointer is elsewhere).
+        0x00FF => {
+            if LAST_REMOTE.with(|l| l.get()) {
+                if let Some(g) = GESTURES.with(|x| x.borrow_mut().on_input(lparam)) {
+                    send_gesture(g);
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
@@ -504,6 +604,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
         if !injected {
             if let Some(ev) = parse_mouse(wparam.0 as u32, ms) {
                 let suppress = with_handler(|h| h.on_mouse(ev));
+                note_remote_change();
                 record(start, true);
                 if suppress {
                     return LRESULT(1);
@@ -532,6 +633,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 up: flags & LLKHF_UP != 0,
             };
             let suppress = with_handler(|h| h.on_key(ev));
+            note_remote_change();
             record(start, false);
             if suppress {
                 return LRESULT(1);

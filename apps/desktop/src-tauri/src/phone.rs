@@ -26,9 +26,10 @@ use tokio::net::TcpStream;
 
 const PAGE: &str = include_str!("phone_page.html");
 static GENERATION: AtomicU64 = AtomicU64::new(0);
-/// Phones waiting for Accept / Decline, by id.
-static PENDING: Mutex<Option<HashMap<String, tokio::sync::oneshot::Sender<bool>>>> =
-    Mutex::new(None);
+/// Phones waiting for Accept / Decline, by id: the answer (None until given). Every request
+/// from the same phone (a retry, a reloaded page) waits for the same answer.
+type Answer = tokio::sync::watch::Sender<Option<bool>>;
+static PENDING: Mutex<Option<HashMap<String, (Answer, Instant)>>> = Mutex::new(None);
 /// Addresses whose request was just declined (they can't ask again for a minute).
 static DECLINED: Mutex<Option<HashMap<IpAddr, Instant>>> = Mutex::new(None);
 
@@ -62,13 +63,13 @@ pub(crate) fn forget(dir: &Path, id: &str) {
 
 /// The answer to a phone's request (Accept / Decline on this PC).
 pub(crate) fn decide(id: &str, accept: bool) {
-    let tx = PENDING
+    let entry = PENDING
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(HashMap::new)
         .remove(id);
-    if let Some(tx) = tx {
-        let _ = tx.send(accept);
+    if let Some((tx, _)) = entry {
+        let _ = tx.send(Some(accept));
     }
 }
 
@@ -230,26 +231,41 @@ async fn handle(
             if recently_declined(ip) {
                 return s.write_all(reply("403 Forbidden").as_bytes()).await;
             }
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            PENDING
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_with(HashMap::new)
-                .insert(id.clone(), tx);
-            tracing::info!(%ip, %name, "phone asks to connect");
-            crate::show_main(app);
-            let _ = app.emit("phone-request", json!({ "id": id, "name": name }));
-            let answer = tokio::time::timeout(Duration::from_secs(90), rx).await;
-            let _ = app.emit("phone-request-done", json!({ "id": id }));
+            // Join the request already waiting for this phone, or ask the user.
+            let (mut rx, first) = {
+                let mut g = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+                let m = g.get_or_insert_with(HashMap::new);
+                m.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(120));
+                match m.get(&id) {
+                    Some((tx, _)) => (tx.subscribe(), false),
+                    None => {
+                        let (tx, rx) = tokio::sync::watch::channel(None);
+                        m.insert(id.clone(), (tx, Instant::now()));
+                        (rx, true)
+                    }
+                }
+            };
+            if first {
+                tracing::info!(%ip, %name, "phone asks to connect");
+                crate::show_main(app);
+                let _ = app.emit("phone-request", json!({ "id": id, "name": name }));
+            }
+            let answer =
+                tokio::time::timeout(Duration::from_secs(90), rx.wait_for(|a| a.is_some()))
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok().and_then(|a| *a));
             match answer {
-                Ok(Ok(true)) => {
+                Some(true) => {
+                    // The answer may reach several requests: save the phone once.
                     let mut l = phones(dir);
-                    l.retain(|p| p.id != id);
-                    l.push(Phone { id, name });
-                    save_phones(dir, &l);
+                    if !l.iter().any(|p| p.id == id) {
+                        l.push(Phone { id, name });
+                        save_phones(dir, &l);
+                    }
                     s.write_all(reply("204 No Content").as_bytes()).await
                 }
-                Ok(Ok(false)) => {
+                Some(false) => {
                     DECLINED
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -257,8 +273,16 @@ async fn handle(
                         .insert(ip, Instant::now());
                     s.write_all(reply("403 Forbidden").as_bytes()).await
                 }
-                _ => {
-                    decide(&id, false);
+                None => {
+                    // Nobody answered: the prompt goes away; asking again shows it again.
+                    if first {
+                        PENDING
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get_or_insert_with(HashMap::new)
+                            .remove(&id);
+                        let _ = app.emit("phone-request-done", json!({ "id": id }));
+                    }
                     s.write_all(reply("408 Request Timeout").as_bytes()).await
                 }
             }
@@ -671,6 +695,28 @@ fn sha1(data: &[u8]) -> [u8; 20] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_requests_share_one_answer() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string();
+            let (tx, rx1) = tokio::sync::watch::channel(None);
+            PENDING
+                .lock()
+                .unwrap()
+                .get_or_insert_with(HashMap::new)
+                .insert(id.clone(), (tx, Instant::now()));
+            let rx2 = PENDING.lock().unwrap().as_ref().unwrap()[&id].0.subscribe();
+            decide(&id, true);
+            for mut rx in [rx1, rx2] {
+                assert_eq!(*rx.wait_for(|a| a.is_some()).await.unwrap(), Some(true));
+            }
+        });
+    }
 
     #[test]
     fn allowed_phones_are_recognised() {
