@@ -7,6 +7,8 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Pre-paired fleets:** PCs given the same `fleet_code` in `policy.toml` pair with each other
+  by themselves (see docs/DISTRIBUTION.md), for offices that set up many desks.
 - **"Stay during full-screen apps" on macOS:** the pointer stays on a Mac while a full-screen
   app, game, video or presentation is in front (already on Windows and Linux X11).
 - **Key mappings per PC** (Devices → a PC → Key mappings): keys that type as other keys on

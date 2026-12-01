@@ -65,6 +65,10 @@ pub struct NetworkConfig {
     pub bind_address: String,
     /// Client: manual host address ("192.168.1.10" or "192.168.1.10:47800"); empty = discovery.
     pub host_address: String,
+    /// Pre-paired fleets: PCs given the same 8-character code (usually in `policy.toml`) pair
+    /// with each other by themselves: the PC that shares keeps pairing open with it, a
+    /// controlled PC with no PC yet pairs with it. Empty: off.
+    pub fleet_code: String,
     pub discovery: bool,
     pub auto_reconnect: bool,
     pub heartbeat_ms: u64,
@@ -83,6 +87,7 @@ impl Default for NetworkConfig {
             discovery_port: DEFAULT_DISCOVERY_PORT,
             bind_address: "0.0.0.0".into(),
             host_address: String::new(),
+            fleet_code: String::new(),
             discovery: true,
             auto_reconnect: true,
             heartbeat_ms: 250,
