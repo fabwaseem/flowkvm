@@ -69,7 +69,7 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
   const bothNote = cfg.app.sync_shared_settings
     ? others.length
       ? ` Changing it here changes it on ${others.join(", ")} too.`
-      : " Changing it here changes it on your other PCs too when they connect with FlowKVM 0.7.1 or later."
+      : " Changing it here changes it on your other PCs too when they connect with FlowKVM 0.8 or later."
     : " Turn it on on each PC.";
 
   return (

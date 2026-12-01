@@ -1826,8 +1826,10 @@ impl Inner {
         if let Some(n) = self.platform.wifi_name() {
             return format!("Wi-Fi: {n}");
         }
-        list_interfaces()
-            .first()
+        // The adapter of the network the PC is on, not a VPN or virtual machine adapter
+        // (their order changes between restarts, which would look like a new network).
+        let ifs = list_interfaces();
+        main_interface(&ifs)
             .map(|i| {
                 let mask = u32::MAX.checked_shl(32 - i.prefix_len as u32).unwrap_or(0);
                 let net = std::net::Ipv4Addr::from(u32::from(i.ip) & mask);
@@ -2522,4 +2524,78 @@ fn hook_command(cmd: &str, event: &str, pc: &str, reason: &str) -> std::process:
         .env("FLOWKVM_REASON", reason)
         .stdin(std::process::Stdio::null());
     c
+}
+
+/// Adapters of virtual machines, containers and VPNs, which don't say what network the PC is on.
+fn is_virtual_adapter(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    [
+        "vethernet",
+        "wsl",
+        "hyper-v",
+        "virtualbox",
+        "vbox",
+        "vmware",
+        "vmnet",
+        "docker",
+        "br-",
+        "virbr",
+        "veth",
+        "tailscale",
+        "zerotier",
+        "wireguard",
+        "wg",
+        "tun",
+        "tap",
+        "utun",
+        "openvpn",
+        "nordlynx",
+        "loopback",
+        "bridge",
+        "npcap",
+    ]
+    .iter()
+    .any(|k| n.starts_with(k) || n.contains(&format!(" {k}")) || n.contains(&format!("({k}")))
+}
+
+/// The adapter that says which network this PC is on: a real adapter with a private
+/// address, ordered by name so the choice is the same every time.
+fn main_interface(
+    ifs: &[flowkvm_networking::discovery::InterfaceInfo],
+) -> Option<&flowkvm_networking::discovery::InterfaceInfo> {
+    let mut real: Vec<_> = ifs
+        .iter()
+        .filter(|i| !is_virtual_adapter(&i.name))
+        .collect();
+    real.sort_by_key(|i| (!i.ip.is_private(), i.name.clone()));
+    real.first().copied().or(ifs.first())
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+    use flowkvm_networking::discovery::InterfaceInfo;
+
+    fn i(name: &str, ip: [u8; 4]) -> InterfaceInfo {
+        InterfaceInfo {
+            name: name.into(),
+            ip: ip.into(),
+            broadcast: None,
+            prefix_len: 24,
+        }
+    }
+
+    #[test]
+    fn the_network_is_named_by_the_real_adapter() {
+        let ifs = vec![
+            i("vEthernet (WSL)", [172, 20, 0, 1]),
+            i("Tailscale", [100, 64, 0, 3]),
+            i("Wi-Fi", [192, 168, 1, 20]),
+        ];
+        assert_eq!(main_interface(&ifs).unwrap().name, "Wi-Fi");
+        let ifs = vec![i("docker0", [172, 17, 0, 1]), i("enp3s0", [10, 0, 0, 5])];
+        assert_eq!(main_interface(&ifs).unwrap().name, "enp3s0");
+        assert!(is_virtual_adapter("VMware Network Adapter VMnet8"));
+        assert!(!is_virtual_adapter("Ethernet"));
+    }
 }

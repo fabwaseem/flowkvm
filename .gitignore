@@ -8,3 +8,8 @@ apps/desktop/src-tauri/gen/
 # Local secrets (never commit)
 .env
 .env.*
+
+# Phone app: generated projects and build output
+apps/mobile/node_modules/
+apps/mobile/src-tauri/target/
+apps/mobile/src-tauri/gen/
