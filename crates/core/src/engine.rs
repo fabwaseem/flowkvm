@@ -245,6 +245,13 @@ pub(crate) fn router_options(cfg: &Config) -> RouterOptions {
         jump_modifiers: crate::hotkey::parse_modifiers(&cfg.input.switch_modifiers).ok(),
         stay_hotkey: Hotkey::parse(&cfg.input.stay_hotkey).ok(),
         find_pointer: cfg.input.find_pointer,
+        hot_corners: [
+            &cfg.input.hot_corners.top_left,
+            &cfg.input.hot_corners.top_right,
+            &cfg.input.hot_corners.bottom_left,
+            &cfg.input.hot_corners.bottom_right,
+        ]
+        .map(|s| crate::router::CornerAction::parse(s)),
     }
 }
 
@@ -1649,6 +1656,13 @@ impl Inner {
                                 y: at.1,
                             });
                         }
+                        continue;
+                    }
+                    RouterEvent::LockFromCorner => {
+                        let p = c.platform.clone();
+                        std::thread::spawn(move || {
+                            p.lock_screen();
+                        });
                         continue;
                     }
                     RouterEvent::FindPointer { on, at } => {

@@ -88,7 +88,37 @@ pub struct RouterOptions {
     pub stay_hotkey: Option<Hotkey>,
     /// Tapping Ctrl on its own, or shaking the mouse, shows where the pointer is.
     pub find_pointer: bool,
+    /// What pushing into each screen corner does: top left, top right, bottom left, bottom
+    /// right.
+    pub hot_corners: [CornerAction; 4],
 }
+
+/// What pushing into a screen corner does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CornerAction {
+    #[default]
+    None,
+    /// Go to the next PC (left to right as arranged, then back to the first).
+    NextPc,
+    /// Turn "Stay on this PC" on or off.
+    Stay,
+    /// Lock this PC (the others follow with "Lock together").
+    Lock,
+}
+
+impl CornerAction {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "next_pc" => Self::NextPc,
+            "stay" => Self::Stay,
+            "lock" => Self::Lock,
+            _ => Self::None,
+        }
+    }
+}
+
+/// Pushing this far into a corner (pixels of mouse travel) sets it off.
+const CORNER_PUSH: i32 = 90;
 
 /// What it takes to cross an edge onto a PC.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -192,6 +222,8 @@ pub enum RouterEvent {
     /// Ctrl was tapped on its own or the mouse was shaken: show where the pointer is, on PC
     /// `on` (at `at` in its coordinates when it is this PC).
     FindPointer { on: MachineIdx, at: (i32, i32) },
+    /// A screen corner set to "Lock" was pushed into.
+    LockFromCorner,
 }
 
 /// Tapping Ctrl on its own or shaking the mouse asks "where is my pointer?".
@@ -340,6 +372,9 @@ pub struct Router<IO: RouterIo> {
     /// DragAtEdge was sent for the button press in progress.
     drag_told: bool,
     finder: Finder,
+    /// The corner the pointer is pushing into (0 top left … 3 bottom right), how far, and
+    /// whether it already went off.
+    corner: Option<(usize, i32, bool)>,
     shared: Arc<RouterShared>,
     events: Option<mpsc::UnboundedSender<RouterEvent>>,
 }
@@ -376,6 +411,7 @@ impl<IO: RouterIo> Router<IO> {
             swallowed: None,
             drag_told: false,
             finder: Finder::default(),
+            corner: None,
             shared,
             events,
         }
@@ -682,7 +718,96 @@ impl<IO: RouterIo> Router<IO> {
         }
     }
 
+    /// Hot corners: `pos` is where the pointer is on PC `on` (its own coordinates) and
+    /// (dx, dy) the mouse's motion.
+    fn corner_push(&mut self, on: MachineIdx, pos: (i32, i32), dx: i32, dy: i32) {
+        if self
+            .opts
+            .hot_corners
+            .iter()
+            .all(|a| *a == CornerAction::None)
+        {
+            return;
+        }
+        // An outer corner of the screen it is on: no other screen of that PC continues
+        // past it on either side.
+        let Some(b) = self
+            .layout
+            .monitor_at(on, pos.0, pos.1)
+            .and_then(|i| self.layout.machine(on)?.monitors.get(i))
+            .map(|m| m.rect)
+        else {
+            self.corner = None;
+            return;
+        };
+        let open = |x: i32, y: i32| self.layout.monitor_at(on, x, y).is_none();
+        let left = pos.0 <= b.x && open(b.x - 1, pos.1);
+        let right = pos.0 >= b.right() - 1 && open(b.right(), pos.1);
+        let top = pos.1 <= b.y && open(pos.0, b.y - 1);
+        let bottom = pos.1 >= b.bottom() - 1 && open(pos.0, b.bottom());
+        let which = match (left, right, top, bottom) {
+            (true, _, true, _) => Some(0),
+            (_, true, true, _) => Some(1),
+            (true, _, _, true) => Some(2),
+            (_, true, _, true) => Some(3),
+            _ => None,
+        };
+        let Some(c) = which.filter(|c| self.opts.hot_corners[*c] != CornerAction::None) else {
+            self.corner = None;
+            return;
+        };
+        let out_x = if left { -dx } else { dx };
+        let out_y = if top { -dy } else { dy };
+        let push = out_x.max(0) + out_y.max(0);
+        // Only pushing on once it is there counts (not the move that reached the corner).
+        let (total, fired) = match self.corner {
+            Some((k, t, f)) if k == c => (t.saturating_add(push), f),
+            _ => (0, false),
+        };
+        self.corner = Some((c, total, fired || total >= CORNER_PUSH));
+        if fired || total < CORNER_PUSH {
+            return;
+        }
+        match self.opts.hot_corners[c] {
+            CornerAction::NextPc => {
+                let alive: Vec<MachineIdx> = self
+                    .layout
+                    .order_left_to_right()
+                    .into_iter()
+                    .filter(|m| *m == HOST || self.alive(*m))
+                    .collect();
+                if let Some(i) = alive.iter().position(|m| *m == self.owner) {
+                    let next = alive[(i + 1) % alive.len()];
+                    if next != self.owner {
+                        self.jump_to(next);
+                    }
+                }
+            }
+            CornerAction::Stay => {
+                let on = !self.shared.stay.load(Relaxed);
+                self.shared.stay.store(on, Relaxed);
+                if let Some(tx) = &self.events {
+                    let _ = tx.send(RouterEvent::StayChanged(on));
+                }
+            }
+            CornerAction::Lock => {
+                if let Some(tx) = &self.events {
+                    let _ = tx.send(RouterEvent::LockFromCorner);
+                }
+            }
+            CornerAction::None => {}
+        }
+    }
+
     fn on_move(&mut self, x: i32, y: i32, now: Instant) -> bool {
+        if self.owner == LOCAL_OWNER {
+            let (px, py) = self.last_local;
+            let pos = self.layout.clamp_to_machine(HOST, x, y);
+            self.corner_push(HOST, pos, x - px, y - py);
+        } else {
+            let (o, pos) = (self.owner, self.remote_pos);
+            self.corner_push(o, pos, x - self.park.0, y - self.park.1);
+        }
         if self.opts.find_pointer && !self.ownership.any_button_held() {
             let dx = if self.owner == LOCAL_OWNER {
                 x - self.last_local.0

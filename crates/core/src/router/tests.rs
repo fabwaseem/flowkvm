@@ -65,6 +65,7 @@ fn opts() -> RouterOptions {
         jump_modifiers: Some(crate::hotkey::parse_modifiers("Ctrl+Alt").unwrap()),
         stay_hotkey: Some(Hotkey::parse("Ctrl+Alt+Shift+S").unwrap()),
         find_pointer: true,
+        hot_corners: Default::default(),
     }
 }
 
@@ -762,4 +763,41 @@ fn tapping_ctrl_alone_or_shaking_finds_the_pointer() {
         }
     }
     assert!(f.events.try_recv().is_err());
+}
+
+#[test]
+fn pushing_into_a_hot_corner_runs_its_action() {
+    let mut f = fixture(64);
+    let mut o = opts();
+    o.hot_corners = [
+        CornerAction::NextPc,
+        CornerAction::None,
+        CornerAction::Stay,
+        CornerAction::None,
+    ];
+    f.r.handle(RouterCommand::SetOptions(o));
+    // Top left of the left screen (the main screen's top left corner has a screen next to it).
+    f.mv(-1800, 100);
+    f.mv(-1920, 0);
+    assert_eq!(f.r.owner(), LOCAL_OWNER, "reaching it isn't enough");
+    f.mv(-1970, -50); // pushing on
+    f.mv(-2020, -100);
+    assert_eq!(f.r.owner(), 1, "next PC");
+    f.r.force_local(SwitchReason::Emergency);
+    f.advance(1000);
+    // Bottom left: Stay, once per push.
+    f.mv(-1800, 1000);
+    f.mv(-1920, 1079);
+    f.mv(-1980, 1120);
+    assert!(f.r.shared.stay.load(Relaxed));
+    f.mv(-2040, 1160);
+    assert!(
+        f.r.shared.stay.load(Relaxed),
+        "not toggled back by the same push"
+    );
+    // A corner with no action does nothing.
+    f.mv(100, 100);
+    f.mv(2559, 0);
+    f.mv(2600, -50);
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
 }

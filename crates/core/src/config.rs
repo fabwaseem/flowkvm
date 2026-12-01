@@ -121,6 +121,8 @@ pub struct InputConfig {
     pub stay_in_fullscreen: bool,
     /// Stay on this PC while one of these apps is in front ("photoshop", "game.exe").
     pub stay_apps: Vec<String>,
+    /// What pushing into each screen corner does.
+    pub hot_corners: HotCorners,
     /// What it takes to cross an edge onto another PC (unless a PC has its own rule).
     pub edge: EdgeConfig,
     /// Settings for single PCs.
@@ -237,6 +239,7 @@ impl Default for InputConfig {
             stay_hotkey: "Ctrl+Alt+Shift+S".into(),
             stay_in_fullscreen: false,
             stay_apps: Vec::new(),
+            hot_corners: HotCorners::default(),
             edge: EdgeConfig::default(),
             per_pc: Vec::new(),
             lock_together: false,
@@ -748,4 +751,14 @@ impl Config {
         *slot = on;
         true
     }
+}
+
+/// What pushing into each screen corner does: "" (nothing), "next_pc", "stay" or "lock".
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotCorners {
+    pub top_left: String,
+    pub top_right: String,
+    pub bottom_left: String,
+    pub bottom_right: String,
 }

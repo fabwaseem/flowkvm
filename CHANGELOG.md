@@ -12,6 +12,8 @@ All notable changes are documented here. The format follows
 - **Stay on this PC for chosen apps:** list apps (Settings → Stay on this PC) and the pointer
   stays on this PC while one of them is in front, like the full-screen rule. Windows, macOS and
   Linux X11.
+- **Hot corners** (Settings → Hot corners): push the pointer into a corner of a screen, on
+  whichever PC has it, to go to the next PC, turn "Stay on this PC" on or off, or lock.
 - **Find my pointer** (on by default): tap Ctrl on its own or shake the mouse and a ring shows
   where the pointer is, on whichever PC has it.
 

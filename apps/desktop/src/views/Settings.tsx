@@ -211,6 +211,29 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         <SettingsCard icon={EyeIcon} title="Dim the other screens" description="This PC's screens dim a little while the pointer is on another PC, so you always see where you are" keywords="dim darken inactive screen focus">
           <Toggle checked={cfg.input.dim_other_screens} onChange={(v) => update((c) => (c.input.dim_other_screens = v))} label="Dim the other screens" />
         </SettingsCard>
+        <Expander icon={Cursor01Icon} title="Hot corners" description="Push the pointer into a corner of a screen to go to the next PC, stay on this PC or lock" keywords="corner screen edge action lock next">
+          {(
+            [
+              ["top_left", "Top left"],
+              ["top_right", "Top right"],
+              ["bottom_left", "Bottom left"],
+              ["bottom_right", "Bottom right"],
+            ] as const
+          ).map(([key, title]) => (
+            <SubRow key={key} title={title} description="Works on whichever PC has the pointer">
+              <Select
+                value={cfg.input.hot_corners[key]}
+                onChange={(v) => update((c) => (c.input.hot_corners[key] = v))}
+                options={[
+                  { value: "", label: "Nothing" },
+                  { value: "next_pc", label: "Next PC" },
+                  { value: "stay", label: "Stay on this PC on / off" },
+                  { value: "lock", label: "Lock (with Lock together, all PCs)" },
+                ]}
+              />
+            </SubRow>
+          ))}
+        </Expander>
         <SettingsCard icon={KeyboardIcon} title="Release shortcut" description="Brings the pointer back to this PC and releases every key, from anywhere" keywords="emergency stuck keys hotkey">
           <CommitText value={cfg.input.emergency_hotkey} className="w-[200px] font-mono" onCommit={(v) => update((c) => (c.input.emergency_hotkey = v))} />
         </SettingsCard>
