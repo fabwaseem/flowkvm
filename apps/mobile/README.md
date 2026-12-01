@@ -11,7 +11,7 @@ It does what the browser page the PC serves does, plus:
 - connects from Rust, so phones' restrictions on unencrypted connections from app pages
   don't get in the way.
 
-Built with [Tauri 2](https://v2.tauri.app/) (Rust + a small web page in `src/`). It has its
+Built with [Tauri 2](https://v2.tauri.app/) (Rust + the remote page in `apps/phone-ui/`, the same page the PC serves to phone browsers). It has its
 own Cargo workspace and isn't built with the desktop app.
 
 ## Build
@@ -64,11 +64,13 @@ Same messages as the PC's own page (`apps/desktop/src-tauri/src/phone.rs`):
 
 | Message | Meaning |
 | --- | --- |
-| `{"t":"m","x":5,"y":-3}` | move the pointer by (x, y) |
+| `{"t":"m","x":5,"y":-3}` | move the pointer by (x, y); past a screen edge it goes on to the next PC |
 | `{"t":"b","b":1,"d":true}` | button 1 (left), 2 (right) or 3 (middle) down/up |
 | `{"t":"w","x":0,"y":-40}` | scroll |
 | `{"t":"k","c":"hello"}` | type text |
-| `{"t":"s","k":"Enter"}` | a special key (Enter, Backspace, Escape, Tab, arrows, Home, End, Delete) |
+| `{"t":"s","k":"Enter"}` | a named key (Enter, Backspace, Escape, Tab, arrows, Home, End, PageUp, PageDown, Insert, Delete, PrintScreen, F1–F12) |
+| `{"t":"x","c":"ctrl+shift+t"}` | a shortcut; parts are modifiers (ctrl, alt, shift, win), letters, key names or media keys (volumeup, volumedown, mute, playpause, next, prev) |
+| `{"t":"z","d":120}` | pinch zoom: Ctrl + scroll (positive zooms in) |
 | `{"t":"sw","id":"…"}` | move the pointer to a PC (`""` = the PC the phone is connected to) |
 
-Needs FlowKVM 0.8.2 or later on the PC (for `/pair`).
+Needs FlowKVM 0.8.2 or later on the PC (for `/pair`); zoom, media keys and edge crossing need 0.9.0.

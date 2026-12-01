@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "dev.flowkvm.remote",
   "build": {
-    "frontendDist": "../src"
+    "frontendDist": "../../phone-ui"
   },
   "app": {
     "windows": [
@@ -15,7 +15,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
+      "csp": null
     },
     "withGlobalTauri": true
   },
