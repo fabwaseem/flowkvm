@@ -1,0 +1,24 @@
+[package]
+name = "flowkvm-remote"
+description = "FlowKVM Remote: a phone app that is a touchpad and keyboard for your PCs"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/fabwaseem/flowkvm"
+
+# Its own workspace: built with the Android/iOS tool chains, not with the desktop app.
+[workspace]
+
+[lib]
+name = "flowkvm_remote_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+tokio = { version = "1", features = ["net", "io-util", "time", "sync", "macros"] }

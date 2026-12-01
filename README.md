@@ -129,9 +129,10 @@ What works where (0.7):
 | Drag files across the screen edge | Yes | Yes | Yes |
 | Both keyboards work both ways (two-way) | Yes | Yes | X11 and Wayland |
 | Control other PCs | Yes | Yes | X11; Wayland through the portal (beta) |
-| Game controllers follow the pointer | Share and receive (ViGEmBus) | No | Receive |
-| Sound follows the pointer | Yes | No | No |
+| Game controllers follow the pointer | Share and receive (ViGEmBus, set up in one click) | Share | Share and receive |
+| Sound follows the pointer | Yes | Plays; sends with a loopback device (BlackHole) | Yes (PulseAudio or PipeWire) |
 | Phone remote, local API, event commands | Yes | Yes | Yes |
+| PCs on different networks (relay) | Yes | Yes | Yes |
 
 On a Mac, FlowKVM asks for **Accessibility** (to be controlled) and **Input Monitoring** (to control
 other PCs) in System Settings → Privacy & Security; Home shows what's missing. On Linux under
@@ -202,8 +203,8 @@ other, use `./scripts/dev.ps1`.
 
 ## Roadmap
 
-Coming next: code signing for Windows and the Microsoft Store, a relay for connecting across the
-internet without a VPN, and more languages. The full list is in [ROADMAP.md](ROADMAP.md).
+Coming next: code signing for Windows and the Microsoft Store, a hosted relay and the phone app in the
+app stores, and more languages. The full list is in [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 

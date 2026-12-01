@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#1c1c1c" />
+    <title>FlowKVM Remote</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <!-- Your PCs -->
+    <main id="list" class="screen">
+      <h1>FlowKVM Remote</h1>
+      <p class="hint">A touchpad and keyboard for your PCs. Turn on Settings → Phone remote in FlowKVM on a PC, then add it here.</p>
+      <div id="saved"></div>
+      <form id="add" class="card">
+        <h2>Add a PC</h2>
+        <label>Name <input id="name" placeholder="Desk" autocomplete="off" /></label>
+        <label>Address <input id="addr" placeholder="192.168.1.20:47812" autocomplete="off" autocapitalize="off" inputmode="url" /></label>
+        <label>PIN <input id="pin" placeholder="6 digits" inputmode="numeric" maxlength="6" autocomplete="off" /></label>
+        <p class="small">Both are shown on the PC under Settings → Phone remote. The phone must be on the same Wi-Fi.</p>
+        <button type="submit" class="accent">Add and connect</button>
+        <p id="adderr" class="err"></p>
+      </form>
+    </main>
+
+    <!-- The remote -->
+    <main id="remote" class="screen" hidden>
+      <header>
+        <button id="back" class="flat" aria-label="Back to your PCs">‹</button>
+        <span id="state"><span class="dot"></span><span id="statetext">Connecting…</span></span>
+        <span id="owner"></span>
+      </header>
+      <div id="pcs" class="pcs"></div>
+      <div id="pad" aria-label="Touchpad: move a finger to move the pointer, tap to click, two fingers to scroll">
+        <span>Move · tap to click · two fingers to scroll or right-click</span>
+      </div>
+      <div class="row">
+        <button id="left">Left</button>
+        <button id="kbtn">Keyboard</button>
+        <button id="right">Right</button>
+      </div>
+      <div class="keys">
+        <button data-k="Escape">Esc</button>
+        <button data-k="Tab">Tab</button>
+        <button data-k="ArrowUp">↑</button>
+        <button data-k="Backspace">⌫</button>
+        <button data-k="Enter">⏎</button>
+        <button data-k="Home">Home</button>
+        <button data-k="ArrowLeft">←</button>
+        <button data-k="ArrowDown">↓</button>
+        <button data-k="ArrowRight">→</button>
+        <button data-k="End">End</button>
+      </div>
+      <input id="kb" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Typing goes to the PC" />
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

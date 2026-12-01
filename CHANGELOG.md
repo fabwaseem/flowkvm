@@ -6,6 +6,55 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
+### Added
+- **Relay for PCs on different networks:** home and office, or a laptop anywhere. Both PCs
+  connect out to a relay server, so no router settings are needed, and their connection stays
+  end-to-end encrypted (the relay only passes encrypted bytes along). Settings → Network → PCs
+  on other networks. Run your own with `flowkvm-relay` (a small program and a Docker image; see
+  docs/RELAY.md).
+- **Options that work across PCs stay in step:** turning on two-way control, lock together,
+  keep awake together, sound follows the pointer, use whichever keyboard you touch or keep text
+  formatting on one PC turns it on on the connected PCs too (a “Both PCs” tag marks them; can be
+  turned off).
+- **Find a setting:** a search box at the top of Settings, an icon on every option, and the
+  options regrouped (moving between PCs, working across PCs, clipboard and files, sound and
+  controllers, phone and automation).
+- **Sound follows the pointer on Mac and Linux:** Linux plays and sends sound through
+  PulseAudio or PipeWire; a Mac plays other PCs' sound, and sends its own through a loopback
+  device such as BlackHole.
+- **Game controllers from every system:** controllers connected to a Mac or Linux PC can now be
+  used on other PCs (Xbox, PlayStation and most others), and **Set up** installs what playing
+  them needs with one click (the ViGEmBus driver on Windows, checked against its publisher's
+  signature; controller access on Linux).
+- **Phone remote:** a QR code to scan instead of typing the address, step-by-step instructions,
+  and clear messages on the phone for a wrong PIN, too many tries or an unreachable PC.
+- **FlowKVM Remote phone app** (source in `apps/mobile`, Android and iPhone): remembers your PCs
+  and reconnects by itself.
+- **Local API:** the address and token are shown in Settings (show, copy, make a new one) with
+  ready-to-copy examples; actions also work as plain links (Stream Deck “Website” actions).
+- **Run commands:** a **Test** button shows whether a command works and what it printed, plus
+  example commands to start from.
+- Battery and Wi-Fi of each PC as icons.
+
+### Changed
+- **Keep awake together:** turning it on on one PC is enough, and a screen that already turned
+  off now comes back as soon as you move the mouse on any connected PC.
+- **Large files:** files you send, drag across or paste are never held back by the size limit
+  (it now only applies to pictures and other things sent the moment they are copied).
+- Arrangements per network ignore VPN and virtual machine adapters when telling networks apart.
+
+### Fixed
+- **Two-way control:** the pointer stuttered or barely moved when the other PC's mouse came
+  over while this PC's pointer was elsewhere; each PC now hands its pointer back at once.
+- **Phone remote:** after making a new PIN the phone couldn't connect until FlowKVM restarted.
+- **Drop zone** appeared when holding the mouse button against an edge without dragging files;
+  it now shows only while files are dragged over it.
+- **Show files** after a file was sent opened the wrong folder (it now shows the file in
+  Downloads or your chosen folder).
+- Commands with quotes in them didn't run correctly on Windows.
+
 ## [0.7.0] - 2026-12-01
 
 ### Added
