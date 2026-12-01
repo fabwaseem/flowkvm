@@ -872,3 +872,34 @@ fn typing_on_all_pcs_types_here_and_there() {
     assert!(f.drain().is_empty(), "only here again");
     f.r.on_key(s, true);
 }
+
+#[test]
+fn a_pcs_key_mappings_apply_on_that_pc_only() {
+    use flowkvm_protocol::keys::hid;
+    let mut f = fixture(64);
+    let mut rules = [PcRule::default(); MAX_TARGETS];
+    rules[1].key_map = KeyMap::from_pairs([(hid::CAPS_LOCK, hid::LEFT_CTRL)]);
+    f.r.handle(RouterCommand::SetRules(Box::new(rules)));
+    // On this PC: Caps Lock is Caps Lock.
+    assert!(!f.r.on_key(hid::CAPS_LOCK, false));
+    assert!(!f.r.on_key(hid::CAPS_LOCK, true));
+    // On the laptop: it types Ctrl, down and up.
+    f.mv(2500, 600);
+    f.mv(2570, 600);
+    assert_eq!(f.r.owner(), 1);
+    f.drain();
+    assert!(f.r.on_key(hid::CAPS_LOCK, false));
+    assert!(f.r.on_key(hid::CAPS_LOCK, true));
+    let keys: Vec<(KeyCode, bool)> = f
+        .drain()
+        .into_iter()
+        .filter_map(|m| match m {
+            OutMsg::Input(InputEvent::Key(k)) => Some((k.code, k.up)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(keys, vec![(hid::LEFT_CTRL, false), (hid::LEFT_CTRL, true)]);
+    assert_eq!(crate::hotkey::key_by_name("Caps Lock"), Some(hid::CAPS_LOCK));
+    assert_eq!(crate::hotkey::key_by_name("altgr"), Some(hid::RIGHT_ALT));
+    assert_eq!(crate::hotkey::key_by_name("f5"), hid::function(5));
+}

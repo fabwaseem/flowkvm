@@ -695,7 +695,7 @@ export function EdgeRule({ value, onChange }: { value: EdgeConfig; onChange: (e:
 }
 
 /** Text setting applied on Enter or when focus leaves. */
-function CommitText({ value, onCommit, placeholder, className }: { value: string; onCommit: (v: string) => void; placeholder?: string; className?: string }) {
+export function CommitText({ value, onCommit, placeholder, className }: { value: string; onCommit: (v: string) => void; placeholder?: string; className?: string }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   const commit = () => {

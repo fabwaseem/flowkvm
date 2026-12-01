@@ -48,6 +48,32 @@ fn key_name_to_code(name: &str) -> Option<KeyCode> {
     })
 }
 
+/// Any single key by name, modifiers included ("CapsLock", "RightAlt", "Win", "F5", "A"), for
+/// key mappings.
+pub fn key_by_name(name: &str) -> Option<KeyCode> {
+    let n: String = name
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_uppercase();
+    Some(match n.as_str() {
+        "CAPSLOCK" | "CAPS" => hid::CAPS_LOCK,
+        "NUMLOCK" => hid::NUM_LOCK,
+        "CTRL" | "LEFTCTRL" | "LCTRL" | "CONTROL" => hid::LEFT_CTRL,
+        "RIGHTCTRL" | "RCTRL" => hid::RIGHT_CTRL,
+        "SHIFT" | "LEFTSHIFT" | "LSHIFT" => hid::LEFT_SHIFT,
+        "RIGHTSHIFT" | "RSHIFT" => hid::RIGHT_SHIFT,
+        "ALT" | "LEFTALT" | "LALT" | "OPTION" => hid::LEFT_ALT,
+        "RIGHTALT" | "RALT" | "ALTGR" => hid::RIGHT_ALT,
+        "WIN" | "WINDOWS" | "CMD" | "COMMAND" | "META" | "SUPER" | "LEFTWIN" | "LWIN" => {
+            hid::LEFT_META
+        }
+        "RIGHTWIN" | "RWIN" | "RIGHTCMD" => hid::RIGHT_META,
+        "MENU" | "APPS" => KeyCode::kb(0x65),
+        _ => return key_name_to_code(&n),
+    })
+}
+
 impl Hotkey {
     /// Parse e.g. `Ctrl+Alt+Shift+F12`. Requires at least one modifier and exactly one key.
     pub fn parse(s: &str) -> Result<Self, String> {

@@ -348,6 +348,8 @@ export interface PcSettings {
   pointer_speed: number;
   scroll_speed: number;
   invert_scroll: boolean;
+  /** Keys typed as other keys on that PC. */
+  key_map?: { from: string; to: string }[];
 }
 
 export interface DisabledEdge {

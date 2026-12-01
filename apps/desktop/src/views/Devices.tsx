@@ -10,7 +10,7 @@ import {
   Unlink04Icon,
 } from "@hugeicons/core-free-icons";
 import { useState } from "react";
-import { EdgeRule } from "@/views/Settings";
+import { CommitText, EdgeRule } from "@/views/Settings";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { NearbyList } from "@/components/NearbyList";
 import { PowerAllMenu } from "@/components/PowerAll";
@@ -231,7 +231,7 @@ function PcTuning({ id, refresh, push }: { id: string; refresh: () => void; push
     update((c) => {
       const next = { ...pc, ...patch };
       const rest = c.input.per_pc.filter((p) => p.machine_id !== id);
-      const isDefault = next.pointer_speed === 1 && next.scroll_speed === 1 && !next.invert_scroll && !next.edge;
+      const isDefault = next.pointer_speed === 1 && next.scroll_speed === 1 && !next.invert_scroll && !next.edge && !next.key_map?.length;
       c.input.per_pc = isDefault ? rest : [...rest, next];
     });
   const pct = (v: number) => Math.round(v * 100);
@@ -242,6 +242,22 @@ function PcTuning({ id, refresh, push }: { id: string; refresh: () => void; push
       </SubRow>
       <SubRow title="Scroll speed on this PC">
         <NumberBox value={pct(pc.scroll_speed)} min={20} max={1000} suffix="%" onCommit={(v) => set({ scroll_speed: v / 100 })} />
+      </SubRow>
+      <SubRow title="Key mappings" description="Keys that type as other keys on this PC, for example CapsLock=Ctrl, RightAlt=Win">
+        <CommitText
+          value={(pc.key_map ?? []).map((m) => `${m.from}=${m.to}`).join(", ")}
+          className="w-[260px] font-mono"
+          placeholder="None"
+          onCommit={(v) =>
+            set({
+              key_map: v
+                .split(",")
+                .map((p) => p.split("=").map((s) => s.trim()))
+                .filter((p) => p.length === 2 && p[0] && p[1])
+                .map(([from, to]) => ({ from, to })),
+            })
+          }
+        />
       </SubRow>
       <SubRow title="Reverse scrolling" description="Natural scrolling, like a touchpad">
         <Toggle checked={pc.invert_scroll} onChange={(v) => set({ invert_scroll: v })} label="Reverse scrolling" />
