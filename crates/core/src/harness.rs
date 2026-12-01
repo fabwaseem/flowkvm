@@ -259,7 +259,6 @@ impl Harness {
         let client = Arc::new(ClientCtx {
             wake: Arc::new(crate::wake::WakeBook::open(&client_home)),
             capture: Mutex::new(None),
-            relay_route: Mutex::new(None),
             transfers: client_transfers,
             store: client_store.clone(),
             cfg: client_cfg,

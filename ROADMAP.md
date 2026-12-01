@@ -18,7 +18,7 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | 0.5 | Arrange each screen of another PC on its own; screens compared in real pixels (Mac Retina included); optional crossing to screens across a gap; pointer highlight on arrival; one-click **Swap** of who controls whom; Wi-Fi latency work (priority marking, radio keep-awake, stale-move collapsing) |
 | 0.6 | Files copy when pasted (Windows virtual files), transfer progress outside the app, faster text sync |
 | 0.7 | **Hotkeys to switch PCs** and a PC switcher (tray, Devices); **Stay on this PC** (hotkey, tray, sidebar, automatic in full-screen apps); edge rules (push, rest, hold a key; per PC); per-PC pointer and scroll speed; tray shows which PC has the pointer; battery, Wi-Fi and latency of each PC; **lock together**, wake the screen on arrival, **Wake-on-LAN**; use whichever keyboard and mouse you touch (automatic swap); Explorer **Send to** and a choosable folder for received files; formatted (HTML) clipboard text; one-click diagnostics zip; command line actions (`--switch`, `--stay`, `--wake`, `--send`); keyboard navigation and high-contrast pass |
-| 0.8 | **Relay** for PCs on different networks (self-hostable `flowkvm-relay`, end-to-end encrypted); options that work across PCs kept in step; Settings search and regrouping; **sound** on Mac and Linux; **controllers** from Mac and Linux, one-click driver setup; phone remote QR code and the **FlowKVM Remote** phone app (source); local API token in Settings; command tests; fixes for two-way control, keep awake, large files, the drop zone |
+| 0.8 | Settings search and regrouping; options that work across PCs set once on the PC that shares; **sound** on Mac and Linux; **controllers** from Mac and Linux, one-click driver setup; phone remote QR code and the **FlowKVM Remote** phone app (source); command tests; fixes for two-way control, keep awake, large files, the drop zone |
 | 0.7 (also) | **Two-way control** (both PCs' keyboards and mice drive both, no swap); **drag files across the screen edge** (drop zone); **Linux Wayland** can control other PCs (InputCapture portal + libei); **phone remote** (touchpad and keyboard in a phone's browser); connect across networks by name (Tailscale, WireGuard, port forwarding); **game controllers** and **sound** follow the pointer; arrangements per network; keep awake together; commands on events (plugins) and a **local API**; managed settings (`policy.toml`) and an **MSI** installer; German and Spanish; formatted text from Mac and Linux; full-screen detection on Linux X11 |
 
 ## Next
@@ -27,9 +27,7 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 |---|---|---|
 | **Code signing** | Removes "Windows protected your PC" and unlocks an EXE listing in the Microsoft Store; needs a paid certificate in Anjum Labs' name (SignPath's free programme was ruled out because it would show SignPath Foundation as the publisher); signing step in the release workflow | S (+ certificate cost) |
 | **Microsoft Store** | EXE listing after code signing; Store updates from CI via the submission API | S |
-| **Hosted relay** | 0.8 ships the relay program; a public relay run by Anjum Labs would make it work without hosting one yourself | S (+ hosting) |
 | **Phone apps in the stores** | The app's source is in `apps/mobile` since 0.8; store listings need developer accounts, signing and store review | M (+ accounts) |
-| **Pairing through the relay** | PCs must be connected once on the same network (or by address) before the relay can join them | M |
 | **More languages** | German and Spanish cover the main screens since 0.7; more languages, the installer, and longer help texts | S per language |
 | **Mac sound without a loopback device** | Capture what a Mac plays with Core Audio taps (macOS 14.2+) instead of BlackHole | M |
 | **Pre-paired fleets** | Deploy pairings with managed settings, for offices that set up many desks | M |
@@ -53,7 +51,7 @@ per-OS designs, risks and costs.
 
 - **Shared screensaver**: one screensaver timer across all PCs (0.7 keeps connected PCs awake
   while one is in use).
-- **Plugin packages**: shareable bundles on top of the 0.7 event commands and local API.
+- **Plugin packages**: shareable bundles on top of the event commands.
 - **Pointer trails across PCs**: show where the pointer will appear before it crosses.
 
 ## Principles

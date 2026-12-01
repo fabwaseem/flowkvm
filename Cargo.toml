@@ -12,7 +12,6 @@ members = [
     "crates/input-linux",
     "crates/core",
     "apps/headless",
-    "apps/relay",
     "apps/desktop/src-tauri",
     "tools/benchmark",
     "tools/protocol-test",

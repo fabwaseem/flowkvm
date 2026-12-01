@@ -75,6 +75,13 @@ export function useConfig(push: Push, onSaved?: () => void) {
   const saving = useRef(Promise.resolve());
   useEffect(() => {
     api.config().then(setCfg).catch((e) => push("error", errorText(e)));
+    // The sharing PC can change shared options here: show them as they are now.
+    const un = listen<EngineEvent>("engine-event", (e) => {
+      if (e.payload.type === "config_changed") api.config().then(setCfg).catch(() => {});
+    });
+    return () => {
+      un.then((f) => f());
+    };
   }, [push]);
   const update = useCallback(
     (mutate: (c: Config) => void) => {
