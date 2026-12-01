@@ -65,6 +65,9 @@ pub enum EngineEvent {
         x: i32,
         y: i32,
     },
+    /// Settings changed without the settings page (the sharing PC set a shared option):
+    /// the page reloads them.
+    ConfigChanged,
     /// A connected PC changed an option that works across PCs (handled by the engine).
     PeerSetting {
         name: String,

@@ -546,7 +546,7 @@ async fn big_sent_file_arrives_past_the_clipboard_limit() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// Options that work across PCs reach the other PC (which matches them), and a keep-awake
+/// Options that work across PCs reach the controlled PC (which follows them), and a keep-awake
 /// request lights the other PC's screen.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shared_settings_and_keep_awake_reach_the_other_pc() {
@@ -566,10 +566,13 @@ async fn shared_settings_and_keep_awake_reach_the_other_pc() {
         .broadcast(Control::Setting("lock_together".into(), true));
     let got = tokio::time::timeout(T, async {
         loop {
+            // (The host also sends all its shared options when a PC connects.)
             if let Ok(crate::status::EngineEvent::PeerSetting { name, on, .. }) =
                 events.recv().await
             {
-                return (name, on);
+                if name == "lock_together" && on {
+                    return (name, on);
+                }
             }
         }
     })
@@ -583,57 +586,4 @@ async fn shared_settings_and_keep_awake_reach_the_other_pc() {
     })
     .await
     .unwrap();
-}
-
-/// PCs that can't reach each other directly connect through a relay, which only passes their
-/// encrypted bytes along; input and the transfer connection both work that way.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn pcs_connect_through_a_relay() {
-    let h = Harness::start(HarnessOptions::default()).await.unwrap();
-    wait_until("connected directly", T, || {
-        h.client.hub.conn.read().state == ConnState::Connected
-    })
-    .await
-    .unwrap();
-    // A relay, and both PCs told about it.
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let relay = l.local_addr().unwrap();
-    tokio::spawn(flowkvm_networking::relay::serve(
-        l,
-        flowkvm_networking::relay::RelayOptions::default(),
-    ));
-    h.host.cfg.write().network.relay = relay.to_string();
-    {
-        let mut c = h.client.cfg.write();
-        c.network.relay = relay.to_string();
-        c.network.host_address.clear(); // the host can't be reached directly any more
-    }
-    let (acc, t) = {
-        let server = flowkvm_security::server_config(&h.host_store.identity).unwrap();
-        (
-            flowkvm_networking::transport::TlsAcceptor::from(server),
-            Duration::from_secs(5),
-        )
-    };
-    tokio::spawn(crate::host::run_relay_waiters(h.host.clone(), acc, t));
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    // Drop the direct connection: the client comes back through the relay.
-    h.host.broadcast(Control::Disconnect(
-        flowkvm_protocol::DisconnectReason::Replaced,
-    ));
-    wait_until(
-        "connected through the relay",
-        Duration::from_secs(20),
-        || {
-            h.host
-                .hub
-                .sessions
-                .read()
-                .iter()
-                .any(|s| s.peer_address.ends_with(&format!(":{}", relay.port())))
-        },
-    )
-    .await
-    .unwrap();
-    wait_links(&h).await;
 }

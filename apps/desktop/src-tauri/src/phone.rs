@@ -130,12 +130,7 @@ async fn handle(
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 2048];
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !buf.windows(4).any(|w| {
-        w == b"
-
-"
-    }) && buf.len() < 16 * 1024
-    {
+    while !head_complete(&buf) && buf.len() < 16 * 1024 {
         let left = deadline.saturating_duration_since(Instant::now());
         let n = tokio::time::timeout(left, s.read(&mut chunk))
             .await
@@ -182,12 +177,7 @@ async fn handle(
             };
             s.write_all(
                 format!(
-                    "HTTP/1.1 {status}
-Cache-Control: no-store
-Content-Length: 0
-Connection: close
-
-"
+                    "HTTP/1.1 {status}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 )
                 .as_bytes(),
             )
@@ -231,6 +221,11 @@ Connection: close
                 .await
         }
     }
+}
+
+/// Whether the whole request head (up to the blank line) has arrived.
+fn head_complete(buf: &[u8]) -> bool {
+    buf.windows(4).any(|w| w == b"\r\n\r\n")
 }
 
 /// Exchange messages with a connected phone until it closes.
@@ -337,24 +332,12 @@ fn on_message(app: &AppHandle, v: &Value) {
             }
         }
         "s" => {
-            let code = match v.get("k").and_then(Value::as_str).unwrap_or("") {
-                "Enter" => Some(hid::ENTER),
-                "Backspace" => Some(hid::BACKSPACE),
-                "Escape" => Some(hid::ESCAPE),
-                "Tab" => Some(hid::TAB),
-                "ArrowLeft" => Some(hid::LEFT),
-                "ArrowRight" => Some(hid::RIGHT),
-                "ArrowUp" => Some(hid::UP),
-                "ArrowDown" => Some(hid::DOWN),
-                "Delete" => Some(hid::DELETE),
-                "Home" => Some(hid::HOME),
-                "End" => Some(hid::END),
-                _ => None,
-            };
-            if let Some(c) = code {
+            if let Some(c) = special_key(v.get("k").and_then(Value::as_str).unwrap_or("")) {
                 tap(&mut ev, c, false);
             }
         }
+        // A shortcut: "ctrl+c", "alt+tab", "win".
+        "x" => ev.extend(combo(v.get("c").and_then(Value::as_str).unwrap_or(""))),
         "sw" => {
             let id = v.get("id").and_then(Value::as_str).unwrap_or("");
             let _ = s.engine.switch_to(id);
@@ -364,6 +347,77 @@ fn on_message(app: &AppHandle, v: &Value) {
     if !ev.is_empty() {
         s.engine.remote_input(&ev);
     }
+}
+
+/// A named key ("Enter", "ArrowLeft"…).
+fn special_key(name: &str) -> Option<KeyCode> {
+    Some(match name {
+        "Enter" => hid::ENTER,
+        "Backspace" => hid::BACKSPACE,
+        "Escape" => hid::ESCAPE,
+        "Tab" => hid::TAB,
+        "ArrowLeft" => hid::LEFT,
+        "ArrowRight" => hid::RIGHT,
+        "ArrowUp" => hid::UP,
+        "ArrowDown" => hid::DOWN,
+        "Delete" => hid::DELETE,
+        "Home" => hid::HOME,
+        "End" => hid::END,
+        _ => return None,
+    })
+}
+
+/// Key presses for a shortcut such as "ctrl+c", "alt+tab" or "win" (modifiers held while the
+/// last key is tapped). Nothing for a shortcut it doesn't know.
+fn combo(spec: &str) -> Vec<InputEvent> {
+    let mut mods = Vec::new();
+    let mut key = None;
+    for part in spec.split('+').map(|p| p.trim().to_ascii_lowercase()) {
+        let m = match part.as_str() {
+            "ctrl" | "control" => Some(hid::LEFT_CTRL),
+            "alt" | "option" => Some(hid::LEFT_ALT),
+            "shift" => Some(hid::LEFT_SHIFT),
+            "win" | "cmd" | "meta" | "super" => Some(hid::LEFT_META),
+            _ => None,
+        };
+        match m {
+            Some(m) if key.is_none() => mods.push(m),
+            _ => {
+                let k = match part.as_str() {
+                    "tab" => Some(hid::TAB),
+                    "enter" => Some(hid::ENTER),
+                    "esc" | "escape" => Some(hid::ESCAPE),
+                    "delete" | "del" => Some(hid::DELETE),
+                    p if p.chars().count() == 1 => p.chars().next().and_then(char_key).map(|k| k.0),
+                    _ => None,
+                };
+                match k {
+                    Some(k) => key = Some(k),
+                    None => return Vec::new(),
+                }
+            }
+        }
+    }
+    let key_ev = |code, up| {
+        InputEvent::Key(KeyEvent {
+            code,
+            up,
+            repeat: false,
+        })
+    };
+    // A lone modifier ("win") is tapped by itself.
+    let (mods, key) = match key {
+        Some(k) => (mods, k),
+        None => match mods.pop() {
+            Some(k) => (mods, k),
+            None => return Vec::new(),
+        },
+    };
+    let mut ev: Vec<InputEvent> = mods.iter().map(|&m| key_ev(m, false)).collect();
+    ev.push(key_ev(key, false));
+    ev.push(key_ev(key, true));
+    ev.extend(mods.iter().rev().map(|&m| key_ev(m, true)));
+    ev
 }
 
 fn tap(ev: &mut Vec<InputEvent>, code: KeyCode, shift: bool) {
@@ -549,6 +603,31 @@ fn sha1(data: &[u8]) -> [u8; 20] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcuts_hold_modifiers_around_the_key() {
+        let ev = combo("ctrl+c");
+        assert_eq!(ev.len(), 4);
+        let InputEvent::Key(first) = ev[0] else {
+            panic!()
+        };
+        assert_eq!(first.code, hid::LEFT_CTRL);
+        assert!(!first.up);
+        let InputEvent::Key(last) = ev[3] else {
+            panic!()
+        };
+        assert_eq!(last.code, hid::LEFT_CTRL);
+        assert!(last.up);
+        assert_eq!(combo("win").len(), 2);
+        assert_eq!(combo("alt+tab").len(), 4);
+        assert!(combo("ctrl+nonsense").is_empty());
+    }
+
+    #[test]
+    fn a_request_head_ends_at_the_blank_line() {
+        assert!(!head_complete(b"GET / HTTP/1.1\r\nHost: x\r\n"));
+        assert!(head_complete(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
+    }
 
     #[test]
     fn websocket_accept_matches_the_rfc_example() {
