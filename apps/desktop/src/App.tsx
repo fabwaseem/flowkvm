@@ -11,6 +11,7 @@ import { Component, useCallback, useEffect, useRef, useState, type ReactNode } f
 import { AddPcProvider } from "@/components/AddPc";
 import { ConnectFlowProvider, useConnect } from "@/components/ConnectFlow";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
+import { PowerAllConfirm } from "@/components/PowerAll";
 import { UpdatesProvider, useUpdates } from "@/components/Updates";
 import { Button, Dialog, Dot, Ico, InfoBar, ProgressRing, type Icon } from "@/components/ui/fluent";
 import { listen } from "@tauri-apps/api/event";
@@ -51,6 +52,7 @@ export default function App() {
         <AddPcProvider status={status}>
           <ErrorToasts push={push} />
           <PhoneRequests />
+          <PowerAllConfirm push={push} />
           <div className="flex h-full">
             <Sidebar view={view} setView={setView} status={status} refresh={refresh} push={push} />
             <main className="relative min-w-0 flex-1 overflow-hidden rounded-tl-[var(--radius-overlay)] border-t border-l border-layer-stroke bg-layer">

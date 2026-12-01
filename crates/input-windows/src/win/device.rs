@@ -265,6 +265,28 @@ pub fn foreground_is_fullscreen() -> bool {
     }
 }
 
+/// Sleep (1), restart (2) or shut down (3) this PC.
+pub fn power_action(action: u8) -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let run = |args: &[&str]| {
+        std::process::Command::new("shutdown")
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    match action {
+        // SAFETY: no pointers; sleep (not hibernate), wake events allowed.
+        1 => {
+            unsafe { windows::Win32::System::Power::SetSuspendState(false, false, false) }.as_bool()
+        }
+        2 => run(&["/r", "/t", "0"]),
+        3 => run(&["/s", "/t", "0"]),
+        _ => false,
+    }
+}
+
 /// The program of the window in front, without folder or ".exe" ("photoshop").
 pub fn foreground_app() -> Option<String> {
     use windows::core::PWSTR;

@@ -14,6 +14,8 @@ All notable changes are documented here. The format follows
   Linux X11.
 - **Hot corners** (Settings → Hot corners): push the pointer into a corner of a screen, on
   whichever PC has it, to go to the next PC, turn "Stay on this PC" on or off, or lock.
+- **Sleep, restart or shut down all PCs** from the tray (All PCs) or the Devices page, after a
+  confirmation. Each PC can refuse it (Settings → Sleep and shut down with the other PCs).
 - **Find my pointer** (on by default): tap Ctrl on its own or shake the mouse and a ring shows
   where the pointer is, on whichever PC has it.
 

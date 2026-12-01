@@ -13,6 +13,7 @@ import { useState } from "react";
 import { EdgeRule } from "@/views/Settings";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { NearbyList } from "@/components/NearbyList";
+import { PowerAllMenu } from "@/components/PowerAll";
 import {
   Button,
   CodeDisplay,
@@ -45,7 +46,10 @@ export function Devices({ status, refresh, push }: { status: StatusSnapshot; ref
 
   return (
     <div>
-      <SectionTitle className="mt-0">Paired PCs</SectionTitle>
+      <div className="flex items-center justify-between">
+        <SectionTitle className="mt-0">Paired PCs</SectionTitle>
+        {devices.length > 0 && <PowerAllMenu />}
+      </div>
       {devices.length === 0 ? (
         <div className="surface-card px-4 py-5 text-body text-fg-2">
           No paired PCs yet. Connect one below. Once paired, PCs reconnect by themselves whenever FlowKVM runs on both.

@@ -341,6 +341,20 @@ fn switch_to(s: State<'_, AppState>, machine_id: String) -> Res<()> {
     s.engine.switch_to(&machine_id)
 }
 
+/// Sleep, restart or shut down every connected PC, then this one.
+#[tauri::command]
+fn power_all(s: State<'_, AppState>, action: String) -> Res<()> {
+    use flowkvm_protocol::PowerAction;
+    let a = match action.as_str() {
+        "sleep" => PowerAction::Sleep,
+        "restart" => PowerAction::Restart,
+        "shut_down" => PowerAction::ShutDown,
+        _ => return Err(format!("unknown power action {action}")),
+    };
+    s.engine.power_all(a);
+    Ok(())
+}
+
 #[tauri::command]
 fn wake_pc(s: State<'_, AppState>, machine_id: String) -> Res<()> {
     s.engine.wake_pc(&machine_id)
@@ -726,6 +740,16 @@ pub fn run() {
                 MenuItem::with_id(app, "disconnect", "Disconnect", true, None::<&str>)?;
             let emergency =
                 MenuItem::with_id(app, "emergency", "Emergency release", true, None::<&str>)?;
+            let power = Submenu::with_items(
+                app,
+                "All PCs",
+                true,
+                &[
+                    &MenuItem::with_id(app, "power:sleep", "Sleep…", true, None::<&str>)?,
+                    &MenuItem::with_id(app, "power:restart", "Restart…", true, None::<&str>)?,
+                    &MenuItem::with_id(app, "power:shut_down", "Shut down…", true, None::<&str>)?,
+                ],
+            )?;
             let update_item =
                 MenuItem::with_id(app, "update", "Check for updates", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Exit FlowKVM", true, None::<&str>)?;
@@ -742,6 +766,7 @@ pub fn run() {
                     &switch,
                     &disconnect,
                     &emergency,
+                    &power,
                     &sep2,
                     &update_item,
                     &quit,
@@ -768,6 +793,11 @@ pub fn run() {
                         }
                         id if id.starts_with("switch:") => {
                             let _ = s.engine.switch_to(&id["switch:".len()..]);
+                        }
+                        // Asked in the window first: "Sleep all PCs?".
+                        id if id.starts_with("power:") => {
+                            show_main(app);
+                            let _ = app.emit("power-confirm", &id["power:".len()..]);
                         }
                         "disconnect" => s.engine.disconnect(),
                         "emergency" => s.engine.emergency_release(),
@@ -1005,6 +1035,7 @@ pub fn run() {
             set_stay,
             switch_to,
             wake_pc,
+            power_all,
             diagnostics_bundle,
             pick_folder,
             save_profile,

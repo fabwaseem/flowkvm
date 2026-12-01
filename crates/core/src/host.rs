@@ -803,6 +803,12 @@ async fn run_session<R, W>(
                             w.flush().await?;
                         }
                     }
+                    Control::Power(a) => {
+                        if wlive.peer_can(flowkvm_protocol::caps::POWER) {
+                            w.push(&Message::Power(a));
+                            w.flush().await?;
+                        }
+                    }
                     Control::LockScreen => {
                         if wlive.peer_can(flowkvm_protocol::caps::LOCK_SCREEN) {
                             w.push(&Message::LockScreen);
@@ -937,6 +943,23 @@ async fn run_session<R, W>(
                 }),
                 Message::LockScreen => {
                     crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform)
+                }
+                Message::Power(a) => {
+                    // A connected PC asked for all PCs: the other connected PCs too.
+                    if rctx.cfg.read().input.accept_power_actions {
+                        for (id, (_, tx)) in rctx.controls.lock().iter() {
+                            if *id != client_id {
+                                let _ = tx.try_send(Control::Power(a));
+                            }
+                        }
+                    }
+                    crate::sync::power_for_peer(
+                        &rctx.hub,
+                        &rctx.cfg,
+                        &rctx.platform,
+                        a,
+                        &client_name,
+                    )
                 }
                 Message::PeerInfo(info) => {
                     let two_way = info.caps & flowkvm_protocol::caps::TWO_WAY != 0;
@@ -1105,7 +1128,8 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
             | flowkvm_protocol::caps::KEEP_AWAKE
             | flowkvm_protocol::caps::SETTINGS_SYNC
             | flowkvm_protocol::caps::POINTER_HERE
-            | flowkvm_protocol::caps::FIND_POINTER,
+            | flowkvm_protocol::caps::FIND_POINTER
+            | flowkvm_protocol::caps::POWER,
         detail,
     }
 }

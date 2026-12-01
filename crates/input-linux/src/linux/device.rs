@@ -161,6 +161,20 @@ pub fn foreground_is_fullscreen() -> bool {
     fullscreen_x11().unwrap_or(false)
 }
 
+/// Sleep (1), restart (2) or shut down (3) this PC (systemd).
+pub fn power_action(action: u8) -> bool {
+    let verb = match action {
+        1 => "suspend",
+        2 => "reboot",
+        3 => "poweroff",
+        _ => return false,
+    };
+    std::process::Command::new("systemctl")
+        .arg(verb)
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 /// The program of the window in front ("gimp"). X11 only (the window's _NET_WM_PID).
 pub fn foreground_app() -> Option<String> {
     use x11rb::connection::Connection;
