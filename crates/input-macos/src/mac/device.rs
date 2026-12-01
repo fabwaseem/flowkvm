@@ -163,9 +163,85 @@ pub fn foreground_app() -> Option<String> {
     flowkvm_input_windows::app_name(name)
 }
 
-/// Full-screen detection isn't available on macOS yet.
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const std::ffi::c_void;
+    fn CGRectMakeWithDictionaryRepresentation(
+        dict: *const std::ffi::c_void,
+        rect: *mut super::ffi::CGRect,
+    ) -> bool;
+    static kCGWindowLayer: *const std::ffi::c_void;
+    static kCGWindowBounds: *const std::ffi::c_void;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFArrayGetCount(a: *const std::ffi::c_void) -> isize;
+    fn CFArrayGetValueAtIndex(a: *const std::ffi::c_void, i: isize) -> *const std::ffi::c_void;
+    fn CFDictionaryGetValue(
+        d: *const std::ffi::c_void,
+        key: *const std::ffi::c_void,
+    ) -> *const std::ffi::c_void;
+    fn CFNumberGetValue(
+        n: *const std::ffi::c_void,
+        kind: isize,
+        out: *mut std::ffi::c_void,
+    ) -> bool;
+}
+
+/// A full-screen app is in front: the frontmost ordinary window covers a whole display
+/// (games, videos, presentations, apps in full-screen mode).
 pub fn foreground_is_fullscreen() -> bool {
-    false
+    use super::ffi::{CFRelease, CGDisplayBounds, CGGetActiveDisplayList, CGRect};
+    // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements.
+    const OPTIONS: u32 = 1 | 16;
+    const K_CF_NUMBER_SINT32: isize = 3;
+    // SAFETY: Core Foundation objects from a Copy call are released; Get calls borrow from it.
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(OPTIONS, 0);
+        if list.is_null() {
+            return false;
+        }
+        let mut ids = [0u32; 16];
+        let mut n = 0u32;
+        let displays: Vec<CGRect> =
+            if CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut n) == 0 {
+                ids[..n as usize]
+                    .iter()
+                    .map(|&d| CGDisplayBounds(d))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let mut full = false;
+        // Windows come front to back; the first ordinary one (layer 0) is the app in front.
+        for i in 0..CFArrayGetCount(list) {
+            let w = CFArrayGetValueAtIndex(list, i);
+            let mut layer: i32 = -1;
+            let l = CFDictionaryGetValue(w, kCGWindowLayer);
+            if l.is_null()
+                || !CFNumberGetValue(l, K_CF_NUMBER_SINT32, (&mut layer as *mut i32).cast())
+            {
+                continue;
+            }
+            if layer != 0 {
+                continue;
+            }
+            let b = CFDictionaryGetValue(w, kCGWindowBounds);
+            let mut r = CGRect::default();
+            if !b.is_null() && CGRectMakeWithDictionaryRepresentation(b, &mut r) {
+                full = displays.iter().any(|d| {
+                    r.origin.x <= d.origin.x
+                        && r.origin.y <= d.origin.y
+                        && r.origin.x + r.size.width >= d.origin.x + d.size.width
+                        && r.origin.y + r.size.height >= d.origin.y + d.size.height
+                });
+            }
+            break;
+        }
+        CFRelease(list);
+        full
+    }
 }
 
 #[cfg(test)]

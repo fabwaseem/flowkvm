@@ -899,7 +899,10 @@ fn a_pcs_key_mappings_apply_on_that_pc_only() {
         })
         .collect();
     assert_eq!(keys, vec![(hid::LEFT_CTRL, false), (hid::LEFT_CTRL, true)]);
-    assert_eq!(crate::hotkey::key_by_name("Caps Lock"), Some(hid::CAPS_LOCK));
+    assert_eq!(
+        crate::hotkey::key_by_name("Caps Lock"),
+        Some(hid::CAPS_LOCK)
+    );
     assert_eq!(crate::hotkey::key_by_name("altgr"), Some(hid::RIGHT_ALT));
     assert_eq!(crate::hotkey::key_by_name("f5"), hid::function(5));
 }
