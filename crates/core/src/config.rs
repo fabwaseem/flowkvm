@@ -119,6 +119,8 @@ pub struct InputConfig {
     pub stay_hotkey: String,
     /// Stay on this PC while a full-screen app (a game, a video) is in front.
     pub stay_in_fullscreen: bool,
+    /// Stay on this PC while one of these apps is in front ("photoshop", "game.exe").
+    pub stay_apps: Vec<String>,
     /// What it takes to cross an edge onto another PC (unless a PC has its own rule).
     pub edge: EdgeConfig,
     /// Settings for single PCs.
@@ -234,6 +236,7 @@ impl Default for InputConfig {
             switch_modifiers: "Ctrl+Alt".into(),
             stay_hotkey: "Ctrl+Alt+Shift+S".into(),
             stay_in_fullscreen: false,
+            stay_apps: Vec::new(),
             edge: EdgeConfig::default(),
             per_pc: Vec::new(),
             lock_together: false,

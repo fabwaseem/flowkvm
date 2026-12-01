@@ -185,6 +185,22 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
               <Toggle checked={cfg.input.stay_in_fullscreen} onChange={(v) => update((c) => (c.input.stay_in_fullscreen = v))} label="Stay during full-screen apps" />
             </SubRow>
           )}
+          <SubRow title="While one of these apps is in front" description={os === "linux" ? "App names, separated by commas (X11 only)" : "App names, separated by commas, for example photoshop, blender"}>
+            <CommitText
+              value={cfg.input.stay_apps.join(", ")}
+              className="w-[260px]"
+              placeholder="None"
+              onCommit={(v) =>
+                update(
+                  (c) =>
+                    (c.input.stay_apps = v
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean)),
+                )
+              }
+            />
+          </SubRow>
         </Expander>
         <SettingsCard icon={EyeIcon} title="Highlight the pointer" description="A brief ring shows where the pointer is when it arrives on this PC from another one" keywords="find cursor ring">
           <Toggle checked={cfg.input.highlight_pointer} onChange={(v) => update((c) => (c.input.highlight_pointer = v))} label="Highlight the pointer" />

@@ -9,6 +9,9 @@ All notable changes are documented here. The format follows
 ### Added
 - **Dim the other screens** (Settings, off by default): this PC's screens dim a little while the
   pointer is on another PC, so it is always clear where you are.
+- **Stay on this PC for chosen apps:** list apps (Settings → Stay on this PC) and the pointer
+  stays on this PC while one of them is in front, like the full-screen rule. Windows, macOS and
+  Linux X11.
 - **Find my pointer** (on by default): tap Ctrl on its own or shake the mouse and a ring shows
   where the pointer is, on whichever PC has it.
 
