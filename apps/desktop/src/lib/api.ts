@@ -284,6 +284,7 @@ export interface Config {
     ctrl_cmd_swap: "auto" | "always" | "never";
     highlight_pointer: boolean;
     dim_other_screens: boolean;
+    find_pointer: boolean;
     switch_modifiers: string;
     stay_hotkey: string;
     stay_in_fullscreen: boolean;

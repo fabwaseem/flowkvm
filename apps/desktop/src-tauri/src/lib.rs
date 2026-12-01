@@ -839,6 +839,10 @@ pub fn run() {
                         }
                         continue;
                     }
+                    if let EngineEvent::FindPointer { x, y } = ev {
+                        halo::flash(&handle, x, y);
+                        continue;
+                    }
                     if let EngineEvent::DragAtEdge {
                         machine_id,
                         name,

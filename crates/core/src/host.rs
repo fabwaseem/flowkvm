@@ -453,6 +453,13 @@ impl HostCtx {
         }
     }
 
+    /// Ask one connected PC to show where its pointer is.
+    pub fn tell(&self, id: [u8; 16], c: Control) {
+        if let Some((_, tx)) = self.controls.lock().get(&id) {
+            let _ = tx.try_send(c);
+        }
+    }
+
     /// Tell each connected PC whether the pointer is on it now (`on`: the PC that has it, or
     /// None for this one).
     pub fn tell_pointer(&self, on: Option<[u8; 16]>) {
@@ -814,6 +821,12 @@ async fn run_session<R, W>(
                             w.flush().await?;
                         }
                     }
+                    Control::FindPointer => {
+                        if wlive.peer_can(flowkvm_protocol::caps::FIND_POINTER) {
+                            w.push(&Message::FindPointer);
+                            w.flush().await?;
+                        }
+                    }
                     Control::PointerHere(here) => {
                         if wlive.peer_can(flowkvm_protocol::caps::POINTER_HERE) {
                             w.push(&Message::PointerHere(here));
@@ -1091,7 +1104,8 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
             | flowkvm_protocol::caps::RICH_TEXT
             | flowkvm_protocol::caps::KEEP_AWAKE
             | flowkvm_protocol::caps::SETTINGS_SYNC
-            | flowkvm_protocol::caps::POINTER_HERE,
+            | flowkvm_protocol::caps::POINTER_HERE
+            | flowkvm_protocol::caps::FIND_POINTER,
         detail,
     }
 }

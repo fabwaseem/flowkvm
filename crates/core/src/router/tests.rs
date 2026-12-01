@@ -64,6 +64,7 @@ fn opts() -> RouterOptions {
         hotkey: Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap(),
         jump_modifiers: Some(crate::hotkey::parse_modifiers("Ctrl+Alt").unwrap()),
         stay_hotkey: Some(Hotkey::parse("Ctrl+Alt+Shift+S").unwrap()),
+        find_pointer: true,
     }
 }
 
@@ -699,4 +700,63 @@ fn phone_moves_walk_the_pointer_and_cross_at_the_edge() {
             .any(|m| matches!(m, OutMsg::Input(InputEvent::Move(_)))),
         "further moves go to the other PC"
     );
+}
+
+#[test]
+fn tapping_ctrl_alone_or_shaking_finds_the_pointer() {
+    use flowkvm_protocol::keys::hid;
+    let mut f = fixture(64);
+    f.mv(1000, 500);
+    // A Ctrl tap on its own.
+    f.r.on_key(hid::LEFT_CTRL, false);
+    f.advance(100);
+    f.r.on_key(hid::LEFT_CTRL, true);
+    assert_eq!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::FindPointer {
+            on: LOCAL_OWNER,
+            at: (1000, 500)
+        }
+    );
+    f.advance(2000);
+    // Ctrl+C, a slow Ctrl and Ctrl + wheel are not taps.
+    let c = hid::letter(b'C').unwrap();
+    press(&mut f, &[hid::LEFT_CTRL, c]);
+    f.r.on_key(hid::LEFT_CTRL, false);
+    f.advance(900);
+    f.r.on_key(hid::LEFT_CTRL, true);
+    f.r.on_key(hid::LEFT_CTRL, false);
+    f.r.on_mouse(RawMouse::Wheel {
+        axis: flowkvm_protocol::WheelAxis::Vertical,
+        delta: 120,
+        x: 0,
+        y: 0,
+    });
+    f.r.on_key(hid::LEFT_CTRL, true);
+    assert!(f.events.try_recv().is_err());
+    // Shaking: quick left-right turns.
+    let mut x = 1000;
+    for i in 0..6 {
+        let dir = if i % 2 == 0 { 1 } else { -1 };
+        for _ in 0..3 {
+            x += dir * 25;
+            f.mv(x, 500);
+            f.advance(20);
+        }
+    }
+    assert!(matches!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::FindPointer { on: LOCAL_OWNER, .. }
+    ));
+    // Slow back and forth isn't a shake.
+    f.advance(2000);
+    for i in 0..6 {
+        let dir = if i % 2 == 0 { 1 } else { -1 };
+        for _ in 0..3 {
+            x += dir * 25;
+            f.mv(x, 500);
+            f.advance(150);
+        }
+    }
+    assert!(f.events.try_recv().is_err());
 }

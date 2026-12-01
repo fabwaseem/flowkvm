@@ -30,6 +30,8 @@ pub enum Control {
     Gamepad(flowkvm_protocol::GamepadState),
     /// Host → client: the pointer is on that client now, or has left it.
     PointerHere(bool),
+    /// Host → client: show where the pointer is.
+    FindPointer,
     /// Two-way control: the host's screens and where the client's are (host → client).
     Arrangement {
         host: Vec<MonitorInfo>,

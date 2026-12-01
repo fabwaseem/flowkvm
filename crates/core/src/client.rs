@@ -652,9 +652,10 @@ pub async fn run_session<R, W>(
                     w.push(&Message::KeepAwake);
                 }
                 // The controlled PC doesn't send controller input, arrangements or where the pointer is.
-                Control::Gamepad(_) | Control::Arrangement { .. } | Control::PointerHere(_) => {
-                    continue
-                }
+                Control::Gamepad(_)
+                | Control::Arrangement { .. }
+                | Control::PointerHere(_)
+                | Control::FindPointer => continue,
             }
             hub.diag.frames_sent.inc();
             w.flush().await?;
@@ -779,6 +780,19 @@ pub async fn run_session<R, W>(
                         name,
                         on,
                         peer: host_name.clone(),
+                    });
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
+                Message::FindPointer => {
+                    rctx.hub.emit(EngineEvent::FindPointer {
+                        x: last_abs.0,
+                        y: last_abs.1,
                     });
                     forward(
                         &rctx,

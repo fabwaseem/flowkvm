@@ -6,6 +6,12 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Dim the other screens** (Settings, off by default): this PC's screens dim a little while the
+  pointer is on another PC, so it is always clear where you are.
+- **Find my pointer** (on by default): tap Ctrl on its own or shake the mouse and a ring shows
+  where the pointer is, on whichever PC has it.
+
 ### Changed
 - **Phone remote typing is live:** letters reach the PC as you type them, not when the phone's
   keyboard closes or you press space; corrections and autocorrect are applied too. Touching the

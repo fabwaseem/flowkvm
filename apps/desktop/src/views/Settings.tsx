@@ -189,6 +189,9 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         <SettingsCard icon={EyeIcon} title="Highlight the pointer" description="A brief ring shows where the pointer is when it arrives on this PC from another one" keywords="find cursor ring">
           <Toggle checked={cfg.input.highlight_pointer} onChange={(v) => update((c) => (c.input.highlight_pointer = v))} label="Highlight the pointer" />
         </SettingsCard>
+        <SettingsCard icon={EyeIcon} title="Find my pointer" description="Tap Ctrl on its own or shake the mouse: a ring shows where the pointer is, on whichever PC has it" keywords="find locate cursor shake ctrl sonar">
+          <Toggle checked={cfg.input.find_pointer} onChange={(v) => update((c) => (c.input.find_pointer = v))} label="Find my pointer" />
+        </SettingsCard>
         <SettingsCard icon={EyeIcon} title="Dim the other screens" description="This PC's screens dim a little while the pointer is on another PC, so you always see where you are" keywords="dim darken inactive screen focus">
           <Toggle checked={cfg.input.dim_other_screens} onChange={(v) => update((c) => (c.input.dim_other_screens = v))} label="Dim the other screens" />
         </SettingsCard>

@@ -279,6 +279,8 @@ pub mod caps {
     pub const SETTINGS_SYNC: u32 = 4096;
     /// Understands [`crate::Message::PointerHere`].
     pub const POINTER_HERE: u32 = 8192;
+    /// Understands [`crate::Message::FindPointer`].
+    pub const FIND_POINTER: u32 = 16384;
 }
 
 /// A game controller in XInput terms (what Xbox controllers report on every OS).
@@ -490,6 +492,8 @@ pub enum Message {
     },
     /// Host → client: the pointer is on this client now (true) or has left it (false).
     PointerHere(bool),
+    /// Host → client: show where the pointer is.
+    FindPointer,
     Gamepad(GamepadState),
     /// The host's screens, and where each of the client's screens is in the host's arrangement
     /// (x, y, width, height in the host's units, in the client's screen order).
@@ -574,6 +578,7 @@ impl Message {
             Message::KeepAwake => T::KeepAwake,
             Message::SettingSync { .. } => T::SettingSync,
             Message::PointerHere(_) => T::PointerHere,
+            Message::FindPointer => T::FindPointer,
             Message::Gamepad(_) => T::Gamepad,
             Message::Arrangement { .. } => T::Arrangement,
             Message::Disconnect(_) => T::Disconnect,
@@ -630,6 +635,7 @@ impl Message {
             | Message::KeepAwake
             | Message::SettingSync { .. }
             | Message::PointerHere(_)
+            | Message::FindPointer
             | Message::Gamepad(_)
             | Message::Arrangement { .. }
             | Message::Audio { .. } => return None,
@@ -737,8 +743,11 @@ impl Message {
                 let n = c.data.len().min(MAX_CLIPBOARD_BYTES);
                 w.bytes32(&c.data[..n]);
             }
-            Message::ReleaseAll | Message::SwapRoles | Message::LockScreen | Message::KeepAwake => {
-            }
+            Message::ReleaseAll
+            | Message::SwapRoles
+            | Message::LockScreen
+            | Message::KeepAwake
+            | Message::FindPointer => {}
             Message::SettingSync { name, on } => {
                 w.str16(name, 64);
                 w.u8(*on as u8);
@@ -1039,6 +1048,7 @@ impl Message {
                 on: r.u8()? != 0,
             },
             MessageType::PointerHere => Message::PointerHere(r.u8()? != 0),
+            MessageType::FindPointer => Message::FindPointer,
             MessageType::Audio => {
                 let rate = r.u32()?;
                 let channels = r.u8()?;
