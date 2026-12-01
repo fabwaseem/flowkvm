@@ -205,6 +205,9 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         <SettingsCard icon={EyeIcon} title="Highlight the pointer" description="A brief ring shows where the pointer is when it arrives on this PC from another one" keywords="find cursor ring">
           <Toggle checked={cfg.input.highlight_pointer} onChange={(v) => update((c) => (c.input.highlight_pointer = v))} label="Highlight the pointer" />
         </SettingsCard>
+        <SettingsCard icon={EyeIcon} title="Show where the pointer will go" description="Near a screen edge that leads to another PC, a small label shows that PC's name" keywords="edge label name preview arrive cross">
+          <Toggle checked={cfg.input.edge_hint} onChange={(v) => update((c) => (c.input.edge_hint = v))} label="Show where the pointer will go" />
+        </SettingsCard>
         <SettingsCard icon={EyeIcon} title="Find my pointer" description="Tap Ctrl on its own or shake the mouse: a ring shows where the pointer is, on whichever PC has it" keywords="find locate cursor shake ctrl sonar">
           <Toggle checked={cfg.input.find_pointer} onChange={(v) => update((c) => (c.input.find_pointer = v))} label="Find my pointer" />
         </SettingsCard>

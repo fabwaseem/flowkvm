@@ -65,6 +65,14 @@ pub enum EngineEvent {
         x: i32,
         y: i32,
     },
+    /// The pointer is near an edge that leads to PC `name` ("left", "right", "top", "bottom";
+    /// the edge point next to the pointer); `name` None: hide it.
+    EdgeHint {
+        name: Option<String>,
+        side: String,
+        x: i32,
+        y: i32,
+    },
     /// Show where the pointer is on this PC (Ctrl tapped on its own or the mouse shaken):
     /// physical pixels on Windows and Linux, points on macOS.
     FindPointer {

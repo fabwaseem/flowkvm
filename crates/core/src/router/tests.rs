@@ -66,6 +66,7 @@ fn opts() -> RouterOptions {
         stay_hotkey: Some(Hotkey::parse("Ctrl+Alt+Shift+S").unwrap()),
         find_pointer: true,
         hot_corners: Default::default(),
+        edge_hint: false,
     }
 }
 
@@ -800,4 +801,37 @@ fn pushing_into_a_hot_corner_runs_its_action() {
     f.mv(2559, 0);
     f.mv(2600, -50);
     assert_eq!(f.r.owner(), LOCAL_OWNER);
+}
+
+#[test]
+fn near_an_edge_to_another_pc_its_name_shows() {
+    let mut f = fixture(64);
+    let mut o = opts();
+    o.edge_hint = true;
+    f.r.handle(RouterCommand::SetOptions(o));
+    f.mv(1200, 600);
+    assert!(f.events.try_recv().is_err(), "nothing in the middle");
+    f.mv(2530, 600);
+    assert_eq!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::EdgeHint(Some(EdgeHint {
+            to: 1,
+            side: Side::Right,
+            at: (2559, 600)
+        }))
+    );
+    f.mv(2531, 610);
+    assert!(f.events.try_recv().is_err(), "a small step doesn't move it");
+    f.mv(2531, 700);
+    assert!(matches!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::EdgeHint(Some(EdgeHint {
+            at: (2559, 700),
+            ..
+        }))
+    ));
+    // The left screen's left edge leads nowhere.
+    f.mv(-1900, 500);
+    assert_eq!(f.events.try_recv().unwrap(), RouterEvent::EdgeHint(None));
+    assert!(f.events.try_recv().is_err());
 }

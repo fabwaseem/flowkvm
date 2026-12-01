@@ -16,6 +16,8 @@ All notable changes are documented here. The format follows
   whichever PC has it, to go to the next PC, turn "Stay on this PC" on or off, or lock.
 - **Sleep, restart or shut down all PCs** from the tray (All PCs) or the Devices page, after a
   confirmation. Each PC can refuse it (Settings → Sleep and shut down with the other PCs).
+- **Show where the pointer will go** (on by default): near a screen edge that leads to another
+  PC, a small label with that PC's name shows at the edge before the pointer crosses.
 - **Find my pointer** (on by default): tap Ctrl on its own or shake the mouse and a ring shows
   where the pointer is, on whichever PC has it.
 

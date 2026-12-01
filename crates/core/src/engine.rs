@@ -252,6 +252,7 @@ pub(crate) fn router_options(cfg: &Config) -> RouterOptions {
             &cfg.input.hot_corners.bottom_right,
         ]
         .map(|s| crate::router::CornerAction::parse(s)),
+        edge_hint: cfg.input.edge_hint,
     }
 }
 
@@ -1671,6 +1672,33 @@ impl Inner {
                                 y: at.1,
                             });
                         }
+                        continue;
+                    }
+                    RouterEvent::EdgeHint(h) => {
+                        let ev = match h {
+                            Some(h) => {
+                                let name = c
+                                    .machines
+                                    .lock()
+                                    .entries
+                                    .get((h.to as usize).wrapping_sub(1))
+                                    .map(|e| e.name.clone())
+                                    .unwrap_or_default();
+                                EngineEvent::EdgeHint {
+                                    name: Some(name),
+                                    side: format!("{:?}", h.side).to_lowercase(),
+                                    x: h.at.0,
+                                    y: h.at.1,
+                                }
+                            }
+                            None => EngineEvent::EdgeHint {
+                                name: None,
+                                side: String::new(),
+                                x: 0,
+                                y: 0,
+                            },
+                        };
+                        hub.emit(ev);
                         continue;
                     }
                     RouterEvent::LockFromCorner => {

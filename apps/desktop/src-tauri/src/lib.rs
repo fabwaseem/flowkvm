@@ -20,6 +20,7 @@ mod cli;
 mod dim;
 mod dropzone;
 mod halo;
+mod hint;
 mod phone;
 mod popup;
 mod send_to;
@@ -869,6 +870,10 @@ pub fn run() {
                         }
                         continue;
                     }
+                    if let EngineEvent::EdgeHint { name, side, x, y } = &ev {
+                        hint::show(&handle, name.as_deref(), side, *x, *y);
+                        continue;
+                    }
                     if let EngineEvent::FindPointer { x, y } = ev {
                         halo::flash(&handle, x, y);
                         continue;
@@ -961,6 +966,9 @@ pub fn run() {
                 .highlight_pointer
             {
                 halo::create(app.handle());
+            }
+            if app.state::<AppState>().engine.config().input.edge_hint {
+                hint::create(app.handle());
             }
             // Development aid: FLOWKVM_HALO_TEST=x,y flashes the pointer highlight there every 2 s.
             #[cfg(debug_assertions)]
