@@ -1,3 +1,4 @@
+import { DeviceBadges } from "@/components/DeviceBadges";
 import {
   ArrowDataTransferHorizontalIcon,
   Cursor01Icon,
@@ -130,8 +131,8 @@ function DeviceCard({ d, status, refresh, push, onForget }: { d: MyDevice; statu
           <span className="flex items-center gap-2 text-caption text-fg-2">
             <Dot tone={st.tone} pulse={st.pulse} />
             {d.connected && d.rtt_us !== null ? `Connected · ${fmtUs(d.rtt_us)}` : st.text}
-            {d.status?.battery != null && ` · battery ${d.status.battery}%`}
           </span>
+          <DeviceBadges status={d.status} />
           {d.connected && d.switch_number !== null && (
             <Button
               size="compact"

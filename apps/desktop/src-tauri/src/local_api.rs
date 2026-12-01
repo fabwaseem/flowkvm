@@ -7,6 +7,8 @@
 //! POST /switch/<n|name|this>   move the pointer to a PC
 //! POST /stay/<on|off|toggle>   Stay on this PC
 //! POST /wake/<name>            wake a sleeping paired PC
+//!
+//! The POST requests also work as GET (Stream Deck "Website" actions, a browser).
 //! ```
 
 use crate::AppState;
@@ -201,8 +203,8 @@ fn route(app: &AppHandle, method: &str, path: &str) -> (u16, serde_json::Value) 
                 }),
             )
         }
-        ("POST", ["switch", target]) => ok(crate::cli::switch(&s, target)),
-        ("POST", ["stay", v]) => {
+        ("POST" | "GET", ["switch", target]) => ok(crate::cli::switch(&s, target)),
+        ("POST" | "GET", ["stay", v]) => {
             let on = match *v {
                 "on" => true,
                 "off" => false,
@@ -212,7 +214,7 @@ fn route(app: &AppHandle, method: &str, path: &str) -> (u16, serde_json::Value) 
             crate::refresh_tray(&s);
             (200, json!({ "ok": true, "stay": on }))
         }
-        ("POST", ["wake", name]) => {
+        ("POST" | "GET", ["wake", name]) => {
             ok(crate::cli::find_peer(&s, name).and_then(|id| s.engine.wake_pc(&id)))
         }
         _ => (404, json!({ "error": "unknown request" })),

@@ -549,9 +549,13 @@ impl Engine {
         self.inner.reverse_connection()
     }
 
-    /// Whether controllers from other PCs can be played here.
-    pub fn gamepads_ready(&self) -> bool {
-        self.inner.platform.gamepads_available()
+    /// Whether controllers from other PCs can be played here, and how many controllers are
+    /// connected to this PC.
+    pub fn gamepad_info(&self) -> (bool, usize) {
+        (
+            self.inner.platform.gamepads_available(),
+            self.inner.platform.read_gamepads().len(),
+        )
     }
 
     /// Install what playing controllers needs (blocking; may ask for permission), then
@@ -565,6 +569,11 @@ impl Engine {
         self.inner
             .send_to_peers(crate::sync::Control::PeerInfo(info));
         Ok(())
+    }
+
+    /// Try a "Run commands" command now (see Settings).
+    pub fn test_hook(&self, event: &str, command: &str) -> Result<String, String> {
+        self.inner.test_hook(event, command)
     }
 
     pub fn reconnect(&self) {
@@ -1838,31 +1847,48 @@ impl Inner {
             .map(|h| h.command.clone())
             .collect();
         for cmd in hooks {
-            let mut c = if cfg!(windows) {
-                let mut c = std::process::Command::new("cmd");
-                c.args(["/C", &cmd]);
-                c
-            } else {
-                let mut c = std::process::Command::new("sh");
-                c.args(["-c", &cmd]);
-                c
-            };
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                c.creation_flags(0x0800_0000); // no console window
-            }
-            c.env("FLOWKVM_EVENT", event)
-                .env("FLOWKVM_PC", pc)
-                .env("FLOWKVM_REASON", reason)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
+            let mut c = hook_command(&cmd, event, pc, reason);
+            c.stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
             match c.spawn() {
                 Ok(_) => tracing::info!(event, %cmd, "ran hook"),
                 Err(e) => tracing::warn!(event, %cmd, error = %e, "hook failed to start"),
             }
         }
+    }
+
+    /// Run one command as a hook would run it ("Test" in Settings): waits up to 10 seconds and
+    /// returns its exit code and what it printed.
+    fn test_hook(&self, event: &str, cmd: &str) -> Result<String, String> {
+        let mut c = hook_command(cmd, event, &self.name(), "test");
+        c.stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = c.spawn().map_err(|e| format!("Couldn't start it: {e}"))?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50))
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    return Ok("Still running after 10 seconds, so it was stopped (when it runs for real, it isn't).".into());
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string()
+            + &String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let text: String = text.chars().take(300).collect();
+        Ok(match (out.status.code(), text.is_empty()) {
+            (Some(0), true) => "Ran and finished without errors.".into(),
+            (Some(0), false) => format!("Ran and finished: {text}"),
+            (Some(c), true) => format!("Ran, but ended with error code {c}."),
+            (Some(c), false) => format!("Ran, but ended with error code {c}: {text}"),
+            (None, _) => "Ran, but was stopped.".into(),
+        })
     }
 
     /// Hooks for engine events: watches what the UI is told.
@@ -2470,4 +2496,29 @@ pub fn windows_build() -> u32 {
     {
         0
     }
+}
+
+/// A "Run commands" command, ready to start: through the system shell, without a window, with
+/// what happened in FLOWKVM_EVENT, FLOWKVM_PC and FLOWKVM_REASON.
+fn hook_command(cmd: &str, event: &str, pc: &str, reason: &str) -> std::process::Command {
+    #[cfg(windows)]
+    let mut c = {
+        use std::os::windows::process::CommandExt;
+        let mut c = std::process::Command::new("cmd");
+        // Passed as typed: cmd.exe has its own quoting rules.
+        c.arg("/C").raw_arg(cmd);
+        c.creation_flags(0x0800_0000); // no console window
+        c
+    };
+    #[cfg(not(windows))]
+    let mut c = {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", cmd]);
+        c
+    };
+    c.env("FLOWKVM_EVENT", event)
+        .env("FLOWKVM_PC", pc)
+        .env("FLOWKVM_REASON", reason)
+        .stdin(std::process::Stdio::null());
+    c
 }

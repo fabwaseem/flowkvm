@@ -9,6 +9,35 @@ import { cn } from "@/lib/utils";
 
 export type Icon = React.ComponentProps<typeof HugeiconsIcon>["icon"];
 
+/* ───────────────────────────── Settings search ───────────────────────────── */
+
+/** What the settings search box holds ("" = show everything). */
+export const SearchContext = React.createContext("");
+
+/** The visible words of a title or description (strings only). */
+function words(...parts: unknown[]): string {
+  return parts
+    .map((p) => (typeof p === "string" ? tn(p) + " " + p : ""))
+    .join(" ")
+    .toLowerCase();
+}
+
+/** Whether every word of the search appears in the text. */
+export function matchesSearch(query: string, text: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return q.split(/\s+/).every((w) => text.includes(w));
+}
+
+/** "Both PCs": the option works across PCs; changing it here changes it on connected PCs. */
+export function BothPcsTag() {
+  return (
+    <Tag tone="accent" className="ml-2 align-middle" >
+      <span title={tn("Works across PCs: changing it here changes it on your connected PCs too.")}>{tn("Both PCs")}</span>
+    </Tag>
+  );
+}
+
 export function Ico({ icon, size = 16, className, strokeWidth = 1.7 }: { icon: Icon; size?: number; className?: string; strokeWidth?: number }) {
   return <HugeiconsIcon icon={icon} size={size} strokeWidth={strokeWidth} className={cn("shrink-0", className)} />;
 }
@@ -194,6 +223,8 @@ export function SettingsCard({
   onClick,
   className,
   disabled,
+  keywords,
+  both,
 }: {
   icon?: Icon | React.ReactNode;
   title: React.ReactNode;
@@ -202,7 +233,13 @@ export function SettingsCard({
   onClick?: () => void;
   className?: string;
   disabled?: boolean;
+  /** More words the settings search finds this by. */
+  keywords?: string;
+  /** Works across PCs (shows the "Both PCs" tag). */
+  both?: boolean;
 }) {
+  const query = React.useContext(SearchContext);
+  if (!matchesSearch(query, words(title, description, keywords, both ? "both pcs" : ""))) return null;
   const Comp = onClick ? "button" : "div";
   return (
     <Comp
@@ -217,7 +254,10 @@ export function SettingsCard({
     >
       {icon && <span className="flex w-5 shrink-0 justify-center text-fg">{isIcon(icon) ? <Ico icon={icon} size={20} strokeWidth={1.5} /> : icon}</span>}
       <div className="min-w-0 flex-1">
-        <div className="text-body text-fg">{tn(title)}</div>
+        <div className="text-body text-fg">
+          {tn(title)}
+          {both && <BothPcsTag />}
+        </div>
         {description && <div className="mt-0.5 text-caption text-fg-2">{tn(description)}</div>}
       </div>
       {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
@@ -237,6 +277,8 @@ export function Expander({
   header,
   children,
   defaultOpen = false,
+  keywords,
+  both,
 }: {
   icon?: Icon;
   title: React.ReactNode;
@@ -244,8 +286,17 @@ export function Expander({
   header?: React.ReactNode;
   children: React.ReactNode;
   defaultOpen?: boolean;
+  /** More words the settings search finds this by (the names of the rows inside). */
+  keywords?: string;
+  /** Works across PCs (shows the "Both PCs" tag). */
+  both?: boolean;
 }) {
-  const [open, setOpen] = React.useState(defaultOpen);
+  const [userOpen, setOpen] = React.useState(defaultOpen);
+  const query = React.useContext(SearchContext);
+  const hay = words(title, description, keywords, both ? "both pcs" : "");
+  // Searching opens what matches inside (not the title itself).
+  const open = userOpen || (!!query.trim() && !matchesSearch(query, words(title, description)) && matchesSearch(query, hay));
+  if (!matchesSearch(query, hay)) return null;
   return (
     <div className="surface-card overflow-hidden">
       <div
@@ -263,7 +314,10 @@ export function Expander({
       >
         {icon && <Ico icon={icon} size={20} strokeWidth={1.5} className="w-5" />}
         <div className="min-w-0 flex-1">
-          <div className="text-body">{tn(title)}</div>
+          <div className="text-body">
+            {tn(title)}
+            {both && <BothPcsTag />}
+          </div>
           {description && <div className="mt-0.5 text-caption text-fg-2">{tn(description)}</div>}
         </div>
         {header && (
@@ -290,6 +344,16 @@ export function SubRow({ title, description, children, className }: { title: Rea
       </div>
       {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
     </div>
+  );
+}
+
+/** A titled group of settings that hides itself when the search leaves nothing in it. */
+export function Section({ title, children }: { title: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="settings-section">
+      <SectionTitle>{title}</SectionTitle>
+      <Stack>{children}</Stack>
+    </section>
   );
 }
 

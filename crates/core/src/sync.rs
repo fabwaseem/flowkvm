@@ -104,6 +104,15 @@ impl ClipboardSync {
     }
 }
 
+/// Another PC is being used and asked this one to keep its screen on.
+pub fn keep_awake_for_peer(
+    hub: &crate::status::StatusHub,
+    platform: &std::sync::Arc<dyn Platform>,
+) {
+    *hub.woken_by_peer.lock() = Some(std::time::Instant::now());
+    platform.wake_display();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,13 +132,4 @@ mod tests {
         *p.clipboard.lock() = Some("new local".into());
         assert!(s.local_changed(&p, 100).is_some());
     }
-}
-
-/// Another PC is being used and asked this one to keep its screen on.
-pub fn keep_awake_for_peer(
-    hub: &crate::status::StatusHub,
-    platform: &std::sync::Arc<dyn Platform>,
-) {
-    *hub.woken_by_peer.lock() = Some(std::time::Instant::now());
-    platform.wake_display();
 }
