@@ -204,6 +204,8 @@ pub enum RouterCommand {
     SetRules(Box<PcRules>),
     /// Move the pointer straight to a machine (center of its main screen).
     JumpTo(MachineIdx),
+    /// Show where the pointer is now (the phone remote's laser pointer).
+    FindPointer,
     /// Input from somewhere other than this PC's keyboard and mouse (the phone remote),
     /// handled as if it came from them: it goes to the PC that has the pointer.
     Synthetic(InputEvent),
@@ -1209,6 +1211,11 @@ impl<IO: RouterIo> Router<IO> {
                 self.edge_wait = None;
             }
             RouterCommand::JumpTo(m) => self.jump_to(m),
+            RouterCommand::FindPointer => {
+                self.finder.last_shown = None;
+                let now = self.io.now();
+                self.find_pointer(now);
+            }
             RouterCommand::Synthetic(ev) => {
                 let now = self.io.now();
                 match ev {

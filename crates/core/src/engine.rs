@@ -999,6 +999,29 @@ Uptime: {} s
 
     /// Input from the phone remote: goes to the PC that has the pointer (this one, or the PC
     /// this one controls right now).
+    /// Show where the pointer is now, on whichever PC has it (the phone's laser pointer).
+    pub fn find_pointer(&self) {
+        match &*self.inner.service.lock() {
+            Some(Service::Host { ctx, .. }) => ctx.router.send(RouterCommand::FindPointer),
+            Some(Service::Client { ctx, .. }) => {
+                if let Some(c) = ctx.capture.lock().as_ref() {
+                    c.sink.send(RouterCommand::FindPointer);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The text on this PC's clipboard (it is shared with the other PCs as usual).
+    pub fn clipboard_text(&self) -> Option<String> {
+        self.inner.platform.clipboard_read(1 << 20)
+    }
+
+    /// Put text on this PC's clipboard (it is shared with the other PCs as usual).
+    pub fn set_clipboard_text(&self, text: String) {
+        self.inner.platform.clipboard_write(text);
+    }
+
     /// Sleep, restart or shut down every connected PC, then this one.
     pub fn power_all(&self, action: flowkvm_protocol::PowerAction) {
         tracing::info!(?action, "power action for all PCs");

@@ -72,5 +72,12 @@ Same messages as the PC's own page (`apps/desktop/src-tauri/src/phone.rs`):
 | `{"t":"x","c":"ctrl+shift+t"}` | a shortcut; parts are modifiers (ctrl, alt, shift, win), letters, key names or media keys (volumeup, volumedown, mute, playpause, next, prev) |
 | `{"t":"z","d":120}` | pinch zoom: Ctrl + scroll (positive zooms in) |
 | `{"t":"sw","id":"…"}` | move the pointer to a PC (`""` = the PC the phone is connected to) |
+| `{"t":"f"}` | show where the pointer is (the laser pointer) |
+| `{"t":"cs","c":"text"}` | put text on the PC's clipboard |
+| `{"t":"cg"}` | ask for the PC's clipboard text; the PC answers `{"clip":"…"}` |
 
-Needs FlowKVM 0.8.2 or later on the PC (for `/pair`); zoom, media keys and edge crossing need 0.9.0.
+Photos and files: `POST /upload?id=<32 hex>&name=<file name>` with the bytes as the body (200 MB
+at most); they land in the PC's received files folder. The status also carries `macs`, the
+PC's network addresses, which the app keeps to wake that PC later (Wake-on-LAN).
+
+Needs FlowKVM 0.8.2 or later on the PC (for `/pair`); zoom, media keys and edge crossing need 0.9.0; the laser pointer, clipboard, files and wake need 0.9.2.
