@@ -404,3 +404,8 @@
 .anim-pop {
   animation: fk-pop 0.4s cubic-bezier(0.1, 0.9, 0.2, 1);
 }
+
+/* Settings search: a group with nothing left in it disappears. */
+.settings-section:not(:has(.surface-card)) {
+  display: none;
+}

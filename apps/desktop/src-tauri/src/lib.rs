@@ -252,6 +252,33 @@ fn reconnect(s: State<'_, AppState>) {
     s.engine.reconnect();
 }
 
+/// Try a "Run commands" command now.
+#[tauri::command]
+async fn test_hook(s: State<'_, AppState>, event: String, command: String) -> Res<String> {
+    let engine = s.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.test_hook(&event, &command))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Controllers: (other PCs' controllers can be played here, controllers connected here).
+#[tauri::command]
+async fn gamepad_info(s: State<'_, AppState>) -> Res<(bool, usize)> {
+    let engine = s.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.gamepad_info())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Install what playing controllers from other PCs needs (may ask for permission).
+#[tauri::command]
+async fn setup_gamepads(s: State<'_, AppState>) -> Res<()> {
+    let engine = s.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.setup_gamepads())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Local API: its address and the token scripts send.
 #[tauri::command]
 fn local_api_info(s: State<'_, AppState>, renew: bool) -> Res<(String, String)> {
@@ -970,6 +997,9 @@ pub fn run() {
             current_network,
             phone_info,
             local_api_info,
+            test_hook,
+            gamepad_info,
+            setup_gamepads,
             request_permissions,
             open_permission_settings,
         ])

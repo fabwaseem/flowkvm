@@ -312,6 +312,7 @@ export interface Config {
     language: string;
     phone_remote: boolean;
     phone_port: number;
+    sync_shared_settings: boolean;
   };
   layout: {
     machines: { machine_id: string; x: number; y: number; monitors: MonitorInfo[] }[];
@@ -462,6 +463,9 @@ export const api = {
   currentNetwork: () => invoke<string>("current_network"),
   phoneInfo: (renew: boolean) => invoke<[string[], string]>("phone_info", { renew }),
   localApiInfo: (renew: boolean) => invoke<[string, string]>("local_api_info", { renew }),
+  testHook: (event: string, command: string) => invoke<string>("test_hook", { event, command }),
+  gamepadInfo: () => invoke<[boolean, number]>("gamepad_info"),
+  setupGamepads: () => invoke<void>("setup_gamepads"),
 };
 
 export function errorText(e: unknown): string {
