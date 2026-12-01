@@ -29,11 +29,12 @@ export function matchesSearch(query: string, text: string): boolean {
   return q.split(/\s+/).every((w) => text.includes(w));
 }
 
-/** "Both PCs": the option works across PCs; changing it here changes it on connected PCs. */
+/** "All PCs": the option is set on the PC that shares its keyboard and mouse, and the PCs it
+ * controls follow it. */
 export function BothPcsTag() {
   return (
-    <Tag tone="accent" className="ml-2 align-middle" >
-      <span title={tn("Works across PCs: changing it here changes it on your connected PCs too.")}>{tn("Both PCs")}</span>
+    <Tag tone="accent" className="ml-2 align-middle">
+      <span title={tn("Set on the PC that shares its keyboard and mouse; the PCs it controls follow it.")}>{tn("All PCs")}</span>
     </Tag>
   );
 }
@@ -239,7 +240,7 @@ export function SettingsCard({
   both?: boolean;
 }) {
   const query = React.useContext(SearchContext);
-  if (!matchesSearch(query, words(title, description, keywords, both ? "both pcs" : ""))) return null;
+  if (!matchesSearch(query, words(title, description, keywords, both ? "all pcs both" : ""))) return null;
   const Comp = onClick ? "button" : "div";
   return (
     <Comp
@@ -293,7 +294,7 @@ export function Expander({
 }) {
   const [userOpen, setOpen] = React.useState(defaultOpen);
   const query = React.useContext(SearchContext);
-  const hay = words(title, description, keywords, both ? "both pcs" : "");
+  const hay = words(title, description, keywords, both ? "all pcs both" : "");
   // Searching opens what matches inside (not the title itself).
   const open = userOpen || (!!query.trim() && !matchesSearch(query, words(title, description)) && matchesSearch(query, hay));
   if (!matchesSearch(query, hay)) return null;
@@ -349,10 +350,15 @@ export function SubRow({ title, description, children, className }: { title: Rea
 
 /** A titled group of settings that hides itself when the search leaves nothing in it. */
 export function Section({ title, children }: { title: React.ReactNode; children: React.ReactNode }) {
+  const query = React.useContext(SearchContext);
+  // Searching for the group's name shows the whole group.
+  const whole = !!query.trim() && matchesSearch(query, words(title));
   return (
     <section className="settings-section">
       <SectionTitle>{title}</SectionTitle>
-      <Stack>{children}</Stack>
+      <SearchContext.Provider value={whole ? "" : query}>
+        <Stack>{children}</Stack>
+      </SearchContext.Provider>
     </section>
   );
 }

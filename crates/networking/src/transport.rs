@@ -11,8 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-pub use tokio_rustls::TlsAcceptor;
-use tokio_rustls::TlsConnector;
+use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 /// An established, encrypted connection plus what we learned about the peer.
 pub struct Connected<S> {
@@ -71,42 +70,6 @@ impl TcpTlsTransport {
     }
 }
 
-impl TcpTlsTransport {
-    /// TLS over a connection made some other way (through a relay); `peer_addr` is what is
-    /// shown for the other PC.
-    pub async fn connect_stream(
-        &self,
-        tcp: TcpStream,
-        peer_addr: SocketAddr,
-    ) -> NetResult<Connected<ClientTls>> {
-        tune(&tcp)?;
-        tokio::time::timeout(self.connect_timeout * 3, self.handshake(tcp, peer_addr))
-            .await
-            .map_err(|_| NetError::Timeout)?
-    }
-
-    async fn handshake(&self, tcp: TcpStream, addr: SocketAddr) -> NetResult<Connected<ClientTls>> {
-        let local_addr = tcp.local_addr()?;
-        let connector = TlsConnector::from(self.config.clone());
-        let name = ServerName::try_from(flowkvm_security::TLS_SERVER_NAME)
-            .map_err(|e| NetError::Other(e.to_string()))?;
-        let tls = connector.connect(name, tcp).await?;
-        let peer_fingerprint = {
-            let (_, conn) = tls.get_ref();
-            let certs = conn
-                .peer_certificates()
-                .ok_or(NetError::NoPeerCertificate)?;
-            fingerprint(certs.first().ok_or(NetError::NoPeerCertificate)?)
-        };
-        Ok(Connected {
-            stream: tls,
-            peer_addr: addr,
-            local_addr,
-            peer_fingerprint,
-        })
-    }
-}
-
 impl Transport for TcpTlsTransport {
     type Stream = ClientTls;
 
@@ -114,7 +77,24 @@ impl Transport for TcpTlsTransport {
         let fut = async {
             let tcp = TcpStream::connect(addr).await?;
             tune(&tcp)?;
-            self.handshake(tcp, addr).await
+            let local_addr = tcp.local_addr()?;
+            let connector = TlsConnector::from(self.config.clone());
+            let name = ServerName::try_from(flowkvm_security::TLS_SERVER_NAME)
+                .map_err(|e| NetError::Other(e.to_string()))?;
+            let tls = connector.connect(name, tcp).await?;
+            let peer_fingerprint = {
+                let (_, conn) = tls.get_ref();
+                let certs = conn
+                    .peer_certificates()
+                    .ok_or(NetError::NoPeerCertificate)?;
+                fingerprint(certs.first().ok_or(NetError::NoPeerCertificate)?)
+            };
+            Ok(Connected {
+                stream: tls,
+                peer_addr: addr,
+                local_addr,
+                peer_fingerprint,
+            })
         };
         tokio::time::timeout(self.connect_timeout, fut)
             .await

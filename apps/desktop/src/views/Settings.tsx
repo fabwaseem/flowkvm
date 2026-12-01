@@ -1,7 +1,6 @@
 import {
   ArrowDataTransferHorizontalIcon,
   Cancel01Icon,
-  CodeIcon,
   CommandLineIcon,
   ComputerIcon,
   Copy01Icon,
@@ -12,12 +11,9 @@ import {
   FileZipIcon,
   FolderOpenIcon,
   GameController01Icon,
-  Globe02Icon,
   InformationCircleIcon,
-  Key01Icon,
   KeyboardIcon,
   LanguageSquareIcon,
-  Link01Icon,
   LockIcon,
   Mouse01Icon,
   PinIcon,
@@ -65,16 +61,17 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         <ProgressRing /> Loading settings…
       </div>
     );
-  const others = status.sessions.map((s) => s.name);
-  const bothNote = cfg.app.sync_shared_settings
-    ? others.length
-      ? ` Changing it here changes it on ${others.join(", ")} too.`
-      : " Changing it here changes it on your other PCs too when they connect with FlowKVM 0.8 or later."
-    : " Turn it on on each PC.";
+  // Options that work across PCs are set on the PC that shares its keyboard and mouse; a PC it
+  // controls shows them as set there.
+  const controlled = status.role === "client";
+  const sharer = status.sessions[0]?.name ?? "the PC that shares its keyboard and mouse";
+  const bothNote = controlled
+    ? ` Set on ${sharer}: this PC follows it.`
+    : " Set it here only: the PCs this one controls follow it.";
 
   return (
     <SearchContext.Provider value={query}>
-      <div className="sticky top-0 z-10 -mx-1 mb-2 bg-[var(--bg-mica,transparent)] px-1 pt-1 pb-2 backdrop-blur">
+      <div className="mb-4">
         <div className="relative">
           <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-2">
             <Ico icon={Search01Icon} size={16} />
@@ -222,33 +219,14 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
 
       <Section title="Working across PCs">
         <SettingsCard
-          icon={Link01Icon}
-          title="Keep these options the same on connected PCs"
-          description="Options marked “Both PCs” only work when the PCs agree. With this on, changing one here changes it on the connected PCs (and the other way round), so you set it once."
-          keywords="sync both pcs match"
-        >
-          <Toggle checked={cfg.app.sync_shared_settings} onChange={(v) => update((c) => (c.app.sync_shared_settings = v))} label="Keep shared options the same" />
-        </SettingsCard>
-        <SettingsCard
           icon={ArrowDataTransferHorizontalIcon}
           both
           title="Both keyboards and mice work both ways"
           description={`Each PC's own keyboard and mouse can move over to the other PC, without swapping which one shares.${bothNote}`}
           keywords="two-way reverse control client host"
         >
-          <Toggle checked={cfg.input.two_way} onChange={(v) => update((c) => (c.input.two_way = v))} label="Both keyboards and mice work both ways" />
+          <Toggle disabled={controlled} checked={cfg.input.two_way} onChange={(v) => update((c) => (c.input.two_way = v))} label="Both keyboards and mice work both ways" />
         </SettingsCard>
-        {os !== "linux" && !cfg.input.two_way && (
-          <SettingsCard
-            icon={ArrowDataTransferHorizontalIcon}
-            both
-            title="Use whichever keyboard and mouse you touch"
-            description={`When this PC is controlled by another one, using this PC's own keyboard or mouse makes it the one that shares (the PCs swap in about a second).${bothNote}`}
-            keywords="follow touch swap automatic"
-          >
-            <Toggle checked={cfg.input.follow_touch} onChange={(v) => update((c) => (c.input.follow_touch = v))} label="Use whichever keyboard and mouse you touch" />
-          </SettingsCard>
-        )}
         <SettingsCard
           icon={Sun01Icon}
           both
@@ -256,10 +234,10 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
           description={`While you use any of your PCs, the connected ones keep their screens on and don't sleep. A screen that turned off comes back as soon as you move the mouse on any PC.${bothNote}`}
           keywords="sleep screen display power awake wake"
         >
-          <Toggle checked={cfg.input.keep_awake_together} onChange={(v) => update((c) => (c.input.keep_awake_together = v))} label="Keep awake together" />
+          <Toggle disabled={controlled} checked={cfg.input.keep_awake_together} onChange={(v) => update((c) => (c.input.keep_awake_together = v))} label="Keep awake together" />
         </SettingsCard>
         <SettingsCard icon={LockIcon} both title="Lock together" description={`Locking one PC locks the connected PCs too.${bothNote}`} keywords="lock screen security">
-          <Toggle checked={cfg.input.lock_together} onChange={(v) => update((c) => (c.input.lock_together = v))} label="Lock together" />
+          <Toggle disabled={controlled} checked={cfg.input.lock_together} onChange={(v) => update((c) => (c.input.lock_together = v))} label="Lock together" />
         </SettingsCard>
       </Section>
 
@@ -280,9 +258,9 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
           </SubRow>
           <SubRow
             title="Keep text formatting"
-            description={`Bold, links and tables copied from a browser or Word keep their look.${cfg.app.sync_shared_settings ? " Kept the same on connected PCs." : ""}`}
+            description={`Bold, links and tables copied from a browser or Word keep their look.${controlled ? ` Set on ${sharer}.` : ""}`}
           >
-            <Toggle checked={cfg.clipboard.rich_text} disabled={!cfg.clipboard.enabled} onChange={(v) => update((c) => (c.clipboard.rich_text = v))} label="Keep text formatting" />
+            <Toggle checked={cfg.clipboard.rich_text} disabled={controlled || !cfg.clipboard.enabled} onChange={(v) => update((c) => (c.clipboard.rich_text = v))} label="Keep text formatting" />
           </SubRow>
           <SubRow title="Largest picture sent when copied" description="Only for pictures, and files copied for older FlowKVM versions. Files you paste, drag across or send are never limited.">
             <NumberBox value={cfg.clipboard.max_transfer_mb} min={1} max={65536} suffix="MB" onCommit={(v) => update((c) => (c.clipboard.max_transfer_mb = v))} />
@@ -340,7 +318,7 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
           }${bothNote}`}
           keywords="audio speakers music volume"
         >
-          <Toggle checked={cfg.input.audio_follows_pointer} onChange={(v) => update((c) => (c.input.audio_follows_pointer = v))} label="Sound follows the pointer" />
+          <Toggle disabled={controlled} checked={cfg.input.audio_follows_pointer} onChange={(v) => update((c) => (c.input.audio_follows_pointer = v))} label="Sound follows the pointer" />
         </SettingsCard>
         <Controllers cfg={cfg} update={update} push={push} os={os} />
       </Section>
@@ -349,7 +327,6 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         <PhoneRemote cfg={cfg} update={update} push={push} />
         <Profiles cfg={cfg} update={update} push={push} refresh={refresh} />
         <RunCommands cfg={cfg} update={update} os={os} />
-        <LocalApi cfg={cfg} update={update} push={push} />
       </Section>
 
       <Section title="Network">
@@ -364,34 +341,6 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         <SettingsCard icon={RefreshIcon} title="Reconnect automatically" description="Reconnect paired PCs after sleep, network changes or restarts" keywords="auto reconnect">
           <Toggle checked={cfg.network.auto_reconnect} onChange={(v) => update((c) => (c.network.auto_reconnect = v))} label="Reconnect automatically" />
         </SettingsCard>
-        <Expander
-          icon={Globe02Icon}
-          title="PCs on other networks"
-          description={
-            cfg.network.relay
-              ? `Through the relay ${cfg.network.relay} when the other PC isn't on this network`
-              : "Home and office, or anywhere: through a relay server, or a private network such as Tailscale"
-          }
-          keywords="internet remote vpn tailscale zerotier relay across networks token"
-        >
-          <SubRow
-            title="Relay server"
-            description="Both PCs connect out to it, so no router settings are needed. It only passes along their encrypted connection and can't read it. Set the same relay on both PCs; they must have been connected once on the same network (or by address) first."
-          >
-            <CommitText value={cfg.network.relay} placeholder="relay.example.com" onCommit={(v) => update((c) => (c.network.relay = v))} />
-          </SubRow>
-          <SubRow title="Relay token" description="Only if the relay asks for one">
-            <CommitText value={cfg.network.relay_token} placeholder="None" onCommit={(v) => update((c) => (c.network.relay_token = v))} />
-          </SubRow>
-          <SubRow
-            title="Or use a private network"
-            description="With Tailscale or ZeroTier on both PCs, enter the other PC's name (for example desk.tailnet.ts.net) under Advanced network settings → Address of the other PC."
-          />
-          <SubRow
-            title="Run your own relay"
-            description="flowkvm-relay runs on any small server: flowkvm-relay --token SECRET (port 47900). See docs/RELAY.md."
-          />
-        </Expander>
         <Expander icon={Shield01Icon} title="Advanced network settings" description="Ports, discovery and timeouts. Changing these restarts networking." keywords="port adapter discovery address heartbeat timeout watchdog">
           <SubRow title="Network adapter" description="Where FlowKVM listens and announces this PC">
             <Select
@@ -458,22 +407,6 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
   );
 }
 
-/** Copy text, with a short confirmation. */
-function CopyButton({ text, push, label = "Copy" }: { text: string; push: Push; label?: string }) {
-  return (
-    <Button
-      onClick={() =>
-        navigator.clipboard
-          .writeText(text)
-          .then(() => push("success", t("Copied")))
-          .catch(() => push("error", t("Couldn't copy")))
-      }
-    >
-      <Ico icon={Copy01Icon} size={16} /> {label}
-    </Button>
-  );
-}
-
 /** Game controllers: share this PC's, and play other PCs' (with a one-click setup). */
 function Controllers({ cfg, update, push, os }: { cfg: Config; update: (m: (c: Config) => void) => void; push: Push; os: string }) {
   const [info, setInfo] = useState<[boolean, number] | null>(null);
@@ -497,7 +430,7 @@ function Controllers({ cfg, update, push, os }: { cfg: Config; update: (m: (c: C
     <Expander
       icon={GameController01Icon}
       title="Share game controllers"
-      description="Controllers connected to this PC work on the PC that has the pointer: Xbox, PlayStation and most others."
+      description="Controllers connected to this PC work on the PC that has the pointer: Xbox, PlayStation and most others. Games on this PC can still see the controller too, so pause them while you play on the other PC."
       header={<Toggle checked={cfg.input.share_gamepads} onChange={(v) => update((c) => (c.input.share_gamepads = v))} label="Share game controllers" />}
       keywords="gamepad joystick xbox playstation vigem driver"
     >
@@ -672,73 +605,6 @@ function RunCommands({ cfg, update, os }: { cfg: Config; update: (m: (c: Config)
           <span className="font-mono">FLOWKVM_REASON</span>. {t("“Test” runs it now with this PC's name, so you can check it works.")}
         </p>
       </div>
-    </Expander>
-  );
-}
-
-/** Local API for Stream Deck, AutoHotkey and scripts: address, token and ready-to-copy examples. */
-function LocalApi({ cfg, update, push }: { cfg: Config; update: (m: (c: Config) => void) => void; push: Push }) {
-  const [info, setInfo] = useState<[string, string] | null>(null);
-  const [show, setShow] = useState(false);
-  useEffect(() => {
-    if (cfg.app.local_api) api.localApiInfo(false).then(setInfo).catch(() => {});
-  }, [cfg.app.local_api, cfg.app.local_api_port]);
-  const [url, token] = info ?? [`http://127.0.0.1:${cfg.app.local_api_port}`, ""];
-  const curl = `curl -X POST -H "Authorization: Bearer ${token}" ${url}/switch/2`;
-  const ps = `Invoke-RestMethod -Method Post -Headers @{Authorization="Bearer ${token}"} ${url}/stay/toggle`;
-  const browser = `${url}/status?token=${token}`;
-  return (
-    <Expander
-      icon={CodeIcon}
-      title="Local API"
-      description="Control FlowKVM from Stream Deck, AutoHotkey or your own scripts. Only programs on this PC can use it, with the token below."
-      header={<Toggle checked={cfg.app.local_api} onChange={(v) => update((c) => (c.app.local_api = v))} label="Local API" />}
-      keywords="api token stream deck autohotkey http curl script command line cli"
-    >
-      {cfg.app.local_api && info ? (
-        <>
-          <SubRow title="Address">
-            <span className="selectable font-mono text-caption">{url}</span>
-            <CopyButton text={url} push={push} />
-          </SubRow>
-          <SubRow title="Token" description="Send it as “Authorization: Bearer <token>”, or add ?token=<token> to the address.">
-            <span className="selectable max-w-[220px] truncate font-mono text-caption">{show ? token : "•".repeat(16)}</span>
-            <Button variant="subtle" onClick={() => setShow((s) => !s)} aria-label={show ? "Hide the token" : "Show the token"}>
-              <Ico icon={Key01Icon} size={14} /> {show ? t("Hide") : t("Show")}
-            </Button>
-            <CopyButton text={token} push={push} />
-            <Button
-              variant="subtle"
-              onClick={() =>
-                api
-                  .localApiInfo(true)
-                  .then((x) => (setInfo(x), push("success", t("New token made. Update your scripts."))))
-                  .catch((e) => push("error", errorText(e)))
-              }
-            >
-              {t("New token")}
-            </Button>
-          </SubRow>
-          <SubRow
-            title="What it can do"
-            description="GET /status (who has the pointer, PCs and their numbers) · POST /switch/2, /switch/Laptop or /switch/this · POST /stay/on, /stay/off or /stay/toggle · POST /wake/Laptop"
-          />
-          <SubRow title="Try it in a browser" description="Shows the status as text.">
-            <CopyButton text={browser} push={push} label={t("Copy link")} />
-          </SubRow>
-          <SubRow title="From a script" description={<span className="font-mono">{"curl -X POST -H \"Authorization: Bearer …\" " + url + "/switch/2"}</span>}>
-            <CopyButton text={curl} push={push} label="curl" />
-            <CopyButton text={ps} push={push} label="PowerShell" />
-          </SubRow>
-          <SubRow title="Stream Deck" description="Use a “Website” or “Open” action with the browser link above, changed to the request you want (for example /switch/2?token=…). POST requests also accept GET from a browser." />
-        </>
-      ) : (
-        <SubRow title="Off" description="Turn it on to see the address and token" />
-      )}
-      <SubRow title="Port">
-        <NumberBox value={cfg.app.local_api_port} min={1024} max={65535} onCommit={(v) => update((c) => (c.app.local_api_port = v))} />
-      </SubRow>
-      <SubRow title="Command line" description="FlowKVM --switch 2 · --stay toggle · --wake Laptop · --send file.txt (no token needed)" />
     </Expander>
   );
 }

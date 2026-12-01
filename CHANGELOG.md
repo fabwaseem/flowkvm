@@ -6,6 +6,26 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **Options that work across PCs are set once, on the PC that shares its keyboard and mouse**
+  (two-way control, sound, lock together, keep awake, text formatting). The PCs it controls
+  follow it and show the option as set there. Two-way control now turns on and off without
+  reconnecting.
+- Settings search: searching for a group's name shows the whole group, and the search box no
+  longer covers the page when scrolling.
+
+### Removed
+- The relay for PCs on different networks.
+- The local API and the command line actions (Explorer's "Send to" keeps working).
+- "Use whichever keyboard and mouse you touch" (two-way control does this better).
+
+### Fixed
+- **Phone remote:** the page didn't open (the PC sent nothing back).
+- **Two-way control:** a PC could get stuck "Connected" on one side and "Connecting" on the
+  other after two-way control started (most often on a Mac, while it asked for permission);
+  starting capture no longer holds up the connection. A Mac without Input Monitoring
+  permission now says so instead of silently not sending its keys.
+
 ## [0.8.0] - 2026-12-01
 
 ### Added

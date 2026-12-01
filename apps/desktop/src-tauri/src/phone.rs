@@ -130,12 +130,7 @@ async fn handle(
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 2048];
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !buf.windows(4).any(|w| {
-        w == b"
-
-"
-    }) && buf.len() < 16 * 1024
-    {
+    while !head_complete(&buf) && buf.len() < 16 * 1024 {
         let left = deadline.saturating_duration_since(Instant::now());
         let n = tokio::time::timeout(left, s.read(&mut chunk))
             .await
@@ -182,12 +177,7 @@ async fn handle(
             };
             s.write_all(
                 format!(
-                    "HTTP/1.1 {status}
-Cache-Control: no-store
-Content-Length: 0
-Connection: close
-
-"
+                    "HTTP/1.1 {status}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 )
                 .as_bytes(),
             )
@@ -231,6 +221,11 @@ Connection: close
                 .await
         }
     }
+}
+
+/// Whether the whole request head (up to the blank line) has arrived.
+fn head_complete(buf: &[u8]) -> bool {
+    buf.windows(4).any(|w| w == b"\r\n\r\n")
 }
 
 /// Exchange messages with a connected phone until it closes.
@@ -549,6 +544,12 @@ fn sha1(data: &[u8]) -> [u8; 20] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_head_ends_at_the_blank_line() {
+        assert!(!head_complete(b"GET / HTTP/1.1\r\nHost: x\r\n"));
+        assert!(head_complete(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
+    }
 
     #[test]
     fn websocket_accept_matches_the_rfc_example() {

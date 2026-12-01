@@ -1456,16 +1456,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "flowkvm-relay"
-version = "0.8.0"
-dependencies = [
- "flowkvm-networking",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "flowkvm-screen-layout"
 version = "0.8.0"
 dependencies = [

@@ -262,8 +262,6 @@ export interface Config {
     discovery_port: number;
     bind_address: string;
     host_address: string;
-    relay: string;
-    relay_token: string;
     discovery: boolean;
     auto_reconnect: boolean;
     heartbeat_ms: number;
@@ -287,7 +285,6 @@ export interface Config {
     edge: EdgeConfig;
     per_pc: PcSettings[];
     lock_together: boolean;
-    follow_touch: boolean;
     keep_awake_together: boolean;
     share_gamepads: boolean;
     audio_follows_pointer: boolean;
@@ -309,8 +306,6 @@ export interface Config {
     log_level: string;
     auto_check_updates: boolean;
     send_to_menu: boolean;
-    local_api: boolean;
-    local_api_port: number;
     language: string;
     phone_remote: boolean;
     phone_port: number;
@@ -412,7 +407,8 @@ export type EngineEvent =
   | { type: "invite"; name: string; kind: InviteKind }
   | { type: "declined"; name: string }
   | { type: "error"; message: string }
-  | { type: "notice"; message: string };
+  | { type: "notice"; message: string }
+  | { type: "config_changed" };
 
 export const api = {
   status: () => invoke<StatusSnapshot>("get_status"),
@@ -464,7 +460,6 @@ export const api = {
   applyProfile: (name: string) => invoke<void>("apply_profile", { name }),
   currentNetwork: () => invoke<string>("current_network"),
   phoneInfo: (renew: boolean) => invoke<[string[], string]>("phone_info", { renew }),
-  localApiInfo: (renew: boolean) => invoke<[string, string]>("local_api_info", { renew }),
   qrSvg: (text: string) => invoke<string>("qr_svg", { text }),
   testHook: (event: string, command: string) => invoke<string>("test_hook", { event, command }),
   gamepadInfo: () => invoke<[boolean, number]>("gamepad_info"),
