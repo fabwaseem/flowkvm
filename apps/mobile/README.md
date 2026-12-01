@@ -57,8 +57,9 @@ npm run dev
 
 Same messages as the PC's own page (`apps/desktop/src-tauri/src/phone.rs`):
 
-1. `GET /check?pin=123456` → 204 (right PIN), 401 (wrong), 429 (too many tries).
-2. WebSocket `GET /ws?pin=123456`; the PC sends its status every second
+1. `GET /pair?id=<32 hex>&name=<phone name>` → 204 once the phone is accepted on the PC (at once
+   for a phone accepted before), 403 declined, 408 nobody answered within 90 seconds.
+2. WebSocket `GET /ws?id=<32 hex>`; the PC sends its status every second
    (`{"pc", "pointer_on", "pcs": [{"id", "name"}]}`) and the app sends input:
 
 | Message | Meaning |
@@ -70,4 +71,4 @@ Same messages as the PC's own page (`apps/desktop/src-tauri/src/phone.rs`):
 | `{"t":"s","k":"Enter"}` | a special key (Enter, Backspace, Escape, Tab, arrows, Home, End, Delete) |
 | `{"t":"sw","id":"…"}` | move the pointer to a PC (`""` = the PC the phone is connected to) |
 
-Needs FlowKVM 0.8 or later on the PC (for `/check`).
+Needs FlowKVM 0.8.2 or later on the PC (for `/pair`).

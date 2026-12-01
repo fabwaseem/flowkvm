@@ -163,6 +163,11 @@ type PartTx = mpsc::Sender<Result<Vec<u8>, String>>;
 type PartKey = ([u8; 16], u64, u32);
 
 pub struct Transfers {
+    /// Someone is using another PC right now (keyboard and mouse traffic is flowing): files
+    /// go slower so input stays instant. Set by the engine.
+    pub input_busy: std::sync::atomic::AtomicBool,
+    /// Received transfers the user cancelled (ids).
+    cancelled_in: Mutex<HashSet<u64>>,
     platform: Arc<dyn Platform>,
     hub: Arc<StatusHub>,
     cfg: Arc<RwLock<Config>>,
@@ -229,6 +234,8 @@ impl Transfers {
         inbox: PathBuf,
     ) -> Arc<Self> {
         let t = Arc::new(Self {
+            input_busy: std::sync::atomic::AtomicBool::new(false),
+            cancelled_in: Mutex::new(HashSet::new()),
             platform,
             hub,
             cfg,
@@ -348,6 +355,54 @@ impl Transfers {
                     pcm: chunk.to_vec(),
                 });
             }
+        }
+    }
+
+    /// While someone uses another PC, keep files to about 12 MB/s so keyboard and mouse
+    /// traffic is never stuck behind them; at full speed otherwise.
+    async fn pace(&self, bytes: usize) {
+        const BUSY_RATE: f64 = 12.0 * 1024.0 * 1024.0;
+        if self.input_busy.load(Relaxed) {
+            tokio::time::sleep(Duration::from_secs_f64(bytes as f64 / BUSY_RATE)).await;
+        } else {
+            // Let input frames on other connections go out between chunks.
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// Stop a transfer shown in the corner ("Cancel"): sending stops, a receiving transfer
+    /// is dropped and the other PC is told.
+    pub fn cancel(&self, key: &str) {
+        if let Some(rest) = key.strip_prefix("out-") {
+            if let Some((id, peer)) = rest.split_once('-') {
+                if let (Ok(id), Some(peer)) =
+                    (id.parse::<u64>(), flowkvm_security::unhex::<16>(peer))
+                {
+                    self.refused.lock().insert((id, peer));
+                    self.view_update(key, |v| v.state = TransferState::Cancelled);
+                }
+            }
+        } else if let Some(id) = key.strip_prefix("in-").and_then(|i| i.parse::<u64>().ok()) {
+            self.cancelled_in.lock().insert(id);
+            let links: Vec<mpsc::Sender<LinkCmd>> =
+                self.links.lock().values().map(|l| l.tx.clone()).collect();
+            for tx in links {
+                let _ = tx.try_send(LinkCmd::Cancel {
+                    id,
+                    reason: cancel_reason::REFUSED,
+                });
+            }
+            let peers: Vec<[u8; 16]> = self
+                .parts
+                .lock()
+                .keys()
+                .filter(|(_, i, _)| *i == id)
+                .map(|(p, _, _)| *p)
+                .collect();
+            for p in peers {
+                self.fail_parts(p, Some(id), "cancelled");
+            }
+            self.view_update(key, |v| v.state = TransferState::Cancelled);
         }
     }
 
@@ -603,6 +658,17 @@ impl Transfers {
                     }
                 }
                 Message::ClipChunk { id, data } => {
+                    if self.cancelled_in.lock().remove(&id) {
+                        if let Some(inc) = incoming.take() {
+                            if inc.id == id {
+                                self.abort_incoming(inc, TransferState::Cancelled, None)
+                                    .await;
+                            } else {
+                                incoming = Some(inc);
+                            }
+                        }
+                        continue;
+                    }
                     let Some(inc) = incoming.as_mut().filter(|i| i.id == id) else {
                         continue; // chunk of a refused or cancelled transfer
                     };
@@ -819,6 +885,7 @@ impl Transfers {
                     }
                     _ => unreachable!("file sources always open a file"),
                 };
+                self.pace(n).await;
                 w.send(&Message::ClipChunk {
                     id,
                     data: buf[..n].to_vec(),
@@ -976,6 +1043,7 @@ impl Transfers {
                 }
                 _ => unreachable!("file sources always open a file"),
             };
+            self.pace(n).await;
             w.send(&Message::ClipPart {
                 id,
                 index,

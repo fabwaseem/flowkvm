@@ -209,6 +209,10 @@ pub struct DiagnosticsSnapshot {
     pub inject_failures: u64,
     pub held_keys: u16,
     pub held_buttons: u8,
+    pub two_way_keys_sent: u64,
+    pub two_way_mouse_sent: u64,
+    pub two_way_keys_played: u64,
+    pub two_way_mouse_played: u64,
     pub clipboard_sent: u64,
     pub clipboard_received: u64,
     pub hook: Option<HookStats>,
@@ -327,9 +331,9 @@ impl Engine {
         engine.inner.start_discovery();
         engine.inner.spawn_pairing_watcher();
         engine.inner.spawn_device_status();
-        engine.inner.spawn_hooks_watcher();
         engine.inner.spawn_profiles_and_power();
         engine.inner.spawn_keep_awake();
+        engine.inner.spawn_transfer_pacing();
         tracing::info!(
             version = crate::session::APP_VERSION,
             machine = %engine.inner.name(),
@@ -571,11 +575,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Try a "Run commands" command now (see Settings).
-    pub fn test_hook(&self, event: &str, command: &str) -> Result<String, String> {
-        self.inner.test_hook(event, command)
-    }
-
     pub fn reconnect(&self) {
         if let Some(Service::Client { ctx, .. }) = &*self.inner.service.lock() {
             ctx.paused.store(false, Relaxed);
@@ -768,6 +767,11 @@ impl Engine {
     }
 
     /// Recent picture/file transfers (newest first). Cheap: for the progress popup.
+    /// Stop a transfer (the Cancel button on its progress card).
+    pub fn cancel_transfer(&self, key: &str) {
+        self.inner.transfers.cancel(key);
+    }
+
     pub fn transfer_views(&self) -> Vec<crate::transfer::TransferView> {
         self.inner.transfers.views()
     }
@@ -1127,6 +1131,10 @@ Uptime: {} s
             held_keys: hk,
             held_buttons: hb,
             clipboard_sent: d.clipboard_sent.get(),
+            two_way_keys_sent: d.two_way_keys_sent.get(),
+            two_way_mouse_sent: d.two_way_mouse_sent.get(),
+            two_way_keys_played: d.two_way_keys_played.get(),
+            two_way_mouse_played: d.two_way_mouse_played.get(),
             clipboard_received: d.clipboard_received.get(),
             hook: i.platform.hook_stats(),
             cpu_percent,
@@ -1822,104 +1830,6 @@ impl Inner {
             .unwrap_or_else(|| "No network".into())
     }
 
-    /// Run the commands configured for `event` (in the background, without a window).
-    fn run_hooks(&self, event: &str, pc: &str, reason: &str) {
-        let hooks: Vec<String> = self
-            .cfg
-            .read()
-            .hooks
-            .iter()
-            .filter(|h| h.event.eq_ignore_ascii_case(event) && !h.command.trim().is_empty())
-            .map(|h| h.command.clone())
-            .collect();
-        for cmd in hooks {
-            let mut c = hook_command(&cmd, event, pc, reason);
-            c.stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            match c.spawn() {
-                Ok(_) => tracing::info!(event, %cmd, "ran hook"),
-                Err(e) => tracing::warn!(event, %cmd, error = %e, "hook failed to start"),
-            }
-        }
-    }
-
-    /// Run one command as a hook would run it ("Test" in Settings): waits up to 10 seconds and
-    /// returns its exit code and what it printed.
-    fn test_hook(&self, event: &str, cmd: &str) -> Result<String, String> {
-        let mut c = hook_command(cmd, event, &self.name(), "test");
-        c.stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        let mut child = c.spawn().map_err(|e| format!("Couldn't start it: {e}"))?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(50))
-                }
-                Ok(None) => {
-                    let _ = child.kill();
-                    return Ok("Still running after 10 seconds, so it was stopped (when it runs for real, it isn't).".into());
-                }
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        let out = child.wait_with_output().map_err(|e| e.to_string())?;
-        let text = String::from_utf8_lossy(&out.stdout).trim().to_string()
-            + String::from_utf8_lossy(&out.stderr).trim();
-        let text: String = text.chars().take(300).collect();
-        Ok(match (out.status.code(), text.is_empty()) {
-            (Some(0), true) => "Ran and finished without errors.".into(),
-            (Some(0), false) => format!("Ran and finished: {text}"),
-            (Some(c), true) => format!("Ran, but ended with error code {c}."),
-            (Some(c), false) => format!("Ran, but ended with error code {c}: {text}"),
-            (None, _) => "Ran, but was stopped.".into(),
-        })
-    }
-
-    /// Hooks for engine events: watches what the UI is told.
-    fn spawn_hooks_watcher(self: &Arc<Self>) {
-        let inner = Arc::downgrade(self);
-        let mut rx = self.hub.events.subscribe();
-        let task = self.rt.spawn(async move {
-            let mut connected: std::collections::HashSet<String> = Default::default();
-            loop {
-                let ev = match rx.recv().await {
-                    Ok(ev) => ev,
-                    Err(broadcast::error::RecvError::Lagged(_)) => EngineEvent::Status,
-                    Err(broadcast::error::RecvError::Closed) => break,
-                };
-                let Some(i) = inner.upgrade() else { break };
-                if i.cfg.read().hooks.is_empty() {
-                    continue;
-                }
-                match ev {
-                    EngineEvent::ControlChanged { owner, reason } => {
-                        i.run_hooks("switch", &owner, &reason)
-                    }
-                    EngineEvent::Status => {
-                        let now: std::collections::HashSet<String> = i
-                            .hub
-                            .sessions
-                            .read()
-                            .iter()
-                            .map(|s| s.name.clone())
-                            .collect();
-                        for n in now.difference(&connected) {
-                            i.run_hooks("connect", n, "");
-                        }
-                        for n in connected.difference(&now) {
-                            i.run_hooks("disconnect", n, "");
-                        }
-                        connected = now;
-                    }
-                    _ => {}
-                }
-            }
-        });
-        self.discovery_tasks.lock().push(task);
-    }
-
     /// Network profiles: on a network with a saved arrangement, use it; also keeps
     /// connected PCs awake while one of them is in use (when that's on).
     fn spawn_profiles_and_power(self: &Arc<Self>) {
@@ -2054,6 +1964,38 @@ impl Inner {
             Some(Service::Client { ctx, .. }) => ctx.send_control(c),
             None => {}
         }
+    }
+
+    /// Files go slower while someone is using another PC (keyboard and mouse traffic is
+    /// flowing), so input never waits behind them.
+    fn spawn_transfer_pacing(self: &Arc<Self>) {
+        let inner = Arc::downgrade(self);
+        let task = self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(100));
+            let (mut last, mut busy_until) = (0u64, Instant::now());
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                // Input forwarded by this PC, or played here from another one.
+                let mut n = i.router_shared.forwarded.get();
+                if let Some(Service::Client { ctx, .. }) = &*i.service.lock() {
+                    n = n.wrapping_add(ctx.inject_stats.injected.get());
+                }
+                n = n.wrapping_add(i.hub.diag.two_way_mouse_played.get());
+                // This PC's own mouse too: a busy transfer must not make it stutter.
+                if let Some(h) = i.platform.hook_stats() {
+                    n = n.wrapping_add(h.mouse_events);
+                }
+                if n != last {
+                    last = n;
+                    busy_until = Instant::now() + Duration::from_millis(400);
+                }
+                i.transfers
+                    .input_busy
+                    .store(Instant::now() < busy_until, Relaxed);
+            }
+        });
+        self.discovery_tasks.lock().push(task);
     }
 
     /// Keep connected PCs awake: while someone uses this PC, tell the others now and then
@@ -2303,9 +2245,6 @@ fn on_sys_event(weak: &Weak<Inner>, ev: SysEvent) {
             schedule_clipboard(inner).await;
             return;
         }
-        if ev == SysEvent::SessionLocked {
-            inner.run_hooks("lock", "", "");
-        }
         let svc = inner.service.lock();
         match (&*svc, ev.clone()) {
             (Some(Service::Host { ctx, .. }), SysEvent::DisplayChanged) => {
@@ -2318,7 +2257,6 @@ fn on_sys_event(weak: &Weak<Inner>, ev: SysEvent) {
                     ctx.broadcast(crate::sync::Control::LockScreen);
                 }
             }
-            (_, SysEvent::SessionUnlocked) => inner.run_hooks("unlock", "", ""),
             (Some(Service::Client { ctx, .. }), SysEvent::SessionLocked) => {
                 if inner.should_pass_lock_on() {
                     ctx.send_control(crate::sync::Control::LockScreen);
@@ -2444,31 +2382,6 @@ pub fn windows_build() -> u32 {
     {
         0
     }
-}
-
-/// A "Run commands" command, ready to start: through the system shell, without a window, with
-/// what happened in FLOWKVM_EVENT, FLOWKVM_PC and FLOWKVM_REASON.
-fn hook_command(cmd: &str, event: &str, pc: &str, reason: &str) -> std::process::Command {
-    #[cfg(windows)]
-    let mut c = {
-        use std::os::windows::process::CommandExt;
-        let mut c = std::process::Command::new("cmd");
-        // Passed as typed: cmd.exe has its own quoting rules.
-        c.arg("/C").raw_arg(cmd);
-        c.creation_flags(0x0800_0000); // no console window
-        c
-    };
-    #[cfg(not(windows))]
-    let mut c = {
-        let mut c = std::process::Command::new("sh");
-        c.args(["-c", cmd]);
-        c
-    };
-    c.env("FLOWKVM_EVENT", event)
-        .env("FLOWKVM_PC", pc)
-        .env("FLOWKVM_REASON", reason)
-        .stdin(std::process::Stdio::null());
-    c
 }
 
 /// Adapters of virtual machines, containers and VPNs, which don't say what network the PC is on.

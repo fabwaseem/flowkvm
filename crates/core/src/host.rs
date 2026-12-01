@@ -552,6 +552,7 @@ pub async fn run_host(ctx: Arc<HostCtx>, bind: SocketAddr) -> NetResult<()> {
         tokio::spawn(async move {
             match server_handshake(acc, t, tcp, peer).await {
                 Ok(conn) => {
+                    let bulk = flowkvm_networking::transport::bulk_marker(conn.stream.get_ref().0);
                     let (r, w) = tokio::io::split(conn.stream);
                     handle_connection(
                         ctx,
@@ -560,6 +561,7 @@ pub async fn run_host(ctx: Arc<HostCtx>, bind: SocketAddr) -> NetResult<()> {
                         conn.peer_fingerprint,
                         peer,
                         conn.local_addr,
+                        Some(Box::new(bulk)),
                     )
                     .await;
                 }
@@ -580,6 +582,8 @@ pub async fn handle_connection<R, W>(
     peer_fp: [u8; 32],
     peer: SocketAddr,
     local: SocketAddr,
+    // Marks the connection as background traffic if it turns out to be for files.
+    mark_bulk: Option<Box<dyn FnOnce() + Send>>,
 ) where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
@@ -625,6 +629,9 @@ pub async fn handle_connection<R, W>(
     if hs.purpose == flowkvm_protocol::PURPOSE_TRANSFER {
         // Second connection from an authenticated client, for pictures and files. It never
         // becomes an input session.
+        if let Some(mark) = mark_bulk {
+            mark();
+        }
         ctx.transfers
             .clone()
             .run_link(
@@ -945,6 +952,11 @@ async fn run_session<R, W>(
                 | Message::ReleaseAll
                 | Message::StateSnapshot(_)) => {
                     if rctx.cfg.read().input.two_way {
+                        if matches!(msg, Message::Key(_)) {
+                            rctx.hub.diag.two_way_keys_played.inc();
+                        } else {
+                            rctx.hub.diag.two_way_mouse_played.inc();
+                        }
                         let mut rev = rctx.reverse.lock();
                         if rev.is_none() {
                             let watchdog =

@@ -130,7 +130,7 @@ What works where (0.7):
 | Control other PCs | Yes | Yes | X11; Wayland through the portal (beta) |
 | Game controllers follow the pointer | Share and receive (ViGEmBus, set up in one click) | Share | Share and receive |
 | Sound follows the pointer | Yes | Plays; sends with a loopback device (BlackHole) | Yes (PulseAudio or PipeWire) |
-| Phone remote, event commands | Yes | Yes | Yes |
+| Phone remote (browser or the FlowKVM Remote app) | Yes | Yes | Yes |
 
 On a Mac, FlowKVM asks for **Accessibility** (to be controlled) and **Input Monitoring** (to control
 other PCs) in System Settings → Privacy & Security; Home shows what's missing. On Linux under

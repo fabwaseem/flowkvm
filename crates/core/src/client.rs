@@ -158,6 +158,16 @@ mod address_tests {
     }
 }
 
+/// Diagnostics: what two-way control sends.
+fn count_two_way(hub: &StatusHub, m: &crate::router::OutMsg) {
+    if let crate::router::OutMsg::Input(e) = m {
+        match e {
+            flowkvm_protocol::InputEvent::Key(_) => hub.diag.two_way_keys_sent.inc(),
+            _ => hub.diag.two_way_mouse_sent.inc(),
+        }
+    }
+}
+
 /// This PC's own capture while two-way control is on.
 pub struct TwoWay {
     pub sink: Arc<dyn crate::platform::RouterSink>,
@@ -557,12 +567,14 @@ pub async fn run_session<R, W>(
                     None => break,
                 },
                 Some(o) = out_rx.recv() => {
+                    count_two_way(&hub, &o.msg);
                     let host_os = out_live.peer_info.lock().as_ref().map(|i| i.os);
                     let swap = crate::host::should_swap_ctrl_cmd(&swap_mode, host_os);
                     if let Some(m) = crate::host::wire_message(&o.msg, protocol, swap) {
                         w.push(&m);
                     }
                     while let Ok(o) = out_rx.try_recv() {
+                        count_two_way(&hub, &o.msg);
                         if let Some(m) = crate::host::wire_message(&o.msg, protocol, swap) {
                             w.push(&m);
                         }
@@ -915,6 +927,7 @@ fn spawn_transfer_link(
         loop {
             match transport.connect(addr).await {
                 Ok(conn) => {
+                    flowkvm_networking::transport::mark_bulk(conn.stream.get_ref().0);
                     let (r, w) = tokio::io::split(conn.stream);
                     let mut r = FrameReader::new(r);
                     let mut w = FrameWriter::new(w);
