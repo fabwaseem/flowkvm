@@ -162,6 +162,7 @@ impl Harness {
                 stay_hotkey: None,
                 find_pointer: false,
                 hot_corners: Default::default(),
+                edge_hint: false,
             },
             shared.clone(),
             None,

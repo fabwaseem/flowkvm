@@ -288,6 +288,7 @@ export interface Config {
     stay_apps: string[];
     hot_corners: { top_left: string; top_right: string; bottom_left: string; bottom_right: string };
     accept_power_actions: boolean;
+    edge_hint: boolean;
     switch_modifiers: string;
     stay_hotkey: string;
     stay_in_fullscreen: boolean;
