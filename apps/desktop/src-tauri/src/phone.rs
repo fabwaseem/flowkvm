@@ -24,7 +24,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-const PAGE: &str = include_str!("phone_page.html");
+const PAGE: &str = include_str!("../../../phone-ui/index.html");
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// Phones waiting for Accept / Decline, by id: the answer (None until given). Every request
 /// from the same phone (a retry, a reloaded page) waits for the same answer.
@@ -416,6 +416,26 @@ fn on_message(app: &AppHandle, v: &Value) {
                 }
             }
         }
+        // Pinch: zoom in or out (Ctrl + scroll, what apps zoom with).
+        "z" => {
+            let delta = num("d").round() as i32;
+            if delta != 0 {
+                let key = |up| {
+                    InputEvent::Key(KeyEvent {
+                        code: hid::LEFT_CTRL,
+                        up,
+                        repeat: false,
+                    })
+                };
+                ev.push(key(false));
+                ev.push(InputEvent::Wheel(MouseWheel {
+                    axis: WheelAxis::Vertical,
+                    delta,
+                    continuous: true,
+                }));
+                ev.push(key(true));
+            }
+        }
         "k" => {
             for c in v.get("c").and_then(Value::as_str).unwrap_or("").chars() {
                 if let Some((code, shift)) = char_key(c) {
@@ -443,18 +463,41 @@ fn on_message(app: &AppHandle, v: &Value) {
 
 /// A named key ("Enter", "ArrowLeft"…).
 fn special_key(name: &str) -> Option<KeyCode> {
+    named_key(&name.to_ascii_lowercase())
+}
+
+/// A key by name: the page's key names ("Enter", "ArrowLeft"), shortcut names ("pgup", "f5")
+/// and media keys ("volumeup", "playpause"). Case-insensitive (pass it lowercase).
+fn named_key(name: &str) -> Option<KeyCode> {
+    use flowkvm_protocol::keys::PAGE_CONSUMER;
+    if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse::<u16>().ok()) {
+        if (1..=12).contains(&n) {
+            return Some(KeyCode::kb(0x3A + n - 1));
+        }
+    }
     Some(match name {
-        "Enter" => hid::ENTER,
-        "Backspace" => hid::BACKSPACE,
-        "Escape" => hid::ESCAPE,
-        "Tab" => hid::TAB,
-        "ArrowLeft" => hid::LEFT,
-        "ArrowRight" => hid::RIGHT,
-        "ArrowUp" => hid::UP,
-        "ArrowDown" => hid::DOWN,
-        "Delete" => hid::DELETE,
-        "Home" => hid::HOME,
-        "End" => hid::END,
+        "enter" | "return" => hid::ENTER,
+        "backspace" => hid::BACKSPACE,
+        "escape" | "esc" => hid::ESCAPE,
+        "tab" => hid::TAB,
+        "space" => hid::SPACE,
+        "arrowleft" | "left" => hid::LEFT,
+        "arrowright" | "right" => hid::RIGHT,
+        "arrowup" | "up" => hid::UP,
+        "arrowdown" | "down" => hid::DOWN,
+        "delete" | "del" => hid::DELETE,
+        "insert" | "ins" => hid::INSERT,
+        "home" => hid::HOME,
+        "end" => hid::END,
+        "pageup" | "pgup" => hid::PAGE_UP,
+        "pagedown" | "pgdn" => hid::PAGE_DOWN,
+        "printscreen" | "prtsc" => KeyCode::kb(0x46),
+        "volumeup" => KeyCode::new(PAGE_CONSUMER, 0xE9),
+        "volumedown" => KeyCode::new(PAGE_CONSUMER, 0xEA),
+        "mute" => KeyCode::new(PAGE_CONSUMER, 0xE2),
+        "playpause" => KeyCode::new(PAGE_CONSUMER, 0xCD),
+        "next" => KeyCode::new(PAGE_CONSUMER, 0xB5),
+        "prev" | "previous" => KeyCode::new(PAGE_CONSUMER, 0xB6),
         _ => return None,
     })
 }
@@ -476,12 +519,8 @@ fn combo(spec: &str) -> Vec<InputEvent> {
             Some(m) if key.is_none() => mods.push(m),
             _ => {
                 let k = match part.as_str() {
-                    "tab" => Some(hid::TAB),
-                    "enter" => Some(hid::ENTER),
-                    "esc" | "escape" => Some(hid::ESCAPE),
-                    "delete" | "del" => Some(hid::DELETE),
                     p if p.chars().count() == 1 => p.chars().next().and_then(char_key).map(|k| k.0),
-                    _ => None,
+                    p => named_key(p),
                 };
                 match k {
                     Some(k) => key = Some(k),
@@ -754,6 +793,10 @@ mod tests {
         assert_eq!(last.code, hid::LEFT_CTRL);
         assert!(last.up);
         assert_eq!(combo("win").len(), 2);
+        assert_eq!(combo("alt+f4").len(), 4);
+        assert_eq!(combo("volumeup").len(), 2);
+        assert_eq!(special_key("PageDown"), Some(hid::PAGE_DOWN));
+        assert_eq!(special_key("F5"), Some(KeyCode::kb(0x3E)));
         assert_eq!(combo("alt+tab").len(), 4);
         assert!(combo("ctrl+nonsense").is_empty());
     }
