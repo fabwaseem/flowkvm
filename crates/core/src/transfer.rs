@@ -109,6 +109,15 @@ pub struct TransferView {
     ended: Option<Instant>,
 }
 
+impl TransferView {
+    /// Shown as a progress card. Copied pictures just arrive on the other PC's clipboard, so
+    /// they get a card only when something went wrong.
+    pub fn has_card(&self) -> bool {
+        self.kind != ClipKind::Image
+            || matches!(self.state, TransferState::Failed | TransferState::Cancelled)
+    }
+}
+
 /// Something to send: the offer plus where each file's bytes come from.
 pub struct Outgoing {
     pub offer: ClipOffer,

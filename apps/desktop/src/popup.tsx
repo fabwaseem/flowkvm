@@ -29,7 +29,9 @@ function Popup() {
     };
   }, []);
   const shown = items
-    .filter((t) => !hidden.has(t.key) && (t.state === "active" || (t.ended_secs_ago ?? 0) < LINGER_SECS))
+    // Same rule as TransferView::has_card: copied pictures only get a card when they fail.
+    .filter((t) => !hidden.has(t.key) && (t.kind !== "image" || t.state === "failed" || t.state === "cancelled"))
+    .filter((t) => t.state === "active" || (t.ended_secs_ago ?? 0) < LINGER_SECS)
     .slice(0, 3);
   return (
     <div className="flex flex-col gap-2 p-2" aria-live="polite">
