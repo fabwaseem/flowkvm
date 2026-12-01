@@ -64,6 +64,7 @@ fn opts() -> RouterOptions {
         hotkey: Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap(),
         jump_modifiers: Some(crate::hotkey::parse_modifiers("Ctrl+Alt").unwrap()),
         stay_hotkey: Some(Hotkey::parse("Ctrl+Alt+Shift+S").unwrap()),
+        broadcast_hotkey: Some(Hotkey::parse("Ctrl+Alt+Shift+A").unwrap()),
         find_pointer: true,
         hot_corners: Default::default(),
         edge_hint: false,
@@ -834,4 +835,74 @@ fn near_an_edge_to_another_pc_its_name_shows() {
     f.mv(-1900, 500);
     assert_eq!(f.events.try_recv().unwrap(), RouterEvent::EdgeHint(None));
     assert!(f.events.try_recv().is_err());
+}
+
+#[test]
+fn typing_on_all_pcs_types_here_and_there() {
+    use flowkvm_protocol::keys::hid;
+    let mut f = fixture(64);
+    let a = hid::letter(b'A').unwrap();
+    let s = hid::letter(b'S').unwrap();
+    // The hotkey turns it on (and is swallowed).
+    assert!(
+        press(&mut f, &[hid::LEFT_CTRL, hid::LEFT_ALT, hid::LEFT_SHIFT, a])
+            .iter()
+            .any(|swallowed| *swallowed)
+    );
+    assert!(f.r.shared.broadcast.load(Relaxed));
+    assert_eq!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::BroadcastChanged(true)
+    );
+    f.drain();
+    // A key: typed here (not swallowed) and sent to the laptop.
+    assert!(!f.r.on_key(s, false));
+    assert!(!f.r.on_key(s, true));
+    let sent = f.drain();
+    assert_eq!(
+        sent.iter()
+            .filter(|m| matches!(m, OutMsg::Input(InputEvent::Key(k)) if k.code == s))
+            .count(),
+        2
+    );
+    // Off: the laptop lets go of everything.
+    f.r.handle(RouterCommand::SetBroadcast(false));
+    assert!(f.drain().iter().any(|m| matches!(m, OutMsg::ReleaseAll)));
+    assert!(!f.r.on_key(s, false));
+    assert!(f.drain().is_empty(), "only here again");
+    f.r.on_key(s, true);
+}
+
+#[test]
+fn a_pcs_key_mappings_apply_on_that_pc_only() {
+    use flowkvm_protocol::keys::hid;
+    let mut f = fixture(64);
+    let mut rules = [PcRule::default(); MAX_TARGETS];
+    rules[1].key_map = KeyMap::from_pairs([(hid::CAPS_LOCK, hid::LEFT_CTRL)]);
+    f.r.handle(RouterCommand::SetRules(Box::new(rules)));
+    // On this PC: Caps Lock is Caps Lock.
+    assert!(!f.r.on_key(hid::CAPS_LOCK, false));
+    assert!(!f.r.on_key(hid::CAPS_LOCK, true));
+    // On the laptop: it types Ctrl, down and up.
+    f.mv(2500, 600);
+    f.mv(2570, 600);
+    assert_eq!(f.r.owner(), 1);
+    f.drain();
+    assert!(f.r.on_key(hid::CAPS_LOCK, false));
+    assert!(f.r.on_key(hid::CAPS_LOCK, true));
+    let keys: Vec<(KeyCode, bool)> = f
+        .drain()
+        .into_iter()
+        .filter_map(|m| match m {
+            OutMsg::Input(InputEvent::Key(k)) => Some((k.code, k.up)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(keys, vec![(hid::LEFT_CTRL, false), (hid::LEFT_CTRL, true)]);
+    assert_eq!(
+        crate::hotkey::key_by_name("Caps Lock"),
+        Some(hid::CAPS_LOCK)
+    );
+    assert_eq!(crate::hotkey::key_by_name("altgr"), Some(hid::RIGHT_ALT));
+    assert_eq!(crate::hotkey::key_by_name("f5"), hid::function(5));
 }

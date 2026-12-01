@@ -294,11 +294,96 @@ fn disconnect(app: AppHandle, remote: State<'_, Remote>) {
     emit_state(&app, "disconnected", "");
 }
 
+/// Send a photo or file to a PC (it lands where that PC saves received files). The bytes are
+/// the request body; the PC, this phone's id and the file name come as headers.
+#[tauri::command]
+async fn upload(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("no file".into());
+    };
+    let h = |k: &str| {
+        request
+            .headers()
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string()
+    };
+    let (hp, id, name) = (host_port(&h("addr")), h("id"), h("name"));
+    if !id_ok(&id) {
+        return Err("bad phone id".into());
+    }
+    let mut s = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&hp))
+        .await
+        .map_err(|_| "The PC didn't answer.".to_string())?
+        .map_err(|e| e.to_string())?;
+    let head = format!(
+        "POST /upload?id={id}&name={} HTTP/1.1\r\nHost: {hp}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        // (The page sends the name percent-encoded already.)
+        name.chars().filter(|c| c.is_ascii_graphic()).collect::<String>(),
+        data.len()
+    );
+    s.write_all(head.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    s.write_all(data).await.map_err(|e| e.to_string())?;
+    let mut answer = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(60), s.read_to_end(&mut answer)).await;
+    let answer = String::from_utf8_lossy(&answer);
+    match answer.split_whitespace().nth(1).unwrap_or("") {
+        "204" | "200" => Ok(()),
+        "413" => Err("That file is too big for the PC (200 MB at most).".into()),
+        "404" => Err("Update FlowKVM on the PC to send files to it.".into()),
+        c => Err(format!("The PC answered {c}.")),
+    }
+}
+
+/// Wake a sleeping PC: a Wake-on-LAN "magic packet" for each of its network addresses
+/// ("aa:bb:cc:dd:ee:ff"), broadcast on this network.
+#[tauri::command]
+fn wake(macs: Vec<String>) -> Result<usize, String> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    sock.set_broadcast(true).map_err(|e| e.to_string())?;
+    let mut sent = 0;
+    for m in &macs {
+        let Some(mac) = parse_mac(m) else { continue };
+        let packet = magic_packet(mac);
+        for port in [9, 7] {
+            if sock.send_to(&packet, ("255.255.255.255", port)).is_ok() {
+                sent += 1;
+            }
+        }
+    }
+    if sent == 0 {
+        return Err("No address to wake this PC. Connect to it once while it is on.".into());
+    }
+    Ok(sent)
+}
+
+fn parse_mac(s: &str) -> Option<[u8; 6]> {
+    let parts: Vec<u8> = s
+        .split([':', '-'])
+        .map(|p| u8::from_str_radix(p, 16))
+        .collect::<Result<_, _>>()
+        .ok()?;
+    parts.try_into().ok()
+}
+
+fn magic_packet(mac: [u8; 6]) -> Vec<u8> {
+    let mut p = vec![0xFF; 6];
+    for _ in 0..16 {
+        p.extend_from_slice(&mac);
+    }
+    p
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(Remote::default())
-        .invoke_handler(tauri::generate_handler![connect, send, disconnect])
+        .invoke_handler(tauri::generate_handler![
+            connect, send, disconnect, upload, wake
+        ])
         .run(tauri::generate_context!())
         .expect("error while running FlowKVM Remote");
 }
@@ -312,6 +397,17 @@ mod tests {
         assert_eq!(host_port("http://10.0.0.2:47812/"), "10.0.0.2:47812");
         assert_eq!(host_port("10.0.0.2"), "10.0.0.2:47812");
         assert_eq!(host_port("desk.local:9000"), "desk.local:9000");
+    }
+
+    #[test]
+    fn wake_packets_are_right() {
+        let mac = parse_mac("AA:bb:01:02:03:04").unwrap();
+        assert_eq!(mac, [0xAA, 0xBB, 1, 2, 3, 4]);
+        let p = magic_packet(mac);
+        assert_eq!(p.len(), 102);
+        assert_eq!(&p[..6], &[0xFF; 6]);
+        assert_eq!(&p[96..], &mac);
+        assert!(parse_mac("nope").is_none());
     }
 
     #[test]

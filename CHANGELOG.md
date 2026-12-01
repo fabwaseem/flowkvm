@@ -6,6 +6,31 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-01
+
+### Added
+- **French and Portuguese** (Settings → Language), and German and Spanish for the new settings.
+- **Pre-paired fleets:** PCs given the same `fleet_code` in `policy.toml` pair with each other
+  by themselves (see docs/DISTRIBUTION.md), for offices that set up many desks.
+- **"Stay during full-screen apps" on macOS:** the pointer stays on a Mac while a full-screen
+  app, game, video or presentation is in front (already on Windows and Linux X11).
+- **Key mappings per PC** (Devices → a PC → Key mappings): keys that type as other keys on
+  that PC only, for example `CapsLock=Ctrl, RightAlt=Win`.
+- **Type on all PCs** (tray, Settings, Ctrl+Alt+Shift+A): everything typed on this PC is
+  typed on every connected PC too, for setting up several PCs at once. Turning it off lets go
+  of every key on the other PCs.
+- **Clipboard history across PCs** (Home): the last 25 texts copied on any PC, with the PC
+  each came from; click one to copy it again, on every PC.
+- **UAC prompts and the sign-in screen on a Windows PC you control** (Settings, off by
+  default): Windows shows these on a separate desktop that ordinary programs can't reach, so the
+  pointer seemed stuck there. Turning this on installs a small helper service (one
+  administrator prompt) that plays the other PC's mouse and keyboard there.
+- **Phone remote:** a **More** panel with presentation controls (back, next, start, black
+  screen, end) and a laser pointer you hold, an **air mouse** (hold and tilt the phone; in the
+  app), the **clipboard** both ways, and **sending photos and files** to the PC. A **number
+  pad** under Keys, **your own buttons** under Shortcuts, and **Wake** for a sleeping PC in the
+  app's PC list.
+
 ## [0.9.1] - 2026-12-01
 
 ### Added

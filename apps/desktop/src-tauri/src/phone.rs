@@ -287,6 +287,78 @@ async fn handle(
                 }
             }
         }
+        // A photo or file from the phone, saved where received files go.
+        "/upload" => {
+            // A refused upload: answer, then read what is still coming for a moment, so the
+            // phone sees the answer instead of a broken connection.
+            async fn refuse(mut s: TcpStream, status: &str) -> std::io::Result<()> {
+                s.write_all(reply(status).as_bytes()).await?;
+                let _ = s.shutdown().await;
+                let mut sink = [0u8; 16 * 1024];
+                let until = Instant::now() + Duration::from_secs(3);
+                while let Ok(Ok(n)) = tokio::time::timeout(
+                    until.saturating_duration_since(Instant::now()),
+                    s.read(&mut sink),
+                )
+                .await
+                {
+                    if n == 0 {
+                        break;
+                    }
+                }
+                Ok(())
+            }
+            if !trusted(dir, &param(query, "id")) {
+                return refuse(s, "401 Unauthorized").await;
+            }
+            let len: usize = header("Content-Length")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            if len == 0 || len > MAX_UPLOAD {
+                return refuse(s, "413 Payload Too Large").await;
+            }
+            let start = buf
+                .windows(4)
+                .position(|w| w == b"\r\n\r\n")
+                .map_or(buf.len(), |p| p + 4);
+            let mut body = buf[start..].to_vec();
+            while body.len() < len {
+                let n = tokio::time::timeout(Duration::from_secs(30), s.read(&mut chunk))
+                    .await
+                    .map_err(|_| std::io::Error::other("timeout"))??;
+                if n == 0 {
+                    break;
+                }
+                body.extend_from_slice(&chunk[..n]);
+            }
+            body.truncate(len);
+            if body.len() < len {
+                return s.write_all(reply("400 Bad Request").as_bytes()).await;
+            }
+            let name = param(query, "name");
+            match save_upload(app, &name, &body) {
+                Ok(path) => {
+                    tracing::info!(%ip, path = %path.display(), "phone remote: file received");
+                    let _ = app.emit(
+                        "engine-event",
+                        flowkvm_core::status::EngineEvent::Notice {
+                            message: format!(
+                                "Received {} from your phone",
+                                path.file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("a file")
+                            ),
+                        },
+                    );
+                    s.write_all(reply("204 No Content").as_bytes()).await
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "phone remote: couldn't save the file");
+                    s.write_all(reply("500 Internal Server Error").as_bytes())
+                        .await
+                }
+            }
+        }
         "/ws" => {
             if !trusted(dir, &param(query, "id")) {
                 tracing::info!(%ip, "phone remote: phone not allowed");
@@ -315,6 +387,43 @@ async fn handle(
     }
 }
 
+/// Largest photo or file a phone may send (bytes).
+const MAX_UPLOAD: usize = 200 * 1024 * 1024;
+
+/// Save a file from the phone in the received-files folder, under a name that isn't taken.
+fn save_upload(app: &AppHandle, name: &str, data: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    let st = app
+        .try_state::<AppState>()
+        .ok_or_else(|| std::io::Error::other("not running"))?;
+    let dir = std::path::PathBuf::from(st.engine.status().received_dir);
+    std::fs::create_dir_all(&dir)?;
+    let clean: String = name
+        .chars()
+        .filter(|c| {
+            !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()
+        })
+        .take(120)
+        .collect();
+    let clean = clean.trim().trim_start_matches('.').to_string();
+    let clean = if clean.is_empty() {
+        "photo.jpg".to_string()
+    } else {
+        clean
+    };
+    let (stem, ext) = match clean.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (clean.clone(), String::new()),
+    };
+    let mut path = dir.join(&clean);
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    std::fs::write(&path, data)?;
+    Ok(path)
+}
+
 /// Whether the whole request head (up to the blank line) has arrived.
 fn head_complete(buf: &[u8]) -> bool {
     buf.windows(4).any(|w| w == b"\r\n\r\n")
@@ -322,10 +431,13 @@ fn head_complete(buf: &[u8]) -> bool {
 
 /// Exchange messages with a connected phone until it closes.
 async fn session(s: TcpStream, app: &AppHandle, gen: u64) -> std::io::Result<()> {
-    let (mut r, mut w) = s.into_split();
+    let (mut r, w) = s.into_split();
+    let w = std::sync::Arc::new(tokio::sync::Mutex::new(w));
+    let w2 = w.clone();
     let app2 = app.clone();
     // Status to the phone: who has the pointer and the PCs it can switch to.
     let status = tauri::async_runtime::spawn(async move {
+        let w = w2;
         loop {
             if GENERATION.load(Relaxed) != gen {
                 break;
@@ -345,8 +457,12 @@ async fn session(s: TcpStream, app: &AppHandle, gen: u64) -> std::io::Result<()>
                     "id": id,
                     "name": if id.is_empty() { st.machine_name.as_str() } else { names.get(id.as_str()).copied().unwrap_or("PC") },
                 })).collect::<Vec<_>>(),
+                // To wake this PC from the phone app (Wake-on-LAN).
+                "macs": st.local_device.macs.iter().map(|m| m.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")).collect::<Vec<_>>(),
             });
-            if w.write_all(&ws_frame(1, msg.to_string().as_bytes()))
+            if w.lock()
+                .await
+                .write_all(&ws_frame(1, msg.to_string().as_bytes()))
                 .await
                 .is_err()
             {
@@ -363,7 +479,12 @@ async fn session(s: TcpStream, app: &AppHandle, gen: u64) -> std::io::Result<()>
             match op {
                 1 => {
                     if let Ok(v) = serde_json::from_slice::<Value>(&data) {
-                        on_message(app, &v);
+                        if let Some(reply) = on_message(app, &v) {
+                            w.lock()
+                                .await
+                                .write_all(&ws_frame(1, reply.to_string().as_bytes()))
+                                .await?;
+                        }
                     }
                 }
                 8 => break,
@@ -380,10 +501,9 @@ async fn session(s: TcpStream, app: &AppHandle, gen: u64) -> std::io::Result<()>
     result
 }
 
-fn on_message(app: &AppHandle, v: &Value) {
-    let Some(s) = app.try_state::<AppState>() else {
-        return;
-    };
+/// One message from the phone; some get an answer.
+fn on_message(app: &AppHandle, v: &Value) -> Option<Value> {
+    let s = app.try_state::<AppState>()?;
     let num = |k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let mut ev: Vec<InputEvent> = Vec::new();
     match v.get("t").and_then(Value::as_str).unwrap_or("") {
@@ -454,11 +574,26 @@ fn on_message(app: &AppHandle, v: &Value) {
             let id = v.get("id").and_then(Value::as_str).unwrap_or("");
             let _ = s.engine.switch_to(id);
         }
+        // The laser pointer: a ring where the pointer is, on whichever PC has it.
+        "f" => s.engine.find_pointer(),
+        // The phone's text onto this PC's clipboard (shared with the other PCs as usual).
+        "cs" => {
+            if let Some(text) = v.get("c").and_then(Value::as_str) {
+                s.engine.set_clipboard_text(text.to_string());
+            }
+        }
+        // This PC's clipboard text to the phone.
+        "cg" => {
+            let text = s.engine.clipboard_text().unwrap_or_default();
+            let text: String = text.chars().take(60_000).collect();
+            return Some(json!({ "clip": text }));
+        }
         _ => {}
     }
     if !ev.is_empty() {
         s.engine.remote_input(&ev);
     }
+    None
 }
 
 /// A named key ("Enter", "ArrowLeft"…).
@@ -498,6 +633,18 @@ fn named_key(name: &str) -> Option<KeyCode> {
         "playpause" => KeyCode::new(PAGE_CONSUMER, 0xCD),
         "next" => KeyCode::new(PAGE_CONSUMER, 0xB5),
         "prev" | "previous" => KeyCode::new(PAGE_CONSUMER, 0xB6),
+        // The number pad ("kp" names: the shortcut syntax uses '+').
+        "numlock" => KeyCode::kb(0x53),
+        "kpdiv" => KeyCode::kb(0x54),
+        "kpmul" => KeyCode::kb(0x55),
+        "kpminus" => KeyCode::kb(0x56),
+        "kpplus" => KeyCode::kb(0x57),
+        "kpenter" => KeyCode::kb(0x58),
+        "kpdot" => KeyCode::kb(0x63),
+        "kp0" => KeyCode::kb(0x62),
+        k if k.len() == 3 && k.starts_with("kp") && k.as_bytes()[2].is_ascii_digit() => {
+            KeyCode::kb(0x59 + u16::from(k.as_bytes()[2] - b'1'))
+        }
         _ => return None,
     })
 }
@@ -797,6 +944,10 @@ mod tests {
         assert_eq!(combo("volumeup").len(), 2);
         assert_eq!(special_key("PageDown"), Some(hid::PAGE_DOWN));
         assert_eq!(special_key("F5"), Some(KeyCode::kb(0x3E)));
+        assert_eq!(special_key("kp1"), Some(KeyCode::kb(0x59)));
+        assert_eq!(special_key("kp9"), Some(KeyCode::kb(0x61)));
+        assert_eq!(special_key("kp0"), Some(KeyCode::kb(0x62)));
+        assert_eq!(combo("ctrl+kpplus").len(), 4);
         assert_eq!(combo("alt+tab").len(), 4);
         assert!(combo("ctrl+nonsense").is_empty());
     }

@@ -65,6 +65,10 @@ pub struct NetworkConfig {
     pub bind_address: String,
     /// Client: manual host address ("192.168.1.10" or "192.168.1.10:47800"); empty = discovery.
     pub host_address: String,
+    /// Pre-paired fleets: PCs given the same 8-character code (usually in `policy.toml`) pair
+    /// with each other by themselves: the PC that shares keeps pairing open with it, a
+    /// controlled PC with no PC yet pairs with it. Empty: off.
+    pub fleet_code: String,
     pub discovery: bool,
     pub auto_reconnect: bool,
     pub heartbeat_ms: u64,
@@ -83,6 +87,7 @@ impl Default for NetworkConfig {
             discovery_port: DEFAULT_DISCOVERY_PORT,
             bind_address: "0.0.0.0".into(),
             host_address: String::new(),
+            fleet_code: String::new(),
             discovery: true,
             auto_reconnect: true,
             heartbeat_ms: 250,
@@ -117,6 +122,8 @@ pub struct InputConfig {
     pub switch_modifiers: String,
     /// Turns "Stay on this PC" on and off. Empty: no hotkey.
     pub stay_hotkey: String,
+    /// Turns "Type on all PCs" on and off. Empty: no hotkey.
+    pub broadcast_hotkey: String,
     /// Stay on this PC while a full-screen app (a game, a video) is in front.
     pub stay_in_fullscreen: bool,
     /// Stay on this PC while one of these apps is in front ("photoshop", "game.exe").
@@ -201,6 +208,17 @@ pub struct PcSettings {
     /// Scroll speed on that PC (1 = unchanged).
     pub scroll_speed: f32,
     pub invert_scroll: bool,
+    /// Keys that type as other keys on that PC ("CapsLock" → "Ctrl").
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub key_map: Vec<KeyMapping>,
+}
+
+/// One key mapping: pressing `from` types `to` on that PC (key names: "CapsLock", "RightAlt",
+/// "Win", "F5", "A"…).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct KeyMapping {
+    pub from: String,
+    pub to: String,
 }
 
 impl Default for PcSettings {
@@ -211,6 +229,7 @@ impl Default for PcSettings {
             pointer_speed: 1.0,
             scroll_speed: 1.0,
             invert_scroll: false,
+            key_map: Vec::new(),
         }
     }
 }
@@ -222,6 +241,12 @@ impl PcSettings {
             pointer_speed: self.pointer_speed.clamp(0.2, 5.0),
             scroll_speed: self.scroll_speed.clamp(0.2, 10.0),
             invert_scroll: self.invert_scroll,
+            key_map: crate::router::KeyMap::from_pairs(self.key_map.iter().filter_map(|m| {
+                Some((
+                    crate::hotkey::key_by_name(&m.from)?,
+                    crate::hotkey::key_by_name(&m.to)?,
+                ))
+            })),
         }
     }
 }
@@ -242,6 +267,7 @@ impl Default for InputConfig {
             find_pointer: true,
             switch_modifiers: "Ctrl+Alt".into(),
             stay_hotkey: "Ctrl+Alt+Shift+S".into(),
+            broadcast_hotkey: "Ctrl+Alt+Shift+A".into(),
             stay_in_fullscreen: false,
             stay_apps: Vec::new(),
             hot_corners: HotCorners::default(),

@@ -33,6 +33,7 @@ pub(crate) struct AppState {
     tray_status: MenuItem<Wry>,
     tray_sharing: CheckMenuItem<Wry>,
     tray_stay: CheckMenuItem<Wry>,
+    tray_broadcast: CheckMenuItem<Wry>,
     tray_switch: Submenu<Wry>,
     tray_update: MenuItem<Wry>,
     /// What the tray shows now (owner name, switch targets), to skip needless updates.
@@ -338,8 +339,99 @@ fn set_stay(s: State<'_, AppState>, on: bool) {
 }
 
 #[tauri::command]
+fn set_broadcast(s: State<'_, AppState>, on: bool) -> Res<()> {
+    s.engine.set_broadcast(on)?;
+    refresh_tray(&s);
+    Ok(())
+}
+
+#[tauri::command]
 fn switch_to(s: State<'_, AppState>, machine_id: String) -> Res<()> {
     s.engine.switch_to(&machine_id)
+}
+
+#[derive(serde::Serialize)]
+struct ClipView {
+    text: String,
+    from: String,
+    secs_ago: u64,
+}
+
+/// Text copied lately on any PC, newest first.
+#[tauri::command]
+fn clipboard_history(s: State<'_, AppState>) -> Vec<ClipView> {
+    s.engine
+        .clipboard_history()
+        .into_iter()
+        .map(|(text, from, secs_ago)| ClipView {
+            text,
+            from,
+            secs_ago,
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn copy_from_history(s: State<'_, AppState>, index: usize) -> bool {
+    s.engine.copy_from_history(index)
+}
+
+#[tauri::command]
+fn clear_clipboard_history(s: State<'_, AppState>) {
+    s.engine.clear_clipboard_history();
+}
+
+/// "UAC prompts and the sign-in screen": (set up, running) on this PC.
+#[tauri::command]
+fn secure_desktop_status() -> (bool, bool) {
+    #[cfg(windows)]
+    return flowkvm_core::platform::backend::secure::service_state();
+    #[cfg(not(windows))]
+    (false, false)
+}
+
+/// Set up or remove the secure desktop helper (one administrator prompt).
+#[tauri::command]
+async fn set_secure_desktop(on: bool) -> Res<(bool, bool)> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let arg = if on {
+            "--install-secure-service"
+        } else {
+            "--uninstall-secure-service"
+        };
+        let ps = format!(
+            "try {{ $p = Start-Process -FilePath '{}' -ArgumentList '{arg}' -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode }} catch {{ exit 1223 }}",
+            exe.display().to_string().replace('\'', "''")
+        );
+        let status = tauri::async_runtime::spawn_blocking(move || {
+            std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+                .creation_flags(0x0800_0000)
+                .status()
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        if status.code() == Some(1223) {
+            return Err("The administrator prompt was cancelled.".into());
+        }
+        if !status.success() {
+            return Err(if on {
+                "Couldn't set it up. See the log for details.".into()
+            } else {
+                "Couldn't remove it.".into()
+            });
+        }
+        Ok(flowkvm_core::platform::backend::secure::service_state())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = on;
+        Err("Only on Windows.".into())
+    }
 }
 
 /// Sleep, restart or shut down every connected PC, then this one.
@@ -644,6 +736,7 @@ pub(crate) fn refresh_tray(s: &AppState) {
     let _ = s.tray_status.set_text(text);
     let _ = s.tray_sharing.set_checked(st.sharing_enabled);
     let _ = s.tray_stay.set_checked(st.stay);
+    let _ = s.tray_broadcast.set_checked(st.broadcast);
 
     // Icon and tooltip show which PC has the pointer; "Switch to" lists the PCs.
     let owner = if st.control_is_local {
@@ -696,6 +789,30 @@ pub(crate) fn refresh_tray(s: &AppState) {
 }
 
 pub fn run() {
+    // The secure desktop helper (UAC prompts and the sign-in screen): service modes of this
+    // same program, run by Windows, and its install / remove (run as administrator).
+    #[cfg(windows)]
+    {
+        use flowkvm_core::platform::backend::secure;
+        let arg = std::env::args().nth(1).unwrap_or_default();
+        let done = |r: Result<(), String>| -> ! {
+            if let Err(e) = &r {
+                eprintln!("{e}");
+            }
+            std::process::exit(if r.is_ok() { 0 } else { 1 })
+        };
+        match arg.as_str() {
+            "--secure-service" => done(secure::run_service()),
+            "--secure-helper" => done(secure::run_helper()),
+            "--install-secure-service" => done(
+                std::env::current_exe()
+                    .map_err(|e| e.to_string())
+                    .and_then(|exe| secure::install(&exe)),
+            ),
+            "--uninstall-secure-service" => done(secure::uninstall()),
+            _ => {}
+        }
+    }
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -736,6 +853,14 @@ pub fn run() {
             )?;
             let stay =
                 CheckMenuItem::with_id(app, "stay", "Stay on this PC", true, false, None::<&str>)?;
+            let broadcast = CheckMenuItem::with_id(
+                app,
+                "broadcast",
+                "Type on all PCs",
+                true,
+                false,
+                None::<&str>,
+            )?;
             let switch = Submenu::with_id(app, "switch", "Switch to", false)?;
             let disconnect =
                 MenuItem::with_id(app, "disconnect", "Disconnect", true, None::<&str>)?;
@@ -764,6 +889,7 @@ pub fn run() {
                     &sep1,
                     &sharing,
                     &stay,
+                    &broadcast,
                     &switch,
                     &disconnect,
                     &emergency,
@@ -790,6 +916,11 @@ pub fn run() {
                         "stay" => {
                             let on = !s.engine.status().stay;
                             s.engine.set_stay(on);
+                            refresh_tray(&s);
+                        }
+                        "broadcast" => {
+                            let on = !s.engine.status().broadcast;
+                            let _ = s.engine.set_broadcast(on);
                             refresh_tray(&s);
                         }
                         id if id.starts_with("switch:") => {
@@ -912,6 +1043,7 @@ pub fn run() {
                 tray_status: status,
                 tray_sharing: sharing,
                 tray_stay: stay,
+                tray_broadcast: broadcast,
                 tray_switch: switch,
                 tray_update: update_item,
                 tray_shown: Default::default(),
@@ -1041,9 +1173,15 @@ pub fn run() {
             get_transfers,
             cancel_transfer,
             set_stay,
+            set_broadcast,
             switch_to,
             wake_pc,
             power_all,
+            secure_desktop_status,
+            clipboard_history,
+            copy_from_history,
+            clear_clipboard_history,
+            set_secure_desktop,
             diagnostics_bundle,
             pick_folder,
             save_profile,
