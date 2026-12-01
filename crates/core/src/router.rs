@@ -875,6 +875,17 @@ impl<IO: RouterIo> Router<IO> {
             RouterCommand::Synthetic(ev) => {
                 let now = self.io.now();
                 match ev {
+                    InputEvent::Move(m)
+                        if self.owner == LOCAL_OWNER && m.mode == MoveMode::Relative =>
+                    {
+                        // A move on this PC (the phone remote): the pointer goes where a mouse
+                        // would take it, crossing to another PC at a linked screen edge.
+                        let (x, y) = (self.last_local.0 + m.x, self.last_local.1 + m.y);
+                        if !self.on_move(x, y, now) && self.owner == LOCAL_OWNER {
+                            let (cx, cy) = self.last_local;
+                            self.io.set_cursor(cx, cy);
+                        }
+                    }
                     InputEvent::Move(m) => {
                         let (x, y) = if self.owner == LOCAL_OWNER || m.mode == MoveMode::Absolute {
                             (m.x, m.y)
