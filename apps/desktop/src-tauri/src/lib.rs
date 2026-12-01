@@ -342,6 +342,37 @@ fn switch_to(s: State<'_, AppState>, machine_id: String) -> Res<()> {
     s.engine.switch_to(&machine_id)
 }
 
+#[derive(serde::Serialize)]
+struct ClipView {
+    text: String,
+    from: String,
+    secs_ago: u64,
+}
+
+/// Text copied lately on any PC, newest first.
+#[tauri::command]
+fn clipboard_history(s: State<'_, AppState>) -> Vec<ClipView> {
+    s.engine
+        .clipboard_history()
+        .into_iter()
+        .map(|(text, from, secs_ago)| ClipView {
+            text,
+            from,
+            secs_ago,
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn copy_from_history(s: State<'_, AppState>, index: usize) -> bool {
+    s.engine.copy_from_history(index)
+}
+
+#[tauri::command]
+fn clear_clipboard_history(s: State<'_, AppState>) {
+    s.engine.clear_clipboard_history();
+}
+
 /// "UAC prompts and the sign-in screen": (set up, running) on this PC.
 #[tauri::command]
 fn secure_desktop_status() -> (bool, bool) {
@@ -1122,6 +1153,9 @@ pub fn run() {
             wake_pc,
             power_all,
             secure_desktop_status,
+            clipboard_history,
+            copy_from_history,
+            clear_clipboard_history,
             set_secure_desktop,
             diagnostics_bundle,
             pick_folder,

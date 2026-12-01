@@ -712,6 +712,7 @@ pub async fn run_session<R, W>(
                     rctx.hub.diag.clipboard_received.inc();
                     if rctx.cfg.read().clipboard.enabled {
                         if let Some((text, html)) = c.parts() {
+                            rctx.hub.remember_clip(&text, &host_name);
                             rctx.clipboard.apply_remote(&*rctx.platform, text, html);
                         }
                     }
