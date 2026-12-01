@@ -1,9 +1,10 @@
-//! Phone remote: any phone's browser becomes a touchpad and keyboard for your PCs. This PC
-//! serves a page on the local network; the phone opens it, enters the PIN shown in Settings,
-//! and moves the pointer of whichever PC has it (this one, or the PC this one controls).
+//! Phone remote: any phone's browser (or the FlowKVM Remote app) becomes a touchpad and
+//! keyboard for your PCs. This PC serves a page on the local network; the phone opens it and
+//! asks to connect, and this PC shows Accept / Decline, like connecting two PCs. Accepted phones
+//! are remembered (each one keeps a random id it was given) and connect at once from then on.
 //!
 //! Off by default. Plain HTTP on the local network (phones can't trust a self-signed
-//! certificate without setup): the PIN keeps others out, and wrong PINs are rate limited.
+//! certificate without setup): only phones accepted here can send input.
 
 use crate::AppState;
 use flowkvm_protocol::keys::hid;
@@ -11,56 +12,110 @@ use flowkvm_protocol::{
     InputEvent, KeyCode, KeyEvent, MouseButton, MouseButtonEvent, MouseMove, MouseWheel, MoveMode,
     WheelAxis,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 const PAGE: &str = include_str!("phone_page.html");
 static GENERATION: AtomicU64 = AtomicU64::new(0);
-/// Wrong PIN attempts per address: (count, first attempt).
-static FAILS: Mutex<Option<HashMap<IpAddr, (u32, Instant)>>> = Mutex::new(None);
+/// Phones waiting for Accept / Decline, by id.
+static PENDING: Mutex<Option<HashMap<String, tokio::sync::oneshot::Sender<bool>>>> =
+    Mutex::new(None);
+/// Addresses whose request was just declined (they can't ask again for a minute).
+static DECLINED: Mutex<Option<HashMap<IpAddr, Instant>>> = Mutex::new(None);
 
-/// The PIN, created once (6 digits).
-pub(crate) fn pin(dir: &std::path::Path) -> Option<String> {
-    let p = dir.join("phone-pin");
-    if let Ok(t) = std::fs::read_to_string(&p) {
-        let t = t.trim().to_string();
-        if t.len() == 6 && t.bytes().all(|b| b.is_ascii_digit()) {
-            return Some(t);
-        }
+/// A phone allowed to control this PC.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Phone {
+    pub id: String,
+    pub name: String,
+}
+
+/// Phones allowed here.
+pub(crate) fn phones(dir: &Path) -> Vec<Phone> {
+    std::fs::read_to_string(dir.join("phones.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_phones(dir: &Path, list: &[Phone]) {
+    if let Ok(t) = serde_json::to_string_pretty(list) {
+        let _ = std::fs::write(dir.join("phones.json"), t);
     }
-    let n = uuid::Uuid::new_v4().as_u128() % 1_000_000;
-    let t = format!("{n:06}");
-    std::fs::write(&p, &t).ok()?;
-    Some(t)
 }
 
-/// Make a new PIN (phones that used the old one must enter the new one).
-pub(crate) fn new_pin(dir: &std::path::Path) -> Option<String> {
-    let _ = std::fs::remove_file(dir.join("phone-pin"));
-    pin(dir)
+/// Stop allowing a phone (it has to be accepted again).
+pub(crate) fn forget(dir: &Path, id: &str) {
+    let mut l = phones(dir);
+    l.retain(|p| p.id != id);
+    save_phones(dir, &l);
 }
 
-fn blocked(ip: IpAddr) -> bool {
-    let mut g = FAILS.lock().unwrap_or_else(|e| e.into_inner());
-    let m = g.get_or_insert_with(HashMap::new);
-    m.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(300));
-    m.get(&ip).is_some_and(|(n, _)| *n >= 5)
-}
-
-fn failed(ip: IpAddr) {
-    let mut g = FAILS.lock().unwrap_or_else(|e| e.into_inner());
-    let e = g
+/// The answer to a phone's request (Accept / Decline on this PC).
+pub(crate) fn decide(id: &str, accept: bool) {
+    let tx = PENDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(HashMap::new)
-        .entry(ip)
-        .or_insert((0, Instant::now()));
-    e.0 += 1;
+        .remove(id);
+    if let Some(tx) = tx {
+        let _ = tx.send(accept);
+    }
+}
+
+fn trusted(dir: &Path, id: &str) -> bool {
+    valid_id(id) && phones(dir).iter().any(|p| p.id == id)
+}
+
+/// Ids are 32 hex characters, made by the phone.
+fn valid_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn recently_declined(ip: IpAddr) -> bool {
+    let mut g = DECLINED.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    m.retain(|_, t| t.elapsed() < Duration::from_secs(60));
+    m.contains_key(&ip)
+}
+
+/// A query parameter, URL-decoded.
+fn param(query: &str, name: &str) -> String {
+    let raw = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='))
+        .unwrap_or("");
+    let mut out = Vec::with_capacity(raw.len());
+    let b = raw.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() => match u8::from_str_radix(&raw[i + 1..i + 3], 16) {
+                Ok(v) => {
+                    out.push(v);
+                    i += 2;
+                }
+                Err(_) => out.push(b'%'),
+            },
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn reply(status: &str) -> String {
+    format!("HTTP/1.1 {status}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 }
 
 /// Start or stop the server to match the settings.
@@ -74,9 +129,6 @@ pub(crate) fn sync(app: &AppHandle) {
         return;
     }
     let dir = std::path::PathBuf::from(s.engine.status().config_dir);
-    if pin(&dir).is_none() {
-        return;
-    }
     let port = cfg.app.phone_port;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -111,9 +163,7 @@ pub(crate) fn sync(app: &AppHandle) {
             let _ = stream.set_nodelay(true);
             let (app, dir) = (app.clone(), dir.clone());
             tauri::async_runtime::spawn(async move {
-                // The PIN as it is now (Settings can make a new one while this runs).
-                let pin = pin(&dir).unwrap_or_default();
-                let _ = handle(stream, peer.ip(), &app, &pin, gen).await;
+                let _ = handle(stream, peer.ip(), &app, &dir, gen).await;
             });
         }
     });
@@ -123,7 +173,7 @@ async fn handle(
     mut s: TcpStream,
     ip: IpAddr,
     app: &AppHandle,
-    pin: &str,
+    dir: &Path,
     gen: u64,
 ) -> std::io::Result<()> {
     // The request head (it may arrive in several pieces).
@@ -161,44 +211,62 @@ async fn handle(
             );
             s.write_all(resp.as_bytes()).await
         }
-        // The page checks the PIN first, to say exactly what is wrong.
-        "/check" => {
-            let given = query
-                .split('&')
-                .find_map(|kv| kv.strip_prefix("pin="))
-                .unwrap_or("");
-            let status = if blocked(ip) {
-                "429 Too Many Requests"
-            } else if pin.is_empty() || given != pin {
-                failed(ip);
-                "401 Unauthorized"
+        // A phone asks to connect: allowed phones go on at once; a new one waits for
+        // Accept / Decline on this PC (up to 90 seconds).
+        "/pair" => {
+            let id = param(query, "id");
+            let name: String = param(query, "name").chars().take(40).collect();
+            let name = if name.trim().is_empty() {
+                "Phone".to_string()
             } else {
-                "204 No Content"
+                name
             };
-            s.write_all(
-                format!(
-                    "HTTP/1.1 {status}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                )
-                .as_bytes(),
-            )
-            .await
+            if !valid_id(&id) {
+                return s.write_all(reply("400 Bad Request").as_bytes()).await;
+            }
+            if trusted(dir, &id) {
+                return s.write_all(reply("204 No Content").as_bytes()).await;
+            }
+            if recently_declined(ip) {
+                return s.write_all(reply("403 Forbidden").as_bytes()).await;
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            PENDING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(HashMap::new)
+                .insert(id.clone(), tx);
+            tracing::info!(%ip, %name, "phone asks to connect");
+            crate::show_main(app);
+            let _ = app.emit("phone-request", json!({ "id": id, "name": name }));
+            let answer = tokio::time::timeout(Duration::from_secs(90), rx).await;
+            let _ = app.emit("phone-request-done", json!({ "id": id }));
+            match answer {
+                Ok(Ok(true)) => {
+                    let mut l = phones(dir);
+                    l.retain(|p| p.id != id);
+                    l.push(Phone { id, name });
+                    save_phones(dir, &l);
+                    s.write_all(reply("204 No Content").as_bytes()).await
+                }
+                Ok(Ok(false)) => {
+                    DECLINED
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get_or_insert_with(HashMap::new)
+                        .insert(ip, Instant::now());
+                    s.write_all(reply("403 Forbidden").as_bytes()).await
+                }
+                _ => {
+                    decide(&id, false);
+                    s.write_all(reply("408 Request Timeout").as_bytes()).await
+                }
+            }
         }
         "/ws" => {
-            let given = query
-                .split('&')
-                .find_map(|kv| kv.strip_prefix("pin="))
-                .unwrap_or("");
-            if blocked(ip) {
-                return s
-                    .write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n")
-                    .await;
-            }
-            if pin.is_empty() || given != pin {
-                tracing::info!(%ip, "phone remote: wrong PIN");
-                failed(ip);
-                return s
-                    .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
-                    .await;
+            if !trusted(dir, &param(query, "id")) {
+                tracing::info!(%ip, "phone remote: phone not allowed");
+                return s.write_all(reply("401 Unauthorized").as_bytes()).await;
             }
             let Some(key) = header("Sec-WebSocket-Key") else {
                 return s
@@ -603,6 +671,27 @@ fn sha1(data: &[u8]) -> [u8; 20] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allowed_phones_are_recognised() {
+        let dir = std::env::temp_dir().join(format!("flowkvm-phones-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "0123456789abcdef0123456789abcdef";
+        assert!(!trusted(&dir, id));
+        save_phones(
+            &dir,
+            &[Phone {
+                id: id.into(),
+                name: "Pixel".into(),
+            }],
+        );
+        assert!(trusted(&dir, id));
+        assert_eq!(param(&format!("id={id}&name=Pixel%2010+Pro"), "id"), id);
+        assert_eq!(param("id=x&name=Pixel%2010+Pro", "name"), "Pixel 10 Pro");
+        forget(&dir, id);
+        assert!(!trusted(&dir, id));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn shortcuts_hold_modifiers_around_the_key() {

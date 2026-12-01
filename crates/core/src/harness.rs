@@ -225,6 +225,7 @@ impl Harness {
                             c.peer_fingerprint,
                             peer,
                             c.local_addr,
+                            None,
                         )
                         .await;
                     });

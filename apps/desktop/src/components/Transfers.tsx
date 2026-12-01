@@ -76,9 +76,14 @@ export function TransferCard({ t, onClose }: { t: TransferView; onClose: () => v
           <div className="truncate text-body-strong">{title}</div>
           <div className="mt-0.5 truncate text-caption text-fg-2 tabular">{detail}</div>
           {t.state === "active" && (
-            <div className="mt-2 h-1 overflow-hidden rounded-full bg-divider">
-              <div className="h-full rounded-full bg-accent transition-[width] duration-150" style={{ width: `${pct}%` }} />
-            </div>
+            <>
+              <div className="mt-2 h-1 overflow-hidden rounded-full bg-divider">
+                <div className="h-full rounded-full bg-accent transition-[width] duration-150" style={{ width: `${pct}%` }} />
+              </div>
+              <Button size="compact" variant="subtle" className="mt-1.5 -ml-2.5" onClick={() => api.cancelTransfer(t.key).catch(() => {})}>
+                Cancel
+              </Button>
+            </>
           )}
           {t.state === "done" && !sending && t.kind === "files" && !t.on_paste && (
             <Button size="compact" variant="subtle" className="mt-1.5 -ml-2.5" onClick={() => (t.saved ? api.showReceived(t.saved) : api.openReceivedDir()).catch(() => api.openReceivedDir())}>

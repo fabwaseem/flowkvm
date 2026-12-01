@@ -6,6 +6,30 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-01
+
+### Added
+- **Phones are accepted like PCs:** no PIN any more. A phone asks to connect and this PC shows
+  Accept / Decline; accepted phones connect by themselves next time and are listed (with Remove)
+  under Settings → Phone remote.
+- **Cancel** on the transfer progress card stops a file transfer on both PCs.
+- **Laptop touchpad scrolling on the other PC:** two-finger scrolling and pinch on a precision
+  touchpad now reach the PC that has the pointer (Windows sends these gestures past the usual
+  input hook; FlowKVM now catches them).
+- Diagnostics shows how many keys and mouse events two-way control sent and played.
+
+### Changed
+- **Big file transfers no longer make the pointer lag:** transfers are marked as background
+  traffic on the network, and while you are using the mouse or keyboard they slow to about
+  12 MB/s, at full speed otherwise.
+
+### Removed
+- "Run commands" (commands on events).
+
+### Fixed
+- **Phone remote couldn't be reached from a phone:** the installer now opens the phone port in
+  Windows Firewall (updates do this too).
+
 ## [0.8.1] - 2026-12-01
 
 ### Added

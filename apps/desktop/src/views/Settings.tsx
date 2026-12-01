@@ -1,7 +1,6 @@
 import {
   ArrowDataTransferHorizontalIcon,
   Cancel01Icon,
-  CommandLineIcon,
   ComputerIcon,
   Copy01Icon,
   Cursor01Icon,
@@ -17,7 +16,6 @@ import {
   LockIcon,
   Mouse01Icon,
   PinIcon,
-  PlayIcon,
   RefreshIcon,
   Search01Icon,
   SentIcon,
@@ -326,7 +324,6 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
       <Section title="Phone, scripts and automation">
         <PhoneRemote cfg={cfg} update={update} push={push} />
         <Profiles cfg={cfg} update={update} push={push} refresh={refresh} />
-        <RunCommands cfg={cfg} update={update} os={os} />
       </Section>
 
       <Section title="Network">
@@ -464,22 +461,27 @@ function Controllers({ cfg, update, push, os }: { cfg: Config; update: (m: (c: C
 
 /** Use a phone's browser as a touchpad and keyboard. */
 function PhoneRemote({ cfg, update, push }: { cfg: Config; update: (m: (c: Config) => void) => void; push: Push }) {
-  const [info, setInfo] = useState<[string[], string] | null>(null);
+  const [info, setInfo] = useState<[string[], { id: string; name: string }[]] | null>(null);
+  const load = () => api.phoneInfo().then(setInfo).catch(() => {});
   useEffect(() => {
-    if (cfg.app.phone_remote) api.phoneInfo(false).then(setInfo).catch(() => {});
+    if (!cfg.app.phone_remote) return;
+    load();
+    // New phones appear here once accepted.
+    const id = window.setInterval(load, 3000);
+    return () => window.clearInterval(id);
   }, [cfg.app.phone_remote]);
   return (
     <Expander
       icon={SmartPhone01Icon}
       title="Phone remote"
-      description="Use a phone as a touchpad and keyboard for whichever PC has the pointer. Nothing to install on the phone."
+      description="Use a phone as a touchpad and keyboard for whichever PC has the pointer, in its browser or the FlowKVM Remote app."
       header={<Toggle checked={cfg.app.phone_remote} onChange={(v) => update((c) => (c.app.phone_remote = v))} label="Phone remote" />}
-      keywords="mobile touchpad android iphone pin"
+      keywords="mobile touchpad android iphone app accept"
     >
       {cfg.app.phone_remote && info ? (
         <>
           <SubRow title="1. Connect the phone to the same Wi-Fi as this PC" />
-          <SubRow title="2. Scan this with the phone's camera" description="Or type the address below in the phone's browser.">
+          <SubRow title="2. Scan this with the phone's camera" description="Or open the address below in the phone's browser, or add it in the FlowKVM Remote app.">
             {info[0][0] && <PhoneQr url={info[0][0]} />}
           </SubRow>
           <SubRow title="Address" description={info[0].length > 1 ? "Try the next one if the first doesn't open." : undefined}>
@@ -495,28 +497,29 @@ function PhoneRemote({ cfg, update, push }: { cfg: Config; update: (m: (c: Confi
               )}
             </div>
           </SubRow>
-          <SubRow title="3. Enter this PIN on the phone" description="Asked once. A new PIN signs every phone out.">
-            <div className="flex items-center gap-3">
-              <span className="selectable font-mono text-body-strong tracking-widest">{info[1]}</span>
+          <SubRow title="3. Accept the phone here" description="The phone asks to connect; this PC shows Accept / Decline. Accepted phones connect by themselves next time." />
+          {info[1].map((p) => (
+            <SubRow key={p.id} title={p.name} description="Allowed to control this PC">
               <Button
+                variant="subtle"
                 onClick={() =>
                   api
-                    .phoneInfo(true)
-                    .then(setInfo)
+                    .phoneForget(p.id)
+                    .then(load)
                     .catch((e) => push("error", errorText(e)))
                 }
               >
-                New PIN
+                Remove
               </Button>
-            </div>
-          </SubRow>
+            </SubRow>
+          ))}
           <SubRow
-            title="If the page doesn't open"
-            description="Allow FlowKVM through the firewall on this PC when asked, and make sure the phone isn't on a guest Wi-Fi that keeps devices apart."
+            title="If the phone can't connect"
+            description="Make sure it isn't on a guest Wi-Fi that keeps devices apart. Updating FlowKVM opens the phone port in Windows Firewall; on an older install, allow FlowKVM when Windows asks."
           />
         </>
       ) : (
-        <SubRow title="Off" description="Turn it on to see the address and PIN" />
+        <SubRow title="Off" description="Turn it on to see the address" />
       )}
       <SubRow title="Port">
         <NumberBox value={cfg.app.phone_port} min={1024} max={65535} onCommit={(v) => update((c) => (c.app.phone_port = v))} />
@@ -534,88 +537,6 @@ function PhoneQr({ url }: { url: string }) {
   if (!svg) return null;
   return <div className="h-[132px] w-[132px] overflow-hidden rounded-[var(--radius-control)] bg-white p-1 [&_svg]:h-full [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
-
-/** Example commands for each system. */
-function exampleCommands(os: string): { label: string; command: string }[] {
-  if (os === "windows")
-    return [
-      { label: "Show a notification", command: 'powershell -c "New-BurntToastNotification -Text \\"Pointer on %FLOWKVM_PC%\\""' },
-      { label: "Write to a log file", command: "echo %DATE% %TIME% %FLOWKVM_EVENT% %FLOWKVM_PC% >> %USERPROFILE%\\flowkvm-events.txt" },
-      { label: "Mute when the pointer leaves", command: "nircmd mutesysvolume 1" },
-    ];
-  if (os === "macos")
-    return [
-      { label: "Show a notification", command: 'osascript -e "display notification \\"Pointer on $FLOWKVM_PC\\" with title \\"FlowKVM\\""' },
-      { label: "Write to a log file", command: 'echo "$(date) $FLOWKVM_EVENT $FLOWKVM_PC" >> ~/flowkvm-events.txt' },
-    ];
-  return [
-    { label: "Show a notification", command: 'notify-send FlowKVM "Pointer on $FLOWKVM_PC"' },
-    { label: "Write to a log file", command: 'echo "$(date) $FLOWKVM_EVENT $FLOWKVM_PC" >> ~/flowkvm-events.txt' },
-  ];
-}
-
-/** Commands run on events, each with a Test button. */
-function RunCommands({ cfg, update, os }: { cfg: Config; update: (m: (c: Config) => void) => void; os: string }) {
-  const [results, setResults] = useState<Record<number, string>>({});
-  const [testing, setTesting] = useState<number | null>(null);
-  const test = (i: number) => {
-    const h = cfg.hooks[i];
-    setTesting(i);
-    api
-      .testHook(h.event, h.command)
-      .then((r) => setResults((x) => ({ ...x, [i]: r })))
-      .catch((e) => setResults((x) => ({ ...x, [i]: errorText(e) })))
-      .finally(() => setTesting(null));
-  };
-  const v = os === "windows" ? "%FLOWKVM_PC%" : "$FLOWKVM_PC";
-  return (
-    <Expander
-      icon={CommandLineIcon}
-      title="Run commands"
-      description="Run a command or script when the pointer moves to another PC, a PC connects or disconnects, or this PC locks or unlocks"
-      keywords="hooks script automation events test"
-    >
-      <div className="space-y-3 px-[52px] py-4">
-        {cfg.hooks.map((h, i) => (
-          <div key={i} className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Select className="w-[170px]" value={h.event} onChange={(v) => update((c) => (c.hooks[i].event = v))} options={HOOK_EVENTS} />
-              <CommitText value={h.command} className="flex-1 font-mono" placeholder="Command" onCommit={(v) => update((c) => (c.hooks[i].command = v))} />
-              <Button disabled={!h.command.trim() || testing !== null} onClick={() => test(i)} aria-label="Run this command now">
-                {testing === i ? <ProgressRing /> : <Ico icon={PlayIcon} size={14} />} {t("Test")}
-              </Button>
-              <Button variant="subtle" onClick={() => update((c) => c.hooks.splice(i, 1))} aria-label="Remove this command">
-                Remove
-              </Button>
-            </div>
-            {results[i] && <p className="pl-[178px] text-caption text-fg-2 selectable">{results[i]}</p>}
-          </div>
-        ))}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => update((c) => c.hooks.push({ event: "switch", command: "" }))}>Add a command</Button>
-          {exampleCommands(os).map((e) => (
-            <Button key={e.label} variant="subtle" onClick={() => update((c) => c.hooks.push({ event: "switch", command: e.command }))}>
-              + {t(e.label)}
-            </Button>
-          ))}
-        </div>
-        <p className="text-caption text-fg-2">
-          {t("Each command runs through the system shell without a window and gets these variables:")} <span className="font-mono">FLOWKVM_EVENT</span> (switch,
-          connect, disconnect, lock, unlock), <span className="font-mono">FLOWKVM_PC</span> ({t("the PC involved, e.g.")} <span className="font-mono">{v}</span>),{" "}
-          <span className="font-mono">FLOWKVM_REASON</span>. {t("“Test” runs it now with this PC's name, so you can check it works.")}
-        </p>
-      </div>
-    </Expander>
-  );
-}
-
-const HOOK_EVENTS = [
-  { value: "switch", label: "Pointer moves" },
-  { value: "connect", label: "A PC connects" },
-  { value: "disconnect", label: "A PC disconnects" },
-  { value: "lock", label: "This PC locks" },
-  { value: "unlock", label: "This PC unlocks" },
-];
 
 /** Arrangements saved per network, used by themselves on that network. */
 function Profiles({ cfg, update, push, refresh }: { cfg: Config; update: (m: (c: Config) => void) => void; push: Push; refresh: () => void }) {

@@ -27,7 +27,7 @@ struct Remote {
 
 #[derive(Clone, Serialize)]
 struct StateEvent {
-    /// "connecting", "connected", "disconnected" or "error".
+    /// "connecting", "waiting" (for Accept on the PC), "connected", "disconnected" or "error".
     state: &'static str,
     detail: String,
 }
@@ -50,36 +50,58 @@ fn host_port(addr: &str) -> String {
         .or_else(|| a.strip_prefix("ws://"))
         .unwrap_or(a);
     let a = a.split('/').next().unwrap_or(a);
-    if a.rsplit_once(':').is_some_and(|(_, p)| p.parse::<u16>().is_ok()) {
+    if a.rsplit_once(':')
+        .is_some_and(|(_, p)| p.parse::<u16>().is_ok())
+    {
         a.to_string()
     } else {
         format!("{a}:47812")
     }
 }
 
-fn pin_ok(pin: &str) -> bool {
-    pin.len() == 6 && pin.bytes().all(|b| b.is_ascii_digit())
+fn id_ok(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Ask the PC whether the PIN is right: Ok, or what is wrong.
-async fn check_pin(hp: &str, pin: &str) -> Result<(), String> {
+/// Percent-encode a name for a URL.
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Ask the PC to let this phone in. An accepted phone goes on at once; a new one waits until
+/// someone answers Accept / Decline on the PC (up to 90 seconds).
+async fn pair(app: &AppHandle, hp: &str, id: &str, name: &str) -> Result<(), String> {
     let mut s = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(hp))
         .await
-        .map_err(|_| "The PC didn't answer. Is it on the same Wi-Fi, with Phone remote on?".to_string())?
+        .map_err(|_| "The PC didn't answer. Is it on the same Wi-Fi, with Phone remote on? (Update FlowKVM on the PC if it still doesn't: older versions don't open the phone port in Windows Firewall.)".to_string())?
         .map_err(|_| "Can't reach the PC. Is it on the same Wi-Fi, with Phone remote on?".to_string())?;
-    s.write_all(format!("GET /check?pin={pin} HTTP/1.1\r\nHost: {hp}\r\nConnection: close\r\n\r\n").as_bytes())
-        .await
-        .map_err(|e| e.to_string())?;
+    s.write_all(
+        format!(
+            "GET /pair?id={id}&name={} HTTP/1.1\r\nHost: {hp}\r\nConnection: close\r\n\r\n",
+            enc(name)
+        )
+        .as_bytes(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    emit_state(app, "waiting", "Accept this phone on the PC");
     let mut head = Vec::new();
-    let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut head)).await;
+    let _ = tokio::time::timeout(Duration::from_secs(95), s.read_to_end(&mut head)).await;
     let head = String::from_utf8_lossy(&head);
-    let code = head.split_whitespace().nth(1).unwrap_or("");
-    match code {
+    match head.split_whitespace().nth(1).unwrap_or("") {
         "204" | "200" => Ok(()),
-        "401" => Err("That PIN isn't right. Check it on the PC under Settings → Phone remote.".into()),
-        "429" => Err("Too many wrong PINs. Wait five minutes and try again.".into()),
-        "404" => Err("That PC's FlowKVM is too old for the app. Update it to 0.8 or later.".into()),
-        _ => Err("The PC gave an unexpected answer.".into()),
+        "403" => Err("The PC declined this phone. Try again in a minute.".into()),
+        "408" => Err("Nobody answered on the PC. Try again and accept it there.".into()),
+        "404" => Err("That PC's FlowKVM is too old for the app. Update it on the PC.".into()),
+        "" => Err("The PC didn't answer.".into()),
+        c => Err(format!("The PC answered {c}.")),
     }
 }
 
@@ -142,14 +164,14 @@ async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> std::io::Result<Optio
 }
 
 /// Open the WebSocket. Returns the stream after the upgrade.
-async fn open(hp: &str, pin: &str) -> Result<TcpStream, String> {
+async fn open(hp: &str, id: &str) -> Result<TcpStream, String> {
     let mut s = TcpStream::connect(hp).await.map_err(|e| e.to_string())?;
     let _ = s.set_nodelay(true);
     use base64::Engine;
     let key = base64::engine::general_purpose::STANDARD.encode(noise().to_be_bytes().repeat(2));
     s.write_all(
         format!(
-            "GET /ws?pin={pin} HTTP/1.1\r\nHost: {hp}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            "GET /ws?id={id} HTTP/1.1\r\nHost: {hp}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
         )
         .as_bytes(),
     )
@@ -174,14 +196,20 @@ async fn open(hp: &str, pin: &str) -> Result<TcpStream, String> {
 /// Connect to a PC's phone remote. Events: "remote-state" (connection) and "remote-status"
 /// (the PC's JSON: who has the pointer, the PCs to switch to).
 #[tauri::command]
-async fn connect(app: AppHandle, remote: State<'_, Remote>, addr: String, pin: String) -> Result<(), String> {
-    if !pin_ok(&pin) {
-        return Err("The PIN has 6 digits.".into());
+async fn connect(
+    app: AppHandle,
+    remote: State<'_, Remote>,
+    addr: String,
+    id: String,
+    name: String,
+) -> Result<(), String> {
+    if !id_ok(&id) {
+        return Err("This phone's id is damaged: reinstall the app.".into());
     }
     let hp = host_port(&addr);
     let generation = remote.generation.fetch_add(1, Relaxed) + 1;
     emit_state(&app, "connecting", &hp);
-    check_pin(&hp, &pin).await?;
+    pair(&app, &hp, &id, &name).await?;
     let (tx, mut rx) = mpsc::channel::<String>(256);
     *remote.tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
     let current = move |app: &AppHandle| {
@@ -192,7 +220,7 @@ async fn connect(app: AppHandle, remote: State<'_, Remote>, addr: String, pin: S
     tauri::async_runtime::spawn(async move {
         // Reconnect while this connection is the current one (Wi-Fi hiccups, PC restarts).
         while current(&app) {
-            let s = match open(&hp, &pin).await {
+            let s = match open(&hp, &id).await {
                 Ok(s) => s,
                 Err(e) => {
                     emit_state(&app, "error", e);

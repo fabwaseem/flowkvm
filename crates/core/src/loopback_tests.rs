@@ -587,3 +587,107 @@ async fn shared_settings_and_keep_awake_reach_the_other_pc() {
     .await
     .unwrap();
 }
+
+/// Two-way control end to end: the controlled PC's own keyboard and mouse, captured there,
+/// are played on the PC that shares.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_way_keys_and_clicks_from_the_client_play_on_the_host() {
+    use flowkvm_protocol::keys::hid;
+    let h = Harness::start(HarnessOptions {
+        two_way: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    wait_until("client captures for the host", T, || {
+        h.client_fake.hooked.lock().is_some()
+    })
+    .await
+    .unwrap();
+    {
+        let mut g = h.client_fake.hooked.lock();
+        let r = g.as_mut().unwrap();
+        r.handle(crate::router::RouterCommand::JumpTo(1));
+        assert_eq!(r.owner(), 1, "the client's pointer is on the host");
+        r.on_key(hid::letter(b'A').unwrap(), false);
+        r.on_key(hid::letter(b'A').unwrap(), true);
+        r.on_mouse(RawMouse::Button {
+            button: MouseButton::Left,
+            down: true,
+            x: 0,
+            y: 0,
+        });
+        r.on_mouse(RawMouse::Button {
+            button: MouseButton::Left,
+            down: false,
+            x: 0,
+            y: 0,
+        });
+    }
+    let typed = |up: bool| {
+        h.host_fake.injected.lock().iter().any(|e| {
+            matches!(e, InputEvent::Key(k) if k.code == hid::letter(b'A').unwrap() && k.up == up)
+        })
+    };
+    wait_until("the key typed on the host", T, || {
+        typed(false) && typed(true)
+    })
+    .await
+    .unwrap_or_else(|_| panic!("host injected: {:?}", h.host_fake.injected.lock()));
+    wait_until("the click on the host", T, || {
+        h.host_fake
+            .injected
+            .lock()
+            .iter()
+            .any(|e| matches!(e, InputEvent::Button(b) if b.button == MouseButton::Left))
+    })
+    .await
+    .unwrap();
+}
+
+/// While someone is using another PC, files go at a gentle pace; and either side can cancel
+/// a transfer in progress, which stops it on both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn transfers_are_paced_while_input_flows_and_can_be_cancelled() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    let base = std::env::temp_dir().join(format!("flowkvm-cancel-{}", uuid::Uuid::new_v4()));
+    let dest = base.join("Inbox");
+    std::fs::create_dir_all(&dest).unwrap();
+    h.host.cfg.write().clipboard.save_to = dest.display().to_string();
+    let src = base.join("big.bin");
+    std::fs::write(&src, vec![7u8; 24 << 20]).unwrap();
+    // Someone is using the PCs: 24 MB takes about two seconds instead of a blink.
+    h.client
+        .transfers
+        .input_busy
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let t = h.client.transfers.clone();
+    tokio::task::spawn_blocking(move || t.send_files(vec![src], None))
+        .await
+        .unwrap()
+        .unwrap();
+    let key = || {
+        h.host
+            .transfers
+            .views()
+            .iter()
+            .find(|v| v.key.starts_with("in-") && v.done > 0)
+            .map(|v| v.key.clone())
+    };
+    wait_until("receiving started", T, || key().is_some())
+        .await
+        .unwrap();
+    h.host.transfers.cancel(&key().unwrap());
+    wait_until("the sender stopped too", T, || {
+        h.client.transfers.views().iter().any(|v| {
+            v.state == crate::transfer::TransferState::Cancelled
+                || v.state == crate::transfer::TransferState::Failed
+        })
+    })
+    .await
+    .unwrap_or_else(|_| panic!("sender: {:?}", h.client.transfers.views()));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!dest.join("big.bin").exists(), "nothing was saved");
+    let _ = std::fs::remove_dir_all(base);
+}

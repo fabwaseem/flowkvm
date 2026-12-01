@@ -51,7 +51,6 @@ per-OS designs, risks and costs.
 
 - **Shared screensaver**: one screensaver timer across all PCs (0.7 keeps connected PCs awake
   while one is in use).
-- **Plugin packages**: shareable bundles on top of the event commands.
 - **Pointer trails across PCs**: show where the pointer will appear before it crosses.
 
 ## Principles

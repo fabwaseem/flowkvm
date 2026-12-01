@@ -75,6 +75,8 @@ export function Diagnostics({ status, push }: { status: StatusSnapshot; push: Pu
           <KV k="Frames sent">{d ? `${fmtCount(d.frames_sent)} · ${fmtBytes(d.bytes_sent)}` : "—"}</KV>
           <KV k="Frames received">{d ? fmtCount(d.frames_received) : "—"}</KV>
           <KV k="Clipboard sent / received">{d ? `${d.clipboard_sent} / ${d.clipboard_received}` : "—"}</KV>
+          <KV k="Two-way: own keys / mouse sent">{d ? `${d.two_way_keys_sent} / ${d.two_way_mouse_sent}` : "—"}</KV>
+          <KV k="Two-way: keys / mouse played here">{d ? `${d.two_way_keys_played} / ${d.two_way_mouse_played}` : "—"}</KV>
           <KV k="Screen switches">{d ? fmtCount(d.switches) : "—"}</KV>
           <KV k="Coalesced moves">{d?.dropped_moves ?? 0}</KV>
         </Panel>
