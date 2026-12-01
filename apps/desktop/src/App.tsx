@@ -1,6 +1,5 @@
 import { t } from "@/lib/i18n";
 import {
-  Activity01Icon,
   Home01Icon,
   LaptopIcon,
   DashboardSquare02Icon,
@@ -21,17 +20,15 @@ import { useEngine, useEngineEvent, type Push, type Toast } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { Arrangement } from "@/views/Arrangement";
 import { Devices } from "@/views/Devices";
-import { Diagnostics } from "@/views/Diagnostics";
 import { Home } from "@/views/Home";
 import { Settings } from "@/views/Settings";
 
-export type View = "home" | "devices" | "layout" | "diagnostics" | "settings";
+export type View = "home" | "devices" | "layout" | "settings";
 
 const NAV: { id: View; label: string; icon: Icon }[] = [
   { id: "home", label: "Home", icon: Home01Icon },
   { id: "devices", label: "Devices", icon: LaptopIcon },
   { id: "layout", label: "Screen layout", icon: DashboardSquare02Icon },
-  { id: "diagnostics", label: "Diagnostics", icon: Activity01Icon },
   { id: "settings", label: "Settings", icon: Settings01Icon },
 ];
 
@@ -39,7 +36,6 @@ const TITLES: Record<View, string> = {
   home: "Home",
   devices: "Devices",
   layout: "Screen layout",
-  diagnostics: "Diagnostics",
   settings: "Settings",
 };
 
@@ -73,8 +69,6 @@ export default function App() {
                       <Devices status={status} refresh={refresh} push={push} />
                     ) : view === "layout" ? (
                       <Arrangement status={status} push={push} />
-                    ) : view === "diagnostics" ? (
-                      <Diagnostics status={status} push={push} />
                     ) : (
                       <Settings status={status} refresh={refresh} push={push} />
                     )}

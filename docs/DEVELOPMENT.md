@@ -109,7 +109,7 @@ channel for bulk data.
 
 Low rates show higher p50 because the receiving threads go idle between events and pay wake-up
 latency. The benchmark's CPU column is dominated by its own spin-wait pacing thread and is not
-FlowKVM's CPU cost; use the Diagnostics page of the running app for that.
+FlowKVM's CPU cost; see the statistics in the diagnostics zip (Settings → Save diagnostics) for that.
 
 **Disconnect stress** (25 iterations, 4 keys + 1 button held, connection killed abruptly):
 0 stuck keys/buttons; release completed p50 157 µs / max 248 µs after the client observed the
@@ -126,7 +126,7 @@ the client and is larger than FlowKVM's own pipeline overhead.
 
 ### What these numbers do not show
 
-* Real LAN latency: see *Network RTT* on the Diagnostics page (heartbeat RTT over TLS).
+* Real LAN latency: see *Network RTT* in the diagnostics zip (Settings → Save diagnostics; heartbeat RTT over TLS).
 * Hardware path (USB polling, driver) on the host: identical with or without FlowKVM.
 * End-to-end on two machines is shown on the dashboard as an **estimate**
   (capture→send + RTT/2 + receive→inject). Clocks are not synchronised, so it is not a direct
