@@ -17,7 +17,11 @@ function size(n: number) {
 export function TransferPanel({ status }: { status: StatusSnapshot | null }) {
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const items = (status?.transfers ?? []).filter(
-    (t) => !hidden.has(t.key) && (t.state === "active" || (t.ended_secs_ago ?? 0) < LINGER_SECS),
+    (t) =>
+      !hidden.has(t.key) &&
+      // Copied pictures just arrive on the other PC's clipboard: no card unless it went wrong.
+      (t.kind !== "image" || t.state === "failed" || t.state === "cancelled") &&
+      (t.state === "active" || (t.ended_secs_ago ?? 0) < LINGER_SECS),
   );
   if (!items.length) return null;
   return (
