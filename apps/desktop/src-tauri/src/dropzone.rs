@@ -1,5 +1,6 @@
 //! Drag files across the screen edge: while something is dragged against an edge that leads
-//! to another PC, a small drop zone appears at that edge. Dropping files on it sends them to
+//! to another PC, a small drop zone is placed (invisible) at that edge, and shows itself only
+//! when files are dragged over it (holding the button for anything else shows nothing). Dropping files on it sends them to
 //! that PC (they are saved in its Downloads, or the folder chosen there).
 
 use crate::AppState;
@@ -17,8 +18,10 @@ const LABEL: &str = "dropzone";
 const W: f64 = 240.0;
 const H: f64 = 96.0;
 const PARK: (i32, i32) = (-10000, -10000);
-/// How long the zone stays after the drag reached the edge.
-const SHOW_FOR: Duration = Duration::from_secs(5);
+/// How long the invisible zone waits for files to be dragged over it.
+const WAIT_FOR_FILES: Duration = Duration::from_millis(1500);
+/// How long the zone stays after files left it without being dropped.
+const STAY_AFTER_LEAVE: Duration = Duration::from_secs(2);
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// The PC dropped files go to (hex id).
@@ -53,11 +56,17 @@ fn create(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     w.on_window_event(move |ev| {
         let WindowEvent::DragDrop(d) = ev else { return };
         match d {
-            DragDropEvent::Enter { .. } | DragDropEvent::Over { .. } => {
+            DragDropEvent::Enter { paths, .. } => {
+                if paths.is_empty() {
+                    return; // text or something else that isn't files
+                }
+                GENERATION.fetch_add(1, Relaxed); // stays while files are over it
                 let _ = win.eval("window.setOver && window.setOver(true)");
             }
+            DragDropEvent::Over { .. } => {}
             DragDropEvent::Leave => {
                 let _ = win.eval("window.setOver && window.setOver(false)");
+                park_after(&win, STAY_AFTER_LEAVE);
             }
             DragDropEvent::Drop { paths, .. } => {
                 park(&win);
@@ -81,7 +90,21 @@ fn create(app: &AppHandle) -> Option<tauri::WebviewWindow> {
 
 fn park(w: &tauri::WebviewWindow) {
     GENERATION.fetch_add(1, Relaxed);
+    let _ = w.eval("window.arm && window.arm()");
     let _ = w.set_position(PhysicalPosition::new(PARK.0, PARK.1));
+}
+
+/// Move the zone away after `after`, unless something happens to it first.
+fn park_after(w: &tauri::WebviewWindow, after: Duration) {
+    let gen = GENERATION.fetch_add(1, Relaxed) + 1;
+    let w = w.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        if GENERATION.load(Relaxed) == gen {
+            let _ = w.eval("window.arm && window.arm()");
+            let _ = w.set_position(PhysicalPosition::new(PARK.0, PARK.1));
+        }
+    });
 }
 
 /// Show the drop zone at the edge where (x, y) is (physical pixels; points on macOS).
@@ -115,16 +138,11 @@ pub fn show(app: &AppHandle, machine_id: &str, name: &str, x: i32, y: i32) {
     let _ = w.set_position(tauri::LogicalPosition::new(px as f64, py as f64));
     #[cfg(not(target_os = "macos"))]
     let _ = w.set_position(PhysicalPosition::new(px, py));
+    // Invisible until files are dragged over it.
     let js = format!(
-        "window.setTarget && window.setTarget({})",
+        "window.arm && window.arm(); window.setTarget && window.setTarget({})",
         serde_json::to_string(name).unwrap_or_else(|_| "\"\"".into())
     );
     let _ = w.eval(&js);
-    let gen = GENERATION.fetch_add(1, Relaxed) + 1;
-    std::thread::spawn(move || {
-        std::thread::sleep(SHOW_FOR);
-        if GENERATION.load(Relaxed) == gen {
-            let _ = w.set_position(PhysicalPosition::new(PARK.0, PARK.1));
-        }
-    });
+    park_after(&w, WAIT_FOR_FILES);
 }

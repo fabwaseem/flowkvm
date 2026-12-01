@@ -504,3 +504,136 @@ async fn no_two_way_capture_unless_turned_on() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(h.client.capture.lock().is_none());
 }
+
+/// Files sent on purpose go through whole, even past the receiver's clipboard size limit
+/// (that limit is for what is copied).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn big_sent_file_arrives_past_the_clipboard_limit() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    let base = std::env::temp_dir().join(format!("flowkvm-big-{}", uuid::Uuid::new_v4()));
+    let dest = base.join("Inbox");
+    std::fs::create_dir_all(&dest).unwrap();
+    h.host.cfg.write().clipboard.save_to = dest.display().to_string();
+    h.host.cfg.write().clipboard.max_transfer_mb = 1;
+    h.client.cfg.write().clipboard.max_transfer_mb = 1;
+    let src = base.join("big.bin");
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&src).unwrap();
+        let block: Vec<u8> = (0..(1 << 20) as u32).map(|i| (i % 251) as u8).collect();
+        for _ in 0..24 {
+            f.write_all(&block).unwrap();
+        }
+    }
+    let t = h.client.transfers.clone();
+    tokio::task::spawn_blocking(move || t.send_files(vec![src], None))
+        .await
+        .unwrap()
+        .unwrap();
+    let got = dest.join("big.bin");
+    wait_until("big file saved", Duration::from_secs(120), || {
+        got.metadata().map(|m| m.len() == 24 << 20).unwrap_or(false)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "views: {:?} / {:?}",
+            h.client.transfers.views(),
+            h.host.transfers.views()
+        )
+    });
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Options that work across PCs reach the other PC (which matches them), and a keep-awake
+/// request lights the other PC's screen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shared_settings_and_keep_awake_reach_the_other_pc() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    let mut events = h.client.hub.events.subscribe();
+    wait_until("peer info exchanged", T, || {
+        h.host
+            .hub
+            .sessions
+            .read()
+            .first()
+            .is_some_and(|s| s.peer_can(flowkvm_protocol::caps::SETTINGS_SYNC))
+    })
+    .await
+    .unwrap();
+    h.host
+        .broadcast(Control::Setting("lock_together".into(), true));
+    let got = tokio::time::timeout(T, async {
+        loop {
+            if let Ok(crate::status::EngineEvent::PeerSetting { name, on, .. }) =
+                events.recv().await
+            {
+                return (name, on);
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(got, ("lock_together".to_string(), true));
+
+    h.host.broadcast(Control::KeepAwake);
+    wait_until("the laptop was asked to stay awake", T, || {
+        h.client.hub.woken_by_peer.lock().is_some()
+    })
+    .await
+    .unwrap();
+}
+
+/// PCs that can't reach each other directly connect through a relay, which only passes their
+/// encrypted bytes along; input and the transfer connection both work that way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pcs_connect_through_a_relay() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_until("connected directly", T, || {
+        h.client.hub.conn.read().state == ConnState::Connected
+    })
+    .await
+    .unwrap();
+    // A relay, and both PCs told about it.
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = l.local_addr().unwrap();
+    tokio::spawn(flowkvm_networking::relay::serve(
+        l,
+        flowkvm_networking::relay::RelayOptions::default(),
+    ));
+    h.host.cfg.write().network.relay = relay.to_string();
+    {
+        let mut c = h.client.cfg.write();
+        c.network.relay = relay.to_string();
+        c.network.host_address.clear(); // the host can't be reached directly any more
+    }
+    let (acc, t) = {
+        let server = flowkvm_security::server_config(&h.host_store.identity).unwrap();
+        (
+            flowkvm_networking::transport::TlsAcceptor::from(server),
+            Duration::from_secs(5),
+        )
+    };
+    tokio::spawn(crate::host::run_relay_waiters(h.host.clone(), acc, t));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Drop the direct connection: the client comes back through the relay.
+    h.host.broadcast(Control::Disconnect(
+        flowkvm_protocol::DisconnectReason::Replaced,
+    ));
+    wait_until(
+        "connected through the relay",
+        Duration::from_secs(20),
+        || {
+            h.host
+                .hub
+                .sessions
+                .read()
+                .iter()
+                .any(|s| s.peer_address.ends_with(&format!(":{}", relay.port())))
+        },
+    )
+    .await
+    .unwrap();
+    wait_links(&h).await;
+}

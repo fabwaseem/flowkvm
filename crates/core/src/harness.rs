@@ -175,6 +175,7 @@ impl Harness {
         let host = Arc::new(HostCtx {
             wake: Arc::new(crate::wake::WakeBook::open(&host_home)),
             reverse: Mutex::new(None),
+            router_state: Default::default(),
             transfers: host_transfers,
             store: host_store.clone(),
             cfg: host_cfg,
@@ -258,6 +259,7 @@ impl Harness {
         let client = Arc::new(ClientCtx {
             wake: Arc::new(crate::wake::WakeBook::open(&client_home)),
             capture: Mutex::new(None),
+            relay_route: Mutex::new(None),
             transfers: client_transfers,
             store: client_store.clone(),
             cfg: client_cfg,

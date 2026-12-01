@@ -105,6 +105,11 @@ pub trait Platform: Send + Sync {
     fn gamepads_available(&self) -> bool {
         false
     }
+    /// Set up what playing controllers needs (a driver, or access to it). Blocking; may ask
+    /// the user for permission.
+    fn setup_gamepads(&self) -> Result<(), String> {
+        Err("Not available on this system.".into())
+    }
     /// Capture what this PC plays; `cb` gets (rate, channels, samples). Stops when the
     /// returned guard is dropped. `None` where it isn't possible.
     fn start_audio_capture(&self, _cb: AudioSink) -> Option<Box<dyn Send>> {
@@ -246,6 +251,8 @@ mod native {
         sys: Mutex<Option<w::SysEventsThread>>,
         pads: Mutex<Option<w::VirtualPads>>,
         player: Mutex<Option<w::AudioPlayer>>,
+        /// When opening the sound output last failed (not retried for a while).
+        player_failed: Mutex<Option<std::time::Instant>>,
     }
 
     impl NativePlatform {
@@ -384,13 +391,21 @@ mod native {
         fn gamepads_available(&self) -> bool {
             w::virtual_pads_available()
         }
+        fn setup_gamepads(&self) -> Result<(), String> {
+            w::install_virtual_pad_driver()
+        }
         fn start_audio_capture(&self, cb: AudioSink) -> Option<Box<dyn Send>> {
             w::start_audio_capture(cb).map(|g| Box::new(g) as Box<dyn Send>)
         }
         fn play_audio(&self, rate: u32, channels: u16, pcm: Vec<i16>) {
             let mut p = self.player.lock();
             if p.is_none() {
+                let mut failed = self.player_failed.lock();
+                if failed.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(10)) {
+                    return;
+                }
                 *p = w::AudioPlayer::new();
+                *failed = p.is_none().then(std::time::Instant::now);
             }
             if let Some(p) = p.as_ref() {
                 p.play(rate, channels, pcm);

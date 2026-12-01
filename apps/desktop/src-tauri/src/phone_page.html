@@ -177,11 +177,32 @@
       let pin = localStorage.getItem("flowkvm-pin") || "";
       const send = (m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 
-      function connect() {
+      async function connect() {
         if (!pin) {
           $("login").hidden = false;
           return;
         }
+        $("err").textContent = "Connecting…";
+        let r;
+        try {
+          r = await fetch(`/check?pin=${encodeURIComponent(pin)}`, { cache: "no-store" });
+        } catch {
+          $("err").textContent = "Can't reach the PC. Is FlowKVM still running, with Phone remote on?";
+          $("login").hidden = false;
+          setTimeout(connect, 3000);
+          return;
+        }
+        if (r.status === 401 || r.status === 429) {
+          localStorage.removeItem("flowkvm-pin");
+          pin = "";
+          $("err").textContent =
+            r.status === 401
+              ? "That PIN isn't right. Check it under Settings → Phone remote on the PC."
+              : "Too many wrong PINs. Wait five minutes and try again.";
+          $("login").hidden = false;
+          return;
+        }
+        $("err").textContent = "";
         ws = new WebSocket(`ws://${location.host}/ws?pin=${encodeURIComponent(pin)}`);
         let opened = false;
         ws.onopen = () => {
@@ -211,11 +232,10 @@
           $("hdr").classList.add("off");
           $("state").textContent = "Disconnected";
           if (!opened) {
-            localStorage.removeItem("flowkvm-pin");
-            pin = "";
-            $("err").textContent = "Wrong PIN, or too many tries: wait a minute and try again.";
+            $("err").textContent = "The connection was refused. Trying again…";
             $("login").hidden = false;
-          } else setTimeout(connect, 1500);
+          }
+          setTimeout(connect, opened ? 1500 : 3000);
         };
       }
       $("go").onclick = () => {

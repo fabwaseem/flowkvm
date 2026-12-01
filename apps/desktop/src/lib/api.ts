@@ -203,6 +203,7 @@ export interface TransferView {
   ended_secs_ago: number | null;
   /** Fetched when pasted: the data went where it was pasted. */
   on_paste: boolean;
+  saved: string | null;
 }
 
 export interface HookStats {
@@ -261,6 +262,8 @@ export interface Config {
     discovery_port: number;
     bind_address: string;
     host_address: string;
+    relay: string;
+    relay_token: string;
     discovery: boolean;
     auto_reconnect: boolean;
     heartbeat_ms: number;
@@ -311,6 +314,7 @@ export interface Config {
     language: string;
     phone_remote: boolean;
     phone_port: number;
+    sync_shared_settings: boolean;
   };
   layout: {
     machines: { machine_id: string; x: number; y: number; monitors: MonitorInfo[] }[];
@@ -442,6 +446,7 @@ export const api = {
   ) => invoke<void>("save_layout", { placements, disabledEdges, crossGaps }),
   openConfigDir: () => invoke<void>("open_config_dir"),
   openReceivedDir: () => invoke<void>("open_received_dir"),
+  showReceived: (path: string) => invoke<void>("show_received", { path }),
   shareStart: () => invoke<ShareState>("share_start"),
   shareStop: () => invoke<void>("share_stop"),
   shareState: () => invoke<ShareState>("get_share_state"),
@@ -459,6 +464,11 @@ export const api = {
   applyProfile: (name: string) => invoke<void>("apply_profile", { name }),
   currentNetwork: () => invoke<string>("current_network"),
   phoneInfo: (renew: boolean) => invoke<[string[], string]>("phone_info", { renew }),
+  localApiInfo: (renew: boolean) => invoke<[string, string]>("local_api_info", { renew }),
+  qrSvg: (text: string) => invoke<string>("qr_svg", { text }),
+  testHook: (event: string, command: string) => invoke<string>("test_hook", { event, command }),
+  gamepadInfo: () => invoke<[boolean, number]>("gamepad_info"),
+  setupGamepads: () => invoke<void>("setup_gamepads"),
 };
 
 export function errorText(e: unknown): string {

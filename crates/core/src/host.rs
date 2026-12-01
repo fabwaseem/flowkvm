@@ -310,6 +310,8 @@ pub struct HostCtx {
     pub wake: Arc<crate::wake::WakeBook>,
     /// Two-way control: plays input from a client whose own keyboard and mouse came over.
     pub reverse: Mutex<Option<crate::injector::InjectorThread>>,
+    /// Who has the pointer here (two-way control hands it back when the client's mouse comes).
+    pub router_state: Arc<crate::router::RouterShared>,
 }
 
 impl HostCtx {
@@ -536,6 +538,9 @@ pub async fn run_host(ctx: Arc<HostCtx>, bind: SocketAddr) -> NetResult<()> {
         );
     }
     tracing::info!(%addr, "host listening");
+    // PCs on other networks come in through the relay (when one is set); stops with this loop.
+    let (acc, t) = listener.acceptor();
+    let _relay = AbortOnDrop(tokio::spawn(run_relay_waiters(ctx.clone(), acc, t)));
     loop {
         let (tcp, peer) = match listener.accept_tcp().await {
             Ok(x) => x,
@@ -567,6 +572,142 @@ pub async fn run_host(ctx: Arc<HostCtx>, bind: SocketAddr) -> NetResult<()> {
                 }
             }
         });
+    }
+}
+
+/// Aborts a task when dropped.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// While a relay is set: for each paired PC, keep a connection waiting at the relay (one for
+/// input, one for pictures and files), and treat each one the relay joins like a connection
+/// accepted on this network.
+pub(crate) async fn run_relay_waiters(
+    ctx: Arc<HostCtx>,
+    acceptor: flowkvm_networking::transport::TlsAcceptor,
+    handshake_timeout: Duration,
+) {
+    // Waiting tasks by (room, purpose); all stop when this one does.
+    let mut running = Waiters::default();
+    loop {
+        let (relay, token) = {
+            let c = ctx.cfg.read();
+            (
+                c.network.relay.trim().to_string(),
+                c.network.relay_token.trim().to_string(),
+            )
+        };
+        let wanted: Vec<String> = if relay.is_empty() {
+            Vec::new()
+        } else {
+            ctx.store
+                .peers()
+                .into_iter()
+                .filter(|p| p.role == flowkvm_protocol::Role::Client)
+                .map(|p| {
+                    flowkvm_security::relay_room(&ctx.store.identity.fingerprint, &p.fingerprint)
+                })
+                .collect()
+        };
+        let map = &mut running.0;
+        // Stop waiting for PCs no longer paired (or when the relay was turned off).
+        map.retain(|(room, _), h| {
+            let keep = wanted.contains(room) && !h.is_finished();
+            if !keep {
+                h.abort();
+            }
+            keep
+        });
+        for room in &wanted {
+            for purpose in ["main", "xfer"] {
+                let key = (room.clone(), purpose);
+                if map.contains_key(&key) {
+                    continue;
+                }
+                let (ctx, acc) = (ctx.clone(), acceptor.clone());
+                let (relay, token, room) = (relay.clone(), token.clone(), room.clone());
+                let h = tokio::spawn(async move {
+                    relay_waiter(ctx, acc, handshake_timeout, relay, token, room, purpose).await
+                });
+                map.insert(key, h);
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(15)).await;
+    }
+}
+
+/// Waiting relay tasks, aborted together when dropped.
+#[derive(Default)]
+struct Waiters(HashMap<(String, &'static str), tokio::task::JoinHandle<()>>);
+
+impl Drop for Waiters {
+    fn drop(&mut self) {
+        for h in self.0.values() {
+            h.abort();
+        }
+    }
+}
+
+/// Keep one connection waiting at the relay for one PC and purpose; each joined connection
+/// is served like an accepted one, and a new wait starts at once.
+async fn relay_waiter(
+    ctx: Arc<HostCtx>,
+    acceptor: flowkvm_networking::transport::TlsAcceptor,
+    handshake_timeout: Duration,
+    relay: String,
+    token: String,
+    room: String,
+    purpose: &'static str,
+) {
+    let mut backoff = Duration::from_secs(2);
+    loop {
+        match flowkvm_networking::relay::relay_connect(
+            &relay,
+            &room,
+            purpose,
+            flowkvm_networking::relay::RelayRole::Host,
+            &token,
+            Duration::from_secs(14 * 60),
+        )
+        .await
+        {
+            Ok(tcp) => {
+                backoff = Duration::from_secs(2);
+                let peer = tcp
+                    .peer_addr()
+                    .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 0)));
+                let (ctx, acc) = (ctx.clone(), acceptor.clone());
+                tokio::spawn(async move {
+                    match server_handshake(acc, handshake_timeout, tcp, peer).await {
+                        Ok(conn) => {
+                            tracing::info!(%peer, "connection through the relay");
+                            let (r, w) = tokio::io::split(conn.stream);
+                            handle_connection(
+                                ctx,
+                                FrameReader::new(r),
+                                FrameWriter::new(w),
+                                conn.peer_fingerprint,
+                                peer,
+                                conn.local_addr,
+                            )
+                            .await;
+                        }
+                        Err(e) => tracing::debug!(error = %e, "relay tls handshake failed"),
+                    }
+                });
+            }
+            Err(NetError::Timeout) => {} // nobody came: wait again
+            Err(e) => {
+                tracing::debug!(%relay, error = %e, "relay unavailable");
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_secs(60));
+            }
+        }
     }
 }
 
@@ -785,6 +926,24 @@ async fn run_session<R, W>(
                             w.flush().await?;
                         }
                     }
+                    Control::PeerInfo(info) => {
+                        if protocol >= flowkvm_protocol::PROTOCOL_HID {
+                            w.push(&Message::PeerInfo(info));
+                            w.flush().await?;
+                        }
+                    }
+                    Control::Setting(name, on) => {
+                        if wlive.peer_can(flowkvm_protocol::caps::SETTINGS_SYNC) {
+                            w.push(&Message::SettingSync { name, on });
+                            w.flush().await?;
+                        }
+                    }
+                    Control::KeepAwake => {
+                        if wlive.peer_can(flowkvm_protocol::caps::KEEP_AWAKE) {
+                            w.push(&Message::KeepAwake);
+                            w.flush().await?;
+                        }
+                    }
                     Control::Gamepad(g) => {
                         if wlive.peer_can(flowkvm_protocol::caps::GAMEPAD) {
                             w.push(&Message::Gamepad(g));
@@ -875,6 +1034,12 @@ async fn run_session<R, W>(
                     rctx.wake.remember(&hex(&client_id), &d.macs);
                     rctx.hub.set_peer_device(sid, d);
                 }
+                Message::KeepAwake => crate::sync::keep_awake_for_peer(&rctx.hub, &rctx.platform),
+                Message::SettingSync { name, on } => rctx.hub.emit(EngineEvent::PeerSetting {
+                    name,
+                    on,
+                    peer: client_name.clone(),
+                }),
                 Message::LockScreen => {
                     crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform)
                 }
@@ -920,6 +1085,12 @@ async fn run_session<R, W>(
                             ) {
                                 *rev = Some(t);
                             }
+                        }
+                        // The client's mouse took over: this PC's own pointer comes back here
+                        // (otherwise it stays locked for the PC it was on, and the client's
+                        // moves are held in place).
+                        if rctx.router_state.owner.load(Relaxed) != flowkvm_state::LOCAL_OWNER {
+                            rctx.router.send(RouterCommand::Yield);
                         }
                         if let Some(t) = rev.as_ref() {
                             let tx = t.sender();
@@ -1017,7 +1188,9 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
             | flowkvm_protocol::caps::SWAP_ROLES
             | flowkvm_protocol::caps::DEVICE_STATUS
             | flowkvm_protocol::caps::LOCK_SCREEN
-            | flowkvm_protocol::caps::RICH_TEXT,
+            | flowkvm_protocol::caps::RICH_TEXT
+            | flowkvm_protocol::caps::KEEP_AWAKE
+            | flowkvm_protocol::caps::SETTINGS_SYNC,
         detail,
     }
 }

@@ -65,6 +65,12 @@ pub enum EngineEvent {
         x: i32,
         y: i32,
     },
+    /// A connected PC changed an option that works across PCs (handled by the engine).
+    PeerSetting {
+        name: String,
+        on: bool,
+        peer: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -218,6 +224,9 @@ pub struct StatusHub {
     pub locked_by_peer: parking_lot::Mutex<Option<Instant>>,
     /// The paired PC that has the pointer right now (on the PC that shares), if not this one.
     pub pointer_on: RwLock<Option<[u8; 16]>>,
+    /// When another PC last asked this one to keep its screen on (that wake-up isn't someone
+    /// using this PC, so it isn't passed back).
+    pub woken_by_peer: parking_lot::Mutex<Option<Instant>>,
 }
 
 impl StatusHub {
@@ -240,6 +249,7 @@ impl StatusHub {
             wakeable: RwLock::new(Vec::new()),
             locked_by_peer: parking_lot::Mutex::new(None),
             pointer_on: RwLock::new(None),
+            woken_by_peer: Default::default(),
         }
     }
 

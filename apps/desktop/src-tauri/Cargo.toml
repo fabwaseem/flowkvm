@@ -30,6 +30,8 @@ tauri-plugin-notification = "2"
 reqwest = { version = "0.13", default-features = false }
 minisign-verify = "0.3"
 base64 = "0.22"
+# Phone remote: a QR code of its address.
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rustls.workspace = true
 tracing.workspace = true
 tokio.workspace = true

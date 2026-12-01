@@ -169,12 +169,36 @@ pub fn mac_addresses() -> Vec<[u8; 6]> {
     Vec::new()
 }
 
-/// Turn the display on (it may have gone to sleep while the pointer was elsewhere).
+/// Turn the display on (it may have gone to sleep while the pointer was elsewhere) and reset
+/// the sleep timers. Resetting the timer alone doesn't light a display that is already off;
+/// input does, so this also sends a mouse move of zero (nothing moves).
 pub fn wake_display() {
-    use windows::Win32::System::Power::{SetThreadExecutionState, ES_DISPLAY_REQUIRED};
-    // SAFETY: no pointers; a one-off request that resets the display idle timer.
+    use windows::Win32::System::Power::{
+        SetThreadExecutionState, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT,
+    };
+    // SAFETY: no pointers; a one-off request that resets the idle timers.
     unsafe {
-        SetThreadExecutionState(ES_DISPLAY_REQUIRED);
+        SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+    }
+    let input = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: MOUSEEVENTF_MOVE,
+                time: 0,
+                dwExtraInfo: crate::FLOWKVM_EXTRA_INFO,
+            },
+        },
+    };
+    // SAFETY: one valid INPUT with its size.
+    unsafe {
+        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
     }
 }
 

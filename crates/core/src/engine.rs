@@ -329,6 +329,7 @@ impl Engine {
         engine.inner.spawn_device_status();
         engine.inner.spawn_hooks_watcher();
         engine.inner.spawn_profiles_and_power();
+        engine.inner.spawn_keep_awake();
         tracing::info!(
             version = crate::session::APP_VERSION,
             machine = %engine.inner.name(),
@@ -546,6 +547,33 @@ impl Engine {
     /// roles and reconnect by themselves; the pairing stays.
     pub fn reverse_connection(&self) -> Result<(), String> {
         self.inner.reverse_connection()
+    }
+
+    /// Whether controllers from other PCs can be played here, and how many controllers are
+    /// connected to this PC.
+    pub fn gamepad_info(&self) -> (bool, usize) {
+        (
+            self.inner.platform.gamepads_available(),
+            self.inner.platform.read_gamepads().len(),
+        )
+    }
+
+    /// Install what playing controllers needs (blocking; may ask for permission), then
+    /// reconnect so the other PC learns this one can play them now.
+    pub fn setup_gamepads(&self) -> Result<(), String> {
+        self.inner.platform.setup_gamepads()?;
+        let mut info = crate::host::local_peer_info(&*self.inner.platform, false);
+        if self.inner.cfg.read().input.two_way {
+            info.caps |= flowkvm_protocol::caps::TWO_WAY;
+        }
+        self.inner
+            .send_to_peers(crate::sync::Control::PeerInfo(info));
+        Ok(())
+    }
+
+    /// Try a "Run commands" command now (see Settings).
+    pub fn test_hook(&self, event: &str, command: &str) -> Result<String, String> {
+        self.inner.test_hook(event, command)
     }
 
     pub fn reconnect(&self) {
@@ -1464,6 +1492,11 @@ impl Inner {
         let task = self.rt.spawn(async move {
             loop {
                 match rx.recv().await {
+                    Ok(EngineEvent::PeerSetting { name, on, peer }) => {
+                        let Some(i) = weak.upgrade() else { break };
+                        // May restart the service, which waits for its tasks: not on the runtime.
+                        std::thread::spawn(move || i.apply_peer_setting(&name, on, &peer));
+                    }
                     Ok(EngineEvent::SwapRequested { machine_id }) => {
                         let Some(i) = weak.upgrade() else { break };
                         if let Some(id) = flowkvm_security::unhex::<16>(&machine_id) {
@@ -1527,6 +1560,7 @@ impl Inner {
             transfers: self.transfers.clone(),
             wake: self.wake.clone(),
             reverse: Mutex::new(None),
+            router_state: self.router_shared.clone(),
         });
         ctx.set_host_monitors(self.platform.monitors());
         let bind_ip: Ipv4Addr = cfg
@@ -1665,6 +1699,60 @@ impl Inner {
     }
 
     fn update_config(self: &Arc<Self>, new: Config) -> Result<(), String> {
+        let new = self.policy.apply(&new);
+        let old = self.cfg.read().clone();
+        // Options that work across PCs: changed here, changed on the connected PCs too.
+        let changed: Vec<(&str, bool)> = if new.app.sync_shared_settings {
+            crate::config::SHARED_SETTINGS
+                .iter()
+                .filter_map(|(name, _)| {
+                    let v = new.shared_setting(name)?;
+                    (old.shared_setting(name) != Some(v)).then_some((*name, v))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for (name, on) in &changed {
+            self.send_to_peers(crate::sync::Control::Setting(name.to_string(), *on));
+        }
+        if changed.iter().any(|(n, _)| *n == "two_way") {
+            // That one restarts the connection: let the message go out first.
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        self.apply_config(new)
+    }
+
+    /// A connected PC changed an option that works across PCs: match it here (unless this PC
+    /// doesn't keep them in step, or the setting is managed).
+    fn apply_peer_setting(self: &Arc<Self>, name: &str, on: bool, peer: &str) {
+        let mut c = self.cfg.read().clone();
+        if !c.app.sync_shared_settings || c.shared_setting(name) == Some(on) {
+            return;
+        }
+        if !c.set_shared_setting(name, on) {
+            return;
+        }
+        let label = crate::config::SHARED_SETTINGS
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, l)| *l)
+            .unwrap_or(name);
+        match self.apply_config(c) {
+            Ok(()) if self.cfg.read().shared_setting(name) == Some(on) => {
+                self.hub.emit(EngineEvent::Notice {
+                    message: format!(
+                        "\u{201c}{label}\u{201d} turned {} here too, to match {peer}.",
+                        if on { "on" } else { "off" }
+                    ),
+                })
+            }
+            Ok(()) => {} // managed by the organization: unchanged
+            Err(e) => tracing::warn!(error = %e, name, "couldn't match a shared setting"),
+        }
+    }
+
+    fn apply_config(self: &Arc<Self>, new: Config) -> Result<(), String> {
         // Managed settings always win.
         let new = self.policy.apply(&new);
         new.validate()?;
@@ -1738,8 +1826,10 @@ impl Inner {
         if let Some(n) = self.platform.wifi_name() {
             return format!("Wi-Fi: {n}");
         }
-        list_interfaces()
-            .first()
+        // The adapter of the network the PC is on, not a VPN or virtual machine adapter
+        // (their order changes between restarts, which would look like a new network).
+        let ifs = list_interfaces();
+        main_interface(&ifs)
             .map(|i| {
                 let mask = u32::MAX.checked_shl(32 - i.prefix_len as u32).unwrap_or(0);
                 let net = std::net::Ipv4Addr::from(u32::from(i.ip) & mask);
@@ -1759,31 +1849,48 @@ impl Inner {
             .map(|h| h.command.clone())
             .collect();
         for cmd in hooks {
-            let mut c = if cfg!(windows) {
-                let mut c = std::process::Command::new("cmd");
-                c.args(["/C", &cmd]);
-                c
-            } else {
-                let mut c = std::process::Command::new("sh");
-                c.args(["-c", &cmd]);
-                c
-            };
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                c.creation_flags(0x0800_0000); // no console window
-            }
-            c.env("FLOWKVM_EVENT", event)
-                .env("FLOWKVM_PC", pc)
-                .env("FLOWKVM_REASON", reason)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
+            let mut c = hook_command(&cmd, event, pc, reason);
+            c.stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
             match c.spawn() {
                 Ok(_) => tracing::info!(event, %cmd, "ran hook"),
                 Err(e) => tracing::warn!(event, %cmd, error = %e, "hook failed to start"),
             }
         }
+    }
+
+    /// Run one command as a hook would run it ("Test" in Settings): waits up to 10 seconds and
+    /// returns its exit code and what it printed.
+    fn test_hook(&self, event: &str, cmd: &str) -> Result<String, String> {
+        let mut c = hook_command(cmd, event, &self.name(), "test");
+        c.stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = c.spawn().map_err(|e| format!("Couldn't start it: {e}"))?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50))
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    return Ok("Still running after 10 seconds, so it was stopped (when it runs for real, it isn't).".into());
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string()
+            + String::from_utf8_lossy(&out.stderr).trim();
+        let text: String = text.chars().take(300).collect();
+        Ok(match (out.status.code(), text.is_empty()) {
+            (Some(0), true) => "Ran and finished without errors.".into(),
+            (Some(0), false) => format!("Ran and finished: {text}"),
+            (Some(c), true) => format!("Ran, but ended with error code {c}."),
+            (Some(c), false) => format!("Ran, but ended with error code {c}: {text}"),
+            (None, _) => "Ran, but was stopped.".into(),
+        })
     }
 
     /// Hooks for engine events: watches what the UI is told.
@@ -1842,7 +1949,8 @@ impl Inner {
                 n += 1;
                 let Some(i) = inner.upgrade() else { break };
                 let cfg = i.cfg.read().clone();
-                // Keep awake: someone used a connected PC within the last minute.
+                // Keep awake (older PCs that don't understand the KeepAwake message): someone
+                // used a connected PC within the last minute.
                 if cfg.input.keep_awake_together && n.is_multiple_of(3) {
                     let busy = i.hub.sessions.read().iter().any(|s| {
                         s.device
@@ -1954,6 +2062,7 @@ impl Inner {
             transfers: self.transfers.clone(),
             wake: self.wake.clone(),
             capture: Mutex::new(None),
+            relay_route: Mutex::new(None),
         });
         *self.hub.local_monitors.write() = self.platform.monitors();
         let mut tasks = Vec::new();
@@ -2007,6 +2116,50 @@ impl Inner {
             Some(Service::Client { ctx, .. }) => ctx.send_control(c),
             None => {}
         }
+    }
+
+    /// Keep connected PCs awake: while someone uses this PC, tell the others now and then
+    /// (and at once when they come back after a break), so their screens turn on and stay on.
+    /// Turning it on here is enough: the other PCs follow it whatever their own setting.
+    fn spawn_keep_awake(self: &Arc<Self>) {
+        let inner = Arc::downgrade(self);
+        let task = self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            let mut last_sent: Option<Instant> = None;
+            let mut quiet_s = u32::MAX;
+            let mut forwarded = 0u64;
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                if !i.cfg.read().input.keep_awake_together || i.hub.session_count() == 0 {
+                    quiet_s = u32::MAX;
+                    continue;
+                }
+                let idle = i.platform.idle_ms().unwrap_or(u64::MAX);
+                // A wake-up another PC asked for isn't someone using this one.
+                let woken = i
+                    .hub
+                    .woken_by_peer
+                    .lock()
+                    .is_some_and(|t| t.elapsed().as_millis() as u64 <= idle + 500);
+                // Input sent to another PC counts too (it may never reach this PC's idle timer).
+                let f = i.router_shared.forwarded.get();
+                let active = (idle < 1500 && !woken) || f != forwarded;
+                forwarded = f;
+                if active {
+                    if quiet_s >= 10
+                        || last_sent.is_none_or(|t| t.elapsed() >= Duration::from_secs(20))
+                    {
+                        last_sent = Some(Instant::now());
+                        i.send_to_peers(crate::sync::Control::KeepAwake);
+                    }
+                    quiet_s = 0;
+                } else {
+                    quiet_s = quiet_s.saturating_add(1);
+                }
+            }
+        });
+        self.discovery_tasks.lock().push(task);
     }
 
     /// "Stay on this PC while a full-screen app is in front": checks the foreground window.
@@ -2345,5 +2498,104 @@ pub fn windows_build() -> u32 {
     #[cfg(not(windows))]
     {
         0
+    }
+}
+
+/// A "Run commands" command, ready to start: through the system shell, without a window, with
+/// what happened in FLOWKVM_EVENT, FLOWKVM_PC and FLOWKVM_REASON.
+fn hook_command(cmd: &str, event: &str, pc: &str, reason: &str) -> std::process::Command {
+    #[cfg(windows)]
+    let mut c = {
+        use std::os::windows::process::CommandExt;
+        let mut c = std::process::Command::new("cmd");
+        // Passed as typed: cmd.exe has its own quoting rules.
+        c.arg("/C").raw_arg(cmd);
+        c.creation_flags(0x0800_0000); // no console window
+        c
+    };
+    #[cfg(not(windows))]
+    let mut c = {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", cmd]);
+        c
+    };
+    c.env("FLOWKVM_EVENT", event)
+        .env("FLOWKVM_PC", pc)
+        .env("FLOWKVM_REASON", reason)
+        .stdin(std::process::Stdio::null());
+    c
+}
+
+/// Adapters of virtual machines, containers and VPNs, which don't say what network the PC is on.
+fn is_virtual_adapter(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    [
+        "vethernet",
+        "wsl",
+        "hyper-v",
+        "virtualbox",
+        "vbox",
+        "vmware",
+        "vmnet",
+        "docker",
+        "br-",
+        "virbr",
+        "veth",
+        "tailscale",
+        "zerotier",
+        "wireguard",
+        "wg",
+        "tun",
+        "tap",
+        "utun",
+        "openvpn",
+        "nordlynx",
+        "loopback",
+        "bridge",
+        "npcap",
+    ]
+    .iter()
+    .any(|k| n.starts_with(k) || n.contains(&format!(" {k}")) || n.contains(&format!("({k}")))
+}
+
+/// The adapter that says which network this PC is on: a real adapter with a private
+/// address, ordered by name so the choice is the same every time.
+fn main_interface(
+    ifs: &[flowkvm_networking::discovery::InterfaceInfo],
+) -> Option<&flowkvm_networking::discovery::InterfaceInfo> {
+    let mut real: Vec<_> = ifs
+        .iter()
+        .filter(|i| !is_virtual_adapter(&i.name))
+        .collect();
+    real.sort_by_key(|i| (!i.ip.is_private(), i.name.clone()));
+    real.first().copied().or(ifs.first())
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+    use flowkvm_networking::discovery::InterfaceInfo;
+
+    fn i(name: &str, ip: [u8; 4]) -> InterfaceInfo {
+        InterfaceInfo {
+            name: name.into(),
+            ip: ip.into(),
+            broadcast: None,
+            prefix_len: 24,
+        }
+    }
+
+    #[test]
+    fn the_network_is_named_by_the_real_adapter() {
+        let ifs = vec![
+            i("vEthernet (WSL)", [172, 20, 0, 1]),
+            i("Tailscale", [100, 64, 0, 3]),
+            i("Wi-Fi", [192, 168, 1, 20]),
+        ];
+        assert_eq!(main_interface(&ifs).unwrap().name, "Wi-Fi");
+        let ifs = vec![i("docker0", [172, 17, 0, 1]), i("enp3s0", [10, 0, 0, 5])];
+        assert_eq!(main_interface(&ifs).unwrap().name, "enp3s0");
+        assert!(is_virtual_adapter("VMware Network Adapter VMnet8"));
+        assert!(!is_virtual_adapter("Ethernet"));
     }
 }

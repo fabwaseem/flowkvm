@@ -81,7 +81,7 @@ export function TransferCard({ t, onClose }: { t: TransferView; onClose: () => v
             </div>
           )}
           {t.state === "done" && !sending && t.kind === "files" && !t.on_paste && (
-            <Button size="compact" variant="subtle" className="mt-1.5 -ml-2.5" onClick={() => api.openReceivedDir()}>
+            <Button size="compact" variant="subtle" className="mt-1.5 -ml-2.5" onClick={() => (t.saved ? api.showReceived(t.saved) : api.openReceivedDir()).catch(() => api.openReceivedDir())}>
               Show files
             </Button>
           )}
