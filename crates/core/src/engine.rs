@@ -37,6 +37,8 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 pub const PAIRING_TTL: Duration = Duration::from_secs(120);
+/// How often the fleet keeper looks (and so at most one fleet pairing attempt per tick).
+const FLEET_TICK: Duration = Duration::from_secs(5);
 
 pub struct EngineOptions {
     pub home: PathBuf,
@@ -833,7 +835,7 @@ impl Engine {
                     .pairing
                     .lock()
                     .clone()
-                    .filter(|w| w.is_valid())
+                    .filter(|w| w.is_valid() && !w.fleet)
                     .map(|w| PairingView {
                         code: w.display,
                         expires_in_secs: w
@@ -1859,6 +1861,7 @@ impl Inner {
         }));
         tasks.push(self.spawn_wifi_keeper());
         tasks.push(self.spawn_fullscreen_watcher());
+        tasks.push(self.spawn_fleet_keeper());
         spawn_gamepad_poller(&ctx, self.router_shared.clone(), self.platform.clone());
         Ok(Service::Host { ctx, tasks })
     }
@@ -2133,6 +2136,7 @@ impl Inner {
         let c = ctx.clone();
         tasks.push(self.rt.spawn(run_client(c)));
         tasks.push(self.spawn_wifi_keeper());
+        tasks.push(self.spawn_fleet_keeper());
         self.sync_audio(true);
         Ok(Service::Client {
             ctx,
@@ -2258,6 +2262,61 @@ impl Inner {
     }
 
     /// "Stay on this PC while a full-screen app is in front": checks the foreground window.
+    /// Pre-paired fleets (`network.fleet_code`): the PC that shares keeps a pairing window
+    /// open with the fleet's code (re-opened a few seconds after each attempt, so the code
+    /// can't be guessed quickly); a controlled PC that has no PC yet pairs with it.
+    fn spawn_fleet_keeper(self: &Arc<Self>) -> JoinHandle<()> {
+        let inner = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(FLEET_TICK);
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                i.fleet_tick();
+            }
+        })
+    }
+
+    fn fleet_tick(&self) {
+        let raw = self.cfg.read().network.fleet_code.clone();
+        if raw.trim().is_empty() {
+            return;
+        }
+        let Some(code) = normalize_pairing_code(&raw) else {
+            tracing::warn!("fleet_code must be 8 characters (e.g. ABCD-1234); ignoring it");
+            return;
+        };
+        match &*self.service.lock() {
+            Some(Service::Host { ctx, .. }) => {
+                let mut w = ctx.pairing.lock();
+                // Leave a window someone opened by hand alone.
+                if w.as_ref().is_none_or(|w| !w.is_valid()) {
+                    *w = Some(PairingWindow {
+                        display: format!("{}-{}", &code[..4], &code[4..]),
+                        normalized: code,
+                        expires: Instant::now() + FLEET_TICK * 3,
+                        expect_peer: None,
+                        fleet: true,
+                    });
+                }
+            }
+            Some(Service::Client { ctx, .. }) => {
+                let has_host = self.store.peers().iter().any(|p| p.role == Role::Host);
+                if !has_host && ctx.pending_pair.lock().is_none() {
+                    tracing::info!("fleet: pairing with the PC that shares");
+                    *ctx.pending_pair.lock() = Some(PendingPair {
+                        code,
+                        target: None,
+                        expect_host: None,
+                    });
+                    ctx.paused.store(false, Relaxed);
+                    ctx.kick.notify_one();
+                }
+            }
+            None => {}
+        }
+    }
+
     fn spawn_fullscreen_watcher(self: &Arc<Self>) -> JoinHandle<()> {
         let inner = Arc::downgrade(self);
         self.rt.spawn(async move {

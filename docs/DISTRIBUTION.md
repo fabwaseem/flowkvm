@@ -81,6 +81,22 @@ allow_new_pairings = false   # only PCs paired before can connect
 
 Forced settings show as managed in Settings and can't be changed there.
 
+**Pre-paired fleets.** Give the PCs of a desk (or a whole office) the same 8-character code and
+they pair with each other by themselves, with no Accept to click:
+
+```toml
+role = "client"            # on the PCs that are controlled; leave it out on the one that shares
+
+[network]
+fleet_code = "K7QM-2XRA"   # make your own: 8 letters and digits
+```
+
+The PC that shares keeps pairing open with that code; a controlled PC that has no PC yet pairs
+with it as soon as it sees it. Pairing uses the same SPAKE2 exchange as typing a code by hand,
+so the code never crosses the network, and a wrong attempt closes pairing for a few seconds, so
+it can't be guessed quickly. Pairing with the fleet code works even with
+`allow_new_pairings = false`, so a fleet can be locked to its own PCs.
+
 ## winget
 
 1. **Accept the Contributor License Agreement.** On
