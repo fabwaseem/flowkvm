@@ -54,6 +54,53 @@ fn tune(sock: &TcpStream) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Mark a connection as background traffic (DSCP CS1): Wi-Fi and routers send keyboard and
+/// mouse traffic first when both are queued. For the pictures-and-files connection.
+pub fn mark_bulk(sock: &TcpStream) {
+    let s = socket2::SockRef::from(sock);
+    match sock.local_addr() {
+        Ok(std::net::SocketAddr::V4(_)) => {
+            let _ = s.set_tos_v4(0x20);
+        }
+        Ok(std::net::SocketAddr::V6(_)) => {
+            #[cfg(not(windows))]
+            let _ = s.set_tclass_v6(0x20);
+        }
+        Err(_) => {}
+    }
+}
+
+/// For a connection whose purpose is only known later (the host learns it in the
+/// handshake): a function that marks it as background traffic. It must be called while the
+/// connection is still open.
+pub fn bulk_marker(sock: &TcpStream) -> impl FnOnce() + Send + 'static {
+    #[cfg(windows)]
+    let raw = {
+        use std::os::windows::io::AsRawSocket;
+        sock.as_raw_socket()
+    };
+    #[cfg(unix)]
+    let raw = {
+        use std::os::fd::AsRawFd;
+        sock.as_raw_fd()
+    };
+    let v6 = matches!(sock.local_addr(), Ok(std::net::SocketAddr::V6(_)));
+    move || {
+        // SAFETY: the caller keeps the connection open while this runs (see above).
+        #[cfg(windows)]
+        let b = unsafe { std::os::windows::io::BorrowedSocket::borrow_raw(raw) };
+        #[cfg(unix)]
+        let b = unsafe { std::os::fd::BorrowedFd::borrow_raw(raw) };
+        let s = socket2::SockRef::from(&b);
+        if v6 {
+            #[cfg(not(windows))]
+            let _ = s.set_tclass_v6(0x20);
+        } else {
+            let _ = s.set_tos_v4(0x20);
+        }
+    }
+}
+
 /// TCP + TLS 1.3 client transport.
 #[derive(Clone)]
 pub struct TcpTlsTransport {

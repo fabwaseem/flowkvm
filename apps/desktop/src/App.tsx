@@ -13,7 +13,8 @@ import { AddPcProvider } from "@/components/AddPc";
 import { ConnectFlowProvider, useConnect } from "@/components/ConnectFlow";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { UpdatesProvider, useUpdates } from "@/components/Updates";
-import { Button, Dot, Ico, InfoBar, ProgressRing, type Icon } from "@/components/ui/fluent";
+import { Button, Dialog, Dot, Ico, InfoBar, ProgressRing, type Icon } from "@/components/ui/fluent";
+import { listen } from "@tauri-apps/api/event";
 import { api, errorText, type StatusSnapshot } from "@/lib/api";
 import { headline } from "@/lib/describe";
 import { useEngine, useEngineEvent, type Push, type Toast } from "@/lib/hooks";
@@ -53,6 +54,7 @@ export default function App() {
       <ConnectFlowProvider status={status} refresh={refresh} onArrange={() => setView("layout")}>
         <AddPcProvider status={status}>
           <ErrorToasts push={push} />
+          <PhoneRequests />
           <div className="flex h-full">
             <Sidebar view={view} setView={setView} status={status} refresh={refresh} push={push} />
             <main className="relative min-w-0 flex-1 overflow-hidden rounded-tl-[var(--radius-overlay)] border-t border-l border-layer-stroke bg-layer">
@@ -267,6 +269,42 @@ function UpdatePill({ onOpen }: { onOpen: () => void }) {
 /* ───────────────────────────── Notifications ───────────────────────────── */
 
 /** Engine errors as toasts, except while the connect dialog shows them itself. */
+/** A phone asks to control this PC: Accept / Decline, like connecting two PCs. */
+function PhoneRequests() {
+  const [req, setReq] = useState<{ id: string; name: string } | null>(null);
+  useEffect(() => {
+    const a = listen<{ id: string; name: string }>("phone-request", (e) => setReq(e.payload));
+    const b = listen<{ id: string }>("phone-request-done", (e) => setReq((r) => (r && r.id === e.payload.id ? null : r)));
+    return () => {
+      a.then((f) => f());
+      b.then((f) => f());
+    };
+  }, []);
+  const answer = (accept: boolean) => {
+    if (req) api.phoneDecide(req.id, accept).catch(() => {});
+    setReq(null);
+  };
+  return (
+    <Dialog
+      open={!!req}
+      onOpenChange={(o) => !o && answer(false)}
+      title={t("Allow this phone to control this PC?")}
+      footer={
+        <>
+          <Button variant="accent" onClick={() => answer(true)}>
+            {t("Accept")}
+          </Button>
+          <Button onClick={() => answer(false)}>{t("Decline")}</Button>
+        </>
+      }
+    >
+      <p className="text-body">
+        <b>{req?.name}</b> {t("wants to use this PC as a touchpad and keyboard. Accept only if it's your phone.")}
+      </p>
+    </Dialog>
+  );
+}
+
 function ErrorToasts({ push }: { push: Push }) {
   const { busy } = useConnect();
   const busyRef = useRef(busy);

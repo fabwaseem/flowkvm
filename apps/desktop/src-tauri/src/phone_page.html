@@ -166,44 +166,50 @@
     <input id="kb" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
     <div id="login" hidden>
       <h2 style="margin: 0">FlowKVM remote</h2>
-      <p>Enter the PIN shown on the PC under Settings → Phone remote.</p>
-      <input id="pin" inputmode="numeric" maxlength="6" />
+      <p id="msg">Give this phone a name, then accept it on the PC.</p>
+      <input id="pname" maxlength="40" placeholder="Phone" />
       <button id="go">Connect</button>
       <p id="err"></p>
     </div>
     <script>
       const $ = (id) => document.getElementById(id);
       let ws = null;
-      let pin = localStorage.getItem("flowkvm-pin") || "";
+      // This phone's id: made once, remembered by the PC once accepted there.
+      let id = localStorage.getItem("flowkvm-id");
+      if (!id || !/^[0-9a-f]{32}$/.test(id)) {
+        const b = new Uint8Array(16);
+        crypto.getRandomValues(b);
+        id = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+        localStorage.setItem("flowkvm-id", id);
+      }
+      let pname = localStorage.getItem("flowkvm-name") || (/iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android phone" : "Phone");
+      let asked = localStorage.getItem("flowkvm-asked") === "1";
       const send = (m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 
+      const showLogin = (msg, err) => {
+        $("msg").textContent = msg;
+        $("err").textContent = err || "";
+        $("pname").value = pname;
+        $("login").hidden = false;
+      };
+
       async function connect() {
-        if (!pin) {
-          $("login").hidden = false;
-          return;
-        }
-        $("err").textContent = "Connecting…";
+        if (!asked) return showLogin("Give this phone a name, then accept it on the PC.");
+        $("login").hidden = false;
+        $("msg").textContent = "Waiting for you to accept this phone on the PC…";
+        $("err").textContent = "";
         let r;
         try {
-          r = await fetch(`/check?pin=${encodeURIComponent(pin)}`, { cache: "no-store" });
+          r = await fetch(`/pair?id=${id}&name=${encodeURIComponent(pname)}`, { cache: "no-store" });
         } catch {
-          $("err").textContent = "Can't reach the PC. Is FlowKVM still running, with Phone remote on?";
-          $("login").hidden = false;
+          showLogin("Can't reach the PC.", "Is FlowKVM running with Phone remote on, and the phone on the same Wi-Fi? Trying again…");
           setTimeout(connect, 3000);
           return;
         }
-        if (r.status === 401 || r.status === 429) {
-          localStorage.removeItem("flowkvm-pin");
-          pin = "";
-          $("err").textContent =
-            r.status === 401
-              ? "That PIN isn't right. Check it under Settings → Phone remote on the PC."
-              : "Too many wrong PINs. Wait five minutes and try again.";
-          $("login").hidden = false;
-          return;
-        }
-        $("err").textContent = "";
-        ws = new WebSocket(`ws://${location.host}/ws?pin=${encodeURIComponent(pin)}`);
+        if (r.status === 403) return showLogin("The PC declined this phone.", "Try again in a minute.");
+        if (r.status === 408) return showLogin("Nobody answered on the PC.", "Tap Connect to ask again.");
+        if (r.status !== 204) return showLogin("Something went wrong.", `The PC answered ${r.status}.`);
+        ws = new WebSocket(`ws://${location.host}/ws?id=${id}`);
         let opened = false;
         ws.onopen = () => {
           opened = true;
@@ -232,15 +238,19 @@
           $("hdr").classList.add("off");
           $("state").textContent = "Disconnected";
           if (!opened) {
-            $("err").textContent = "The connection was refused. Trying again…";
-            $("login").hidden = false;
+            // Not allowed any more (removed on the PC): ask again.
+            asked = false;
+            localStorage.removeItem("flowkvm-asked");
+            return showLogin("This phone isn't allowed on the PC any more.", "Connect to ask again.");
           }
-          setTimeout(connect, opened ? 1500 : 3000);
+          setTimeout(connect, 1500);
         };
       }
       $("go").onclick = () => {
-        pin = $("pin").value.trim();
-        localStorage.setItem("flowkvm-pin", pin);
+        pname = $("pname").value.trim() || pname;
+        localStorage.setItem("flowkvm-name", pname);
+        asked = true;
+        localStorage.setItem("flowkvm-asked", "1");
         connect();
       };
 

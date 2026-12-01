@@ -471,6 +471,10 @@ pub struct FakePlatform {
     pub virtual_ok: std::sync::atomic::AtomicBool,
     /// Files put on the clipboard to be fetched on paste.
     pub virtual_files: parking_lot::Mutex<Option<VirtualClip>>,
+    /// The router given to `start_hooks` (tests drive it as if keys were pressed here).
+    pub hooked: Arc<parking_lot::Mutex<Option<crate::router::Router<PlatformRouterIo>>>>,
+    /// Everything injected through `input_sink`.
+    pub injected: Arc<parking_lot::Mutex<Vec<flowkvm_protocol::InputEvent>>>,
 }
 
 /// Files on the fake clipboard that are read when "pasted".
@@ -487,20 +491,28 @@ impl FakePlatform {
             rich: parking_lot::Mutex::new(None),
             virtual_ok: std::sync::atomic::AtomicBool::new(false),
             virtual_files: parking_lot::Mutex::new(None),
+            hooked: Default::default(),
+            injected: Default::default(),
         }
     }
 }
 
-struct NullSink;
-impl InputSink for NullSink {
+struct RecordingSink(Arc<parking_lot::Mutex<Vec<flowkvm_protocol::InputEvent>>>);
+impl InputSink for RecordingSink {
     fn inject(&mut self, ev: &[flowkvm_protocol::InputEvent]) -> usize {
+        self.0.lock().extend_from_slice(ev);
         ev.len()
     }
 }
 
-struct NullRouterSink;
-impl RouterSink for NullRouterSink {
-    fn send(&self, _cmd: RouterCommand) {}
+/// Commands for the fake hooks go straight to the router they hold.
+struct FakeRouterSink(Arc<parking_lot::Mutex<Option<crate::router::Router<PlatformRouterIo>>>>);
+impl RouterSink for FakeRouterSink {
+    fn send(&self, cmd: RouterCommand) {
+        if let Some(r) = self.0.lock().as_mut() {
+            r.handle(cmd);
+        }
+    }
 }
 
 impl Platform for FakePlatform {
@@ -561,13 +573,16 @@ impl Platform for FakePlatform {
     }
     fn start_hooks(
         &self,
-        _router: crate::router::Router<PlatformRouterIo>,
+        router: crate::router::Router<PlatformRouterIo>,
     ) -> Result<Arc<dyn RouterSink>, String> {
-        Ok(Arc::new(NullRouterSink))
+        *self.hooked.lock() = Some(router);
+        Ok(Arc::new(FakeRouterSink(self.hooked.clone())))
     }
-    fn stop_hooks(&self) {}
+    fn stop_hooks(&self) {
+        *self.hooked.lock() = None;
+    }
     fn input_sink(&self) -> Box<dyn InputSink> {
-        Box::new(NullSink)
+        Box::new(RecordingSink(self.injected.clone()))
     }
     fn start_system_events(&self, _cb: SysEventCallback) -> Result<(), String> {
         Ok(())

@@ -207,6 +207,7 @@ fn hook_thread_main<F>(
 
     let mut ticks: u32 = 0;
     let mut last_reinstall = Instant::now();
+    let catcher = ScrollCatcher::create();
     let mut msg = MSG::default();
     loop {
         // SAFETY: standard message loop.
@@ -215,9 +216,17 @@ fn hook_thread_main<F>(
             break;
         }
         match msg.message {
-            WM_FLOWKVM_WAKE => with_handler(|h| h.on_wake()),
+            WM_FLOWKVM_WAKE => {
+                with_handler(|h| h.on_wake());
+                if let Some(c) = &catcher {
+                    c.update(with_handler(|h| h.is_remote()));
+                }
+            }
             WM_TIMER => {
                 with_handler(|h| h.on_tick());
+                if let Some(c) = &catcher {
+                    c.update(with_handler(|h| h.is_remote()));
+                }
                 ticks = ticks.wrapping_add(1);
                 if ticks.is_multiple_of(10)
                     && hooks_look_dead(&stats)
@@ -264,6 +273,127 @@ fn hooks_look_dead(stats: &SharedHookStats) -> bool {
     let seen = stats.last_event_tick.load(Relaxed);
     // System saw input more than 2 s after the last event our hooks saw.
     lii.dwTime.wrapping_sub(seen) as i32 > 2000
+}
+
+/// Touchpad scrolling while another PC has the pointer. Windows turns precision touchpad
+/// gestures (two-finger scrolling, pinch) into scroll messages for the window under the
+/// pointer; they never pass through the low-level mouse hook. So while the pointer is
+/// elsewhere, an invisible window sits under the parked cursor, catches those messages and
+/// hands them to the router like wheel turns (and nothing scrolls on this PC).
+struct ScrollCatcher {
+    hwnd: windows::Win32::Foundation::HWND,
+    shown: std::cell::Cell<bool>,
+}
+
+impl ScrollCatcher {
+    const SIZE: i32 = 160;
+
+    fn create() -> Option<Self> {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, RegisterClassW, SetLayeredWindowAttributes, LWA_ALPHA, WNDCLASSW,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        };
+        // SAFETY: plain window creation on this (message-pumping) thread.
+        unsafe {
+            let hinst = GetModuleHandleW(None).ok()?;
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(catcher_proc),
+                hInstance: hinst.into(),
+                lpszClassName: w!("FlowKVMScrollCatcher"),
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                w!("FlowKVMScrollCatcher"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                Self::SIZE,
+                Self::SIZE,
+                None,
+                None,
+                windows::Win32::Foundation::HINSTANCE(hinst.0),
+                None,
+            )
+            .ok()?;
+            // Nearly invisible (fully transparent windows don't receive mouse messages).
+            let _ = SetLayeredWindowAttributes(
+                hwnd,
+                windows::Win32::Foundation::COLORREF(0),
+                1,
+                LWA_ALPHA,
+            );
+            Some(Self {
+                hwnd,
+                shown: std::cell::Cell::new(false),
+            })
+        }
+    }
+
+    /// Show it under the cursor while the pointer is on another PC; hide it otherwise.
+    fn update(&self, remote: bool) {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetCursorPos, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+            SW_HIDE,
+        };
+        // SAFETY: our own window, on its thread.
+        unsafe {
+            if remote {
+                let mut p = POINT::default();
+                if GetCursorPos(&mut p).is_ok() {
+                    let half = Self::SIZE / 2;
+                    let _ = SetWindowPos(
+                        self.hwnd,
+                        HWND_TOPMOST,
+                        p.x - half,
+                        p.y - half,
+                        Self::SIZE,
+                        Self::SIZE,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                    self.shown.set(true);
+                }
+            } else if self.shown.replace(false) {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn catcher_proc(
+    hwnd: windows::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DefWindowProcW, MA_NOACTIVATE, WM_MOUSEACTIVATE,
+    };
+    match msg {
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+            let delta = ((wparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
+            let axis = if msg == WM_MOUSEWHEEL {
+                WheelAxis::Vertical
+            } else {
+                WheelAxis::Horizontal
+            };
+            with_handler(|h| {
+                h.on_mouse(RawMouse::Wheel {
+                    axis,
+                    delta,
+                    x: 0,
+                    y: 0,
+                })
+            });
+            LRESULT(0)
+        }
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
 }
 
 fn with_handler<R: Default>(f: impl FnOnce(&mut dyn HookHandler) -> R) -> R {

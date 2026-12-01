@@ -21,8 +21,6 @@ pub struct Config {
     pub layout: LayoutConfig,
     /// Arrangements remembered per network ("Home desk", "Office").
     pub profiles: ProfilesConfig,
-    /// Commands run when something happens (control moves, a PC connects, …).
-    pub hooks: Vec<HookConfig>,
 }
 
 /// Arrangements remembered per network.
@@ -43,16 +41,6 @@ pub struct Profile {
     pub layout: LayoutConfig,
 }
 
-/// A command run on an event. Events: "switch" (the pointer moved to another PC), "connect",
-/// "disconnect", "lock", "unlock". The command gets FLOWKVM_EVENT, FLOWKVM_PC (the PC
-/// involved) and FLOWKVM_REASON in its environment.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(default)]
-pub struct HookConfig {
-    pub event: String,
-    pub command: String,
-}
-
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -64,7 +52,6 @@ impl Default for Config {
             app: AppConfig::default(),
             layout: LayoutConfig::default(),
             profiles: ProfilesConfig::default(),
-            hooks: Vec::new(),
         }
     }
 }
