@@ -6,6 +6,22 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-01
+
+### Added
+- **New phone remote, the same in the browser and the FlowKVM Remote app:** a full touchpad
+  with tap to click, tap and drag, two-finger tap for right click, three-finger tap for middle
+  click, two-finger scrolling that glides after a flick, pinch to zoom, long press for right
+  click, three- and four-finger swipes (Task View, desktop, switch apps and desktops) and a
+  scroll strip along the right edge. Hold-down Left / Middle / Right buttons (left-handed
+  option), Ctrl / Alt / Shift / Win that stay held for the next key (tap twice to lock),
+  navigation and F-keys, shortcuts and media keys (volume, play/pause, next, previous).
+- **Remote settings:** layout (Standard, Compact, Trackpad only), theme (Auto, Dark, Light),
+  pointer speed and acceleration, scroll speed, natural scrolling, momentum, and switches for
+  each gesture, vibration and keeping the screen on.
+- **The phone's pointer crosses to the other PC at the screen edge**, like a mouse, not only
+  with the PC buttons.
+
 ## [0.8.4] - 2026-12-01
 
 ### Fixed

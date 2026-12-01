@@ -987,14 +987,40 @@ Uptime: {} s
     /// Input from the phone remote: goes to the PC that has the pointer (this one, or the PC
     /// this one controls right now).
     pub fn remote_input(&self, events: &[flowkvm_protocol::InputEvent]) {
-        let remote = self.inner.router_shared.owner.load(Relaxed) != flowkvm_state::LOCAL_OWNER;
-        if remote {
-            if let Some(Service::Host { ctx, .. }) = &*self.inner.service.lock() {
-                for e in events {
-                    ctx.router.send(RouterCommand::Synthetic(*e));
+        use flowkvm_protocol::InputEvent;
+        // Pointer moves always go through the router (like this PC's own mouse), so they
+        // cross to another PC at a screen edge; everything else follows the pointer.
+        // (The router, and whether the pointer is on another PC right now.)
+        let router: Option<(Arc<dyn crate::platform::RouterSink>, bool)> =
+            match &*self.inner.service.lock() {
+                Some(Service::Host { ctx, .. }) => Some((
+                    ctx.router.clone(),
+                    self.inner.router_shared.owner.load(Relaxed) != flowkvm_state::LOCAL_OWNER,
+                )),
+                // A controlled PC with two-way control has a router of its own.
+                Some(Service::Client { ctx, .. }) => ctx.capture.lock().as_ref().map(|c| {
+                    (
+                        c.sink.clone(),
+                        c.state.owner.load(Relaxed) != flowkvm_state::LOCAL_OWNER,
+                    )
+                }),
+                None => None,
+            };
+        if let Some((router, remote)) = router {
+            let mut local = Vec::new();
+            for e in events {
+                if matches!(e, InputEvent::Move(_)) || remote {
+                    router.send(RouterCommand::Synthetic(*e));
+                } else {
+                    local.push(*e);
                 }
-                return;
             }
+            if !local.is_empty() {
+                let mut sink = self.inner.local_sink.lock();
+                sink.get_or_insert_with(|| self.inner.platform.input_sink())
+                    .inject(&local);
+            }
+            return;
         }
         let mut sink = self.inner.local_sink.lock();
         sink.get_or_insert_with(|| self.inner.platform.input_sink())

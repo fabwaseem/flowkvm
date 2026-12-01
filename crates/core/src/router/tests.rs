@@ -672,3 +672,31 @@ fn yield_hands_the_pointer_back_without_moving_it() {
     f.r.handle(RouterCommand::Yield);
     assert!(f.drain().is_empty());
 }
+
+#[test]
+fn phone_moves_walk_the_pointer_and_cross_at_the_edge() {
+    // The phone remote sends relative moves; on this PC they move the cursor like a mouse,
+    // and pushing past a linked edge goes to the other PC.
+    let mut f = fixture(64);
+    f.mv(2400, 600); // the real cursor is here
+    let synth = |f: &mut Fixture, dx| {
+        f.r.handle(RouterCommand::Synthetic(InputEvent::Move(MouseMove {
+            mode: MoveMode::Relative,
+            x: dx,
+            y: 0,
+        })))
+    };
+    synth(&mut f, 100);
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+    assert_eq!(f.io.cursor.get(), (2500, 600), "moved on this PC");
+    synth(&mut f, 200); // past the right edge (2559)
+    assert_eq!(f.r.owner(), 1, "crossed to the other PC");
+    f.drain();
+    synth(&mut f, 50);
+    assert!(
+        f.drain()
+            .iter()
+            .any(|m| matches!(m, OutMsg::Input(InputEvent::Move(_)))),
+        "further moves go to the other PC"
+    );
+}
