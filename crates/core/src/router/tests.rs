@@ -64,6 +64,9 @@ fn opts() -> RouterOptions {
         hotkey: Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap(),
         jump_modifiers: Some(crate::hotkey::parse_modifiers("Ctrl+Alt").unwrap()),
         stay_hotkey: Some(Hotkey::parse("Ctrl+Alt+Shift+S").unwrap()),
+        find_pointer: true,
+        hot_corners: Default::default(),
+        edge_hint: false,
     }
 }
 
@@ -699,4 +702,136 @@ fn phone_moves_walk_the_pointer_and_cross_at_the_edge() {
             .any(|m| matches!(m, OutMsg::Input(InputEvent::Move(_)))),
         "further moves go to the other PC"
     );
+}
+
+#[test]
+fn tapping_ctrl_alone_or_shaking_finds_the_pointer() {
+    use flowkvm_protocol::keys::hid;
+    let mut f = fixture(64);
+    f.mv(1000, 500);
+    // A Ctrl tap on its own.
+    f.r.on_key(hid::LEFT_CTRL, false);
+    f.advance(100);
+    f.r.on_key(hid::LEFT_CTRL, true);
+    assert_eq!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::FindPointer {
+            on: LOCAL_OWNER,
+            at: (1000, 500)
+        }
+    );
+    f.advance(2000);
+    // Ctrl+C, a slow Ctrl and Ctrl + wheel are not taps.
+    let c = hid::letter(b'C').unwrap();
+    press(&mut f, &[hid::LEFT_CTRL, c]);
+    f.r.on_key(hid::LEFT_CTRL, false);
+    f.advance(900);
+    f.r.on_key(hid::LEFT_CTRL, true);
+    f.r.on_key(hid::LEFT_CTRL, false);
+    f.r.on_mouse(RawMouse::Wheel {
+        axis: flowkvm_protocol::WheelAxis::Vertical,
+        delta: 120,
+        x: 0,
+        y: 0,
+    });
+    f.r.on_key(hid::LEFT_CTRL, true);
+    assert!(f.events.try_recv().is_err());
+    // Shaking: quick left-right turns.
+    let mut x = 1000;
+    for i in 0..6 {
+        let dir = if i % 2 == 0 { 1 } else { -1 };
+        for _ in 0..3 {
+            x += dir * 25;
+            f.mv(x, 500);
+            f.advance(20);
+        }
+    }
+    assert!(matches!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::FindPointer {
+            on: LOCAL_OWNER,
+            ..
+        }
+    ));
+    // Slow back and forth isn't a shake.
+    f.advance(2000);
+    for i in 0..6 {
+        let dir = if i % 2 == 0 { 1 } else { -1 };
+        for _ in 0..3 {
+            x += dir * 25;
+            f.mv(x, 500);
+            f.advance(150);
+        }
+    }
+    assert!(f.events.try_recv().is_err());
+}
+
+#[test]
+fn pushing_into_a_hot_corner_runs_its_action() {
+    let mut f = fixture(64);
+    let mut o = opts();
+    o.hot_corners = [
+        CornerAction::NextPc,
+        CornerAction::None,
+        CornerAction::Stay,
+        CornerAction::None,
+    ];
+    f.r.handle(RouterCommand::SetOptions(o));
+    // Top left of the left screen (the main screen's top left corner has a screen next to it).
+    f.mv(-1800, 100);
+    f.mv(-1920, 0);
+    assert_eq!(f.r.owner(), LOCAL_OWNER, "reaching it isn't enough");
+    f.mv(-1970, -50); // pushing on
+    f.mv(-2020, -100);
+    assert_eq!(f.r.owner(), 1, "next PC");
+    f.r.force_local(SwitchReason::Emergency);
+    f.advance(1000);
+    // Bottom left: Stay, once per push.
+    f.mv(-1800, 1000);
+    f.mv(-1920, 1079);
+    f.mv(-1980, 1120);
+    assert!(f.r.shared.stay.load(Relaxed));
+    f.mv(-2040, 1160);
+    assert!(
+        f.r.shared.stay.load(Relaxed),
+        "not toggled back by the same push"
+    );
+    // A corner with no action does nothing.
+    f.mv(100, 100);
+    f.mv(2559, 0);
+    f.mv(2600, -50);
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+}
+
+#[test]
+fn near_an_edge_to_another_pc_its_name_shows() {
+    let mut f = fixture(64);
+    let mut o = opts();
+    o.edge_hint = true;
+    f.r.handle(RouterCommand::SetOptions(o));
+    f.mv(1200, 600);
+    assert!(f.events.try_recv().is_err(), "nothing in the middle");
+    f.mv(2530, 600);
+    assert_eq!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::EdgeHint(Some(EdgeHint {
+            to: 1,
+            side: Side::Right,
+            at: (2559, 600)
+        }))
+    );
+    f.mv(2531, 610);
+    assert!(f.events.try_recv().is_err(), "a small step doesn't move it");
+    f.mv(2531, 700);
+    assert!(matches!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::EdgeHint(Some(EdgeHint {
+            at: (2559, 700),
+            ..
+        }))
+    ));
+    // The left screen's left edge leads nowhere.
+    f.mv(-1900, 500);
+    assert_eq!(f.events.try_recv().unwrap(), RouterEvent::EdgeHint(None));
+    assert!(f.events.try_recv().is_err());
 }

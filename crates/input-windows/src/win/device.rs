@@ -265,6 +265,59 @@ pub fn foreground_is_fullscreen() -> bool {
     }
 }
 
+/// Sleep (1), restart (2) or shut down (3) this PC.
+pub fn power_action(action: u8) -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let run = |args: &[&str]| {
+        std::process::Command::new("shutdown")
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    match action {
+        // SAFETY: no pointers; sleep (not hibernate), wake events allowed.
+        1 => {
+            unsafe { windows::Win32::System::Power::SetSuspendState(false, false, false) }.as_bool()
+        }
+        2 => run(&["/r", "/t", "0"]),
+        3 => run(&["/s", "/t", "0"]),
+        _ => false,
+    }
+}
+
+/// The program of the window in front, without folder or ".exe" ("photoshop").
+pub fn foreground_app() -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    // SAFETY: plain queries with valid out pointers; the process handle is closed.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(h);
+        ok.ok()?;
+        let path = String::from_utf16_lossy(&buf[..n as usize]);
+        crate::app_name(&path)
+    }
+}
+
 fn is_desktop_class(hwnd: HWND) -> bool {
     let mut buf = [0u16; 64];
     // SAFETY: valid buffer.
@@ -280,6 +333,7 @@ mod tests {
         let _ = super::power_status();
         let _ = super::wifi_signal();
         let _ = super::foreground_is_fullscreen();
+        let _ = super::foreground_app();
         // Every PC that runs the tests has at least one adapter that is up.
         let _ = super::mac_addresses();
     }

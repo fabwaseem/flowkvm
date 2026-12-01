@@ -453,6 +453,21 @@ impl HostCtx {
         }
     }
 
+    /// Ask one connected PC to show where its pointer is.
+    pub fn tell(&self, id: [u8; 16], c: Control) {
+        if let Some((_, tx)) = self.controls.lock().get(&id) {
+            let _ = tx.try_send(c);
+        }
+    }
+
+    /// Tell each connected PC whether the pointer is on it now (`on`: the PC that has it, or
+    /// None for this one).
+    pub fn tell_pointer(&self, on: Option<[u8; 16]>) {
+        for (id, (_, tx)) in self.controls.lock().iter() {
+            let _ = tx.try_send(Control::PointerHere(Some(*id) == on));
+        }
+    }
+
     /// Remember a machine's OS so its screens keep their size while it is offline.
     fn persist_os(&self, id: [u8; 16], os: Option<Os>) {
         let name = os.and_then(os_name).map(str::to_string);
@@ -788,6 +803,12 @@ async fn run_session<R, W>(
                             w.flush().await?;
                         }
                     }
+                    Control::Power(a) => {
+                        if wlive.peer_can(flowkvm_protocol::caps::POWER) {
+                            w.push(&Message::Power(a));
+                            w.flush().await?;
+                        }
+                    }
                     Control::LockScreen => {
                         if wlive.peer_can(flowkvm_protocol::caps::LOCK_SCREEN) {
                             w.push(&Message::LockScreen);
@@ -803,6 +824,18 @@ async fn run_session<R, W>(
                     Control::Setting(name, on) => {
                         if wlive.peer_can(flowkvm_protocol::caps::SETTINGS_SYNC) {
                             w.push(&Message::SettingSync { name, on });
+                            w.flush().await?;
+                        }
+                    }
+                    Control::FindPointer => {
+                        if wlive.peer_can(flowkvm_protocol::caps::FIND_POINTER) {
+                            w.push(&Message::FindPointer);
+                            w.flush().await?;
+                        }
+                    }
+                    Control::PointerHere(here) => {
+                        if wlive.peer_can(flowkvm_protocol::caps::POINTER_HERE) {
+                            w.push(&Message::PointerHere(here));
                             w.flush().await?;
                         }
                     }
@@ -911,6 +944,23 @@ async fn run_session<R, W>(
                 Message::LockScreen => {
                     crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform)
                 }
+                Message::Power(a) => {
+                    // A connected PC asked for all PCs: the other connected PCs too.
+                    if rctx.cfg.read().input.accept_power_actions {
+                        for (id, (_, tx)) in rctx.controls.lock().iter() {
+                            if *id != client_id {
+                                let _ = tx.try_send(Control::Power(a));
+                            }
+                        }
+                    }
+                    crate::sync::power_for_peer(
+                        &rctx.hub,
+                        &rctx.cfg,
+                        &rctx.platform,
+                        a,
+                        &client_name,
+                    )
+                }
                 Message::PeerInfo(info) => {
                     let two_way = info.caps & flowkvm_protocol::caps::TWO_WAY != 0;
                     swap.store(should_swap_ctrl_cmd(&swap_mode, Some(info.os)), Relaxed);
@@ -927,6 +977,10 @@ async fn run_session<R, W>(
                                 let _ = rctl.try_send(Control::Setting(name.to_string(), on));
                             }
                         }
+                    }
+                    if info.caps & flowkvm_protocol::caps::POINTER_HERE != 0 {
+                        let here = *rctx.hub.pointer_on.read() == Some(client_id);
+                        let _ = rctl.try_send(Control::PointerHere(here));
                     }
                     rctx.hub.set_peer_info(sid, info);
                     let changed = match rctx.machines.lock().entry_mut(idx) {
@@ -1072,7 +1126,10 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
             | flowkvm_protocol::caps::LOCK_SCREEN
             | flowkvm_protocol::caps::RICH_TEXT
             | flowkvm_protocol::caps::KEEP_AWAKE
-            | flowkvm_protocol::caps::SETTINGS_SYNC,
+            | flowkvm_protocol::caps::SETTINGS_SYNC
+            | flowkvm_protocol::caps::POINTER_HERE
+            | flowkvm_protocol::caps::FIND_POINTER
+            | flowkvm_protocol::caps::POWER,
         detail,
     }
 }

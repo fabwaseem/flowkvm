@@ -122,6 +122,11 @@ impl Modifiers {
             && self.any(hid::LEFT_META, hid::RIGHT_META) == hk.win
     }
 
+    /// Any modifier key is held.
+    pub fn any_held(&self) -> bool {
+        self.down != 0
+    }
+
     /// A modifier is held (left or right).
     pub fn held(&self, m: ModKey) -> bool {
         match m {

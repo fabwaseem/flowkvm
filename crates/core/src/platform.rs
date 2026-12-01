@@ -70,6 +70,14 @@ pub trait Platform: Send + Sync {
     fn foreground_is_fullscreen(&self) -> bool {
         false
     }
+    /// Sleep, restart or shut down this PC.
+    fn power(&self, _action: flowkvm_protocol::PowerAction) -> bool {
+        false
+    }
+    /// The app in front on this PC, as [`flowkvm_input_windows::app_name`] names it.
+    fn foreground_app(&self) -> Option<String> {
+        None
+    }
     /// Battery, Wi-Fi signal and network adapters of this PC (shown on the other PCs).
     fn device_status(&self) -> flowkvm_protocol::DeviceStatus {
         flowkvm_protocol::DeviceStatus::default()
@@ -348,6 +356,12 @@ mod native {
         }
         fn foreground_is_fullscreen(&self) -> bool {
             w::foreground_is_fullscreen()
+        }
+        fn foreground_app(&self) -> Option<String> {
+            w::foreground_app()
+        }
+        fn power(&self, action: flowkvm_protocol::PowerAction) -> bool {
+            w::power_action(action as u8)
         }
         fn device_status(&self) -> flowkvm_protocol::DeviceStatus {
             let p = w::power_status();

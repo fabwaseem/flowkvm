@@ -185,10 +185,58 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
               <Toggle checked={cfg.input.stay_in_fullscreen} onChange={(v) => update((c) => (c.input.stay_in_fullscreen = v))} label="Stay during full-screen apps" />
             </SubRow>
           )}
+          <SubRow title="While one of these apps is in front" description={os === "linux" ? "App names, separated by commas (X11 only)" : "App names, separated by commas, for example photoshop, blender"}>
+            <CommitText
+              value={cfg.input.stay_apps.join(", ")}
+              className="w-[260px]"
+              placeholder="None"
+              onCommit={(v) =>
+                update(
+                  (c) =>
+                    (c.input.stay_apps = v
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean)),
+                )
+              }
+            />
+          </SubRow>
         </Expander>
         <SettingsCard icon={EyeIcon} title="Highlight the pointer" description="A brief ring shows where the pointer is when it arrives on this PC from another one" keywords="find cursor ring">
           <Toggle checked={cfg.input.highlight_pointer} onChange={(v) => update((c) => (c.input.highlight_pointer = v))} label="Highlight the pointer" />
         </SettingsCard>
+        <SettingsCard icon={EyeIcon} title="Show where the pointer will go" description="Near a screen edge that leads to another PC, a small label shows that PC's name" keywords="edge label name preview arrive cross">
+          <Toggle checked={cfg.input.edge_hint} onChange={(v) => update((c) => (c.input.edge_hint = v))} label="Show where the pointer will go" />
+        </SettingsCard>
+        <SettingsCard icon={EyeIcon} title="Find my pointer" description="Tap Ctrl on its own or shake the mouse: a ring shows where the pointer is, on whichever PC has it" keywords="find locate cursor shake ctrl sonar">
+          <Toggle checked={cfg.input.find_pointer} onChange={(v) => update((c) => (c.input.find_pointer = v))} label="Find my pointer" />
+        </SettingsCard>
+        <SettingsCard icon={EyeIcon} title="Dim the other screens" description="This PC's screens dim a little while the pointer is on another PC, so you always see where you are" keywords="dim darken inactive screen focus">
+          <Toggle checked={cfg.input.dim_other_screens} onChange={(v) => update((c) => (c.input.dim_other_screens = v))} label="Dim the other screens" />
+        </SettingsCard>
+        <Expander icon={Cursor01Icon} title="Hot corners" description="Push the pointer into a corner of a screen to go to the next PC, stay on this PC or lock" keywords="corner screen edge action lock next">
+          {(
+            [
+              ["top_left", "Top left"],
+              ["top_right", "Top right"],
+              ["bottom_left", "Bottom left"],
+              ["bottom_right", "Bottom right"],
+            ] as const
+          ).map(([key, title]) => (
+            <SubRow key={key} title={title} description="Works on whichever PC has the pointer">
+              <Select
+                value={cfg.input.hot_corners[key]}
+                onChange={(v) => update((c) => (c.input.hot_corners[key] = v))}
+                options={[
+                  { value: "", label: "Nothing" },
+                  { value: "next_pc", label: "Next PC" },
+                  { value: "stay", label: "Stay on this PC on / off" },
+                  { value: "lock", label: "Lock (with Lock together, all PCs)" },
+                ]}
+              />
+            </SubRow>
+          ))}
+        </Expander>
         <SettingsCard icon={KeyboardIcon} title="Release shortcut" description="Brings the pointer back to this PC and releases every key, from anywhere" keywords="emergency stuck keys hotkey">
           <CommitText value={cfg.input.emergency_hotkey} className="w-[200px] font-mono" onCommit={(v) => update((c) => (c.input.emergency_hotkey = v))} />
         </SettingsCard>
@@ -233,6 +281,9 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
           keywords="sleep screen display power awake wake"
         >
           <Toggle disabled={controlled} checked={cfg.input.keep_awake_together} onChange={(v) => update((c) => (c.input.keep_awake_together = v))} label="Keep awake together" />
+        </SettingsCard>
+        <SettingsCard icon={LockIcon} title="Sleep and shut down with the other PCs" description="Other PCs may put this one to sleep, restart or shut it down (All PCs in the tray and on Devices)" keywords="power sleep restart shutdown shut down all">
+          <Toggle checked={cfg.input.accept_power_actions} onChange={(v) => update((c) => (c.input.accept_power_actions = v))} label="Sleep and shut down with the other PCs" />
         </SettingsCard>
         <SettingsCard icon={LockIcon} both title="Lock together" description={`Locking one PC locks the connected PCs too.${bothNote}`} keywords="lock screen security">
           <Toggle disabled={controlled} checked={cfg.input.lock_together} onChange={(v) => update((c) => (c.input.lock_together = v))} label="Lock together" />

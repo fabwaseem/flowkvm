@@ -1345,23 +1345,39 @@
           }),
       );
 
-      // Typing: the phone's keyboard types on the PC. Characters go as text; Backspace and
-      // Enter are recognised whichever way the keyboard reports them.
+      // Typing: the phone's keyboard types on the PC as you type. Phone keyboards (Gboard,
+      // Samsung…) "compose" a whole word and only finish it when you close the keyboard or
+      // press space, so instead of waiting for that, every change to the hidden field is
+      // compared with what the PC already has: removed characters become Backspace, new ones
+      // are typed. Autocorrect works the same way (the old word is erased, the new one typed).
       const kb = $("kb");
-      const SENTINEL = "  ";
+      const SENTINEL = "  "; // something to delete, so Backspace on an empty field still reaches the PC
+      let shown = SENTINEL; // what the PC has, as far as this field is concerned
+      let composing = false;
       const resetKb = () => {
         kb.value = SENTINEL;
+        shown = SENTINEL;
         try {
           kb.setSelectionRange(SENTINEL.length, SENTINEL.length);
         } catch {}
       };
-      let composing = false;
       const typeText = (txt) => {
         if (!txt) return;
         const h = held();
         if (h.length && txt.length === 1) return shortcut(txt.toLowerCase());
         send({ t: "k", c: txt });
       };
+      function syncTyped() {
+        const now = kb.value;
+        let p = 0;
+        while (p < shown.length && p < now.length && shown[p] === now[p]) p++;
+        for (let i = 0; i < shown.length - p; i++) send({ t: "s", k: "Backspace" });
+        typeText(now.slice(p));
+        shown = now;
+        // Start again from a short field once the keyboard has finished the word (resetting
+        // in the middle of a word confuses the keyboard).
+        if (!composing && (now.length < SENTINEL.length || now.length > 40 || /\s$/.test(now))) resetKb();
+      }
       const openKeyboard = () => {
         resetKb();
         kb.focus();
@@ -1369,29 +1385,22 @@
       $("d-type").onclick = openKeyboard;
       $("fkb").onclick = openKeyboard;
       kb.addEventListener("focus", () => $("d-type").classList.add("on"));
-      kb.addEventListener("blur", () => $("d-type").classList.remove("on"));
-      kb.addEventListener("compositionstart", () => (composing = true));
-      kb.addEventListener("compositionend", (e) => {
+      kb.addEventListener("blur", () => {
+        $("d-type").classList.remove("on");
         composing = false;
-        typeText(e.data);
-        resetKb();
+      });
+      kb.addEventListener("compositionstart", () => (composing = true));
+      kb.addEventListener("compositionend", () => {
+        composing = false;
+        syncTyped();
       });
       kb.addEventListener("beforeinput", (e) => {
-        if (composing) return;
-        if (e.inputType === "deleteContentBackward") {
-          e.preventDefault();
-          pressKey("Backspace");
-        } else if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") {
+        if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") {
           e.preventDefault();
           pressKey("Enter");
         }
       });
-      kb.addEventListener("input", (e) => {
-        if (composing) return;
-        if (e.inputType === "insertText" || e.inputType === "insertReplacementText") typeText(e.data);
-        else if (kb.value.length < SENTINEL.length) pressKey("Backspace");
-        resetKb();
-      });
+      kb.addEventListener("input", syncTyped);
       kb.addEventListener("keydown", (e) => {
         if (["Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
           e.preventDefault();
@@ -1531,6 +1540,8 @@
         "touchstart",
         (e) => {
           e.preventDefault();
+          // Touching the touchpad puts the phone's keyboard away.
+          if (document.activeElement === kb) kb.blur();
           cancelAnimationFrame(glide);
           const now = performance.now();
           const c = centre(e.touches);

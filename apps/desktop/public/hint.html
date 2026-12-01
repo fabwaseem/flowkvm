@@ -1,0 +1,68 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>FlowKVM edge</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+        font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: var(--justify, center);
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 100%;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: #cfff1a;
+        color: #151b00;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+        opacity: 0;
+        transform: scale(0.92);
+        transition:
+          opacity 140ms ease-out,
+          transform 140ms ease-out;
+      }
+      .pill.show {
+        opacity: 0.94;
+        transform: none;
+      }
+      .name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    </style>
+  </head>
+  <body>
+    <span id="pill" class="pill"><span id="a1"></span><span id="name" class="name"></span><span id="a2"></span></span>
+    <script>
+      // Called by hint.rs: show "→ Laptop" pointing at the edge (side), or hide.
+      window.hint = (name, side) => {
+        const pill = document.getElementById("pill");
+        if (!name) return pill.classList.remove("show");
+        const arrow = { left: "←", right: "→", top: "↑", bottom: "↓" }[side] || "→";
+        const before = side === "left" || side === "top";
+        document.getElementById("a1").textContent = before ? arrow : "";
+        document.getElementById("a2").textContent = before ? "" : arrow;
+        document.getElementById("name").textContent = name;
+        document.body.style.setProperty("--justify", side === "left" ? "flex-start" : side === "right" ? "flex-end" : "center");
+        pill.classList.add("show");
+      };
+    </script>
+  </body>
+</html>

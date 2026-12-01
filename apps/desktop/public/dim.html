@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>FlowKVM dim</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        pointer-events: none;
+        background: transparent;
+      }
+      #veil {
+        position: fixed;
+        inset: 0;
+        background: #000;
+        opacity: 0;
+        transition: opacity 220ms ease-out;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="veil"></div>
+    <script>
+      // Called by dim.rs: fade the screen to `level` (0 = clear).
+      window.setDim = (level) => {
+        document.getElementById("veil").style.opacity = String(level);
+      };
+      // A new window opens to dim straight away: the level comes after # in its address.
+      const first = parseFloat(location.hash.slice(1));
+      if (first > 0) requestAnimationFrame(() => requestAnimationFrame(() => window.setDim(first)));
+    </script>
+  </body>
+</html>
