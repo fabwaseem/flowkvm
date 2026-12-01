@@ -254,6 +254,8 @@ pub struct StatusHub {
     /// On a controlled PC: the PC that shares says the pointer is here (true when it hasn't
     /// said otherwise, or isn't connected).
     pub pointer_here: std::sync::atomic::AtomicBool,
+    /// Text copied lately on any PC, newest first.
+    pub clip_history: parking_lot::Mutex<std::collections::VecDeque<ClipEntry>>,
     /// When another PC last asked this one to keep its screen on (that wake-up isn't someone
     /// using this PC, so it isn't passed back).
     pub woken_by_peer: parking_lot::Mutex<Option<Instant>>,
@@ -280,6 +282,7 @@ impl StatusHub {
             locked_by_peer: parking_lot::Mutex::new(None),
             pointer_on: RwLock::new(None),
             pointer_here: std::sync::atomic::AtomicBool::new(true),
+            clip_history: Default::default(),
             woken_by_peer: Default::default(),
         }
     }
@@ -362,5 +365,43 @@ impl StatusHub {
             *s.peer_info.lock() = Some(info);
         }
         self.emit(EngineEvent::Status);
+    }
+}
+
+/// Clipboard history: how many entries are kept, and how much of each.
+pub const CLIP_HISTORY: usize = 25;
+const CLIP_HISTORY_BYTES: usize = 256 * 1024;
+
+/// Text that was on the clipboard of one of the PCs.
+#[derive(Debug, Clone)]
+pub struct ClipEntry {
+    pub text: String,
+    /// The PC it was copied on.
+    pub from: String,
+    pub at: Instant,
+}
+
+impl StatusHub {
+    /// Remember copied text (newest first; copying the same text again moves it to the top).
+    pub fn remember_clip(&self, text: &str, from: &str) {
+        if text.trim().is_empty() || text.len() > CLIP_HISTORY_BYTES {
+            return;
+        }
+        let mut h = self.clip_history.lock();
+        // Text that just arrived from another PC is also "copied here" a moment later, when
+        // it lands on this PC's clipboard: keep where it came from.
+        if h
+            .iter()
+            .any(|e| e.text == text && e.at.elapsed() < std::time::Duration::from_secs(3))
+        {
+            return;
+        }
+        h.retain(|e| e.text != text);
+        h.push_front(ClipEntry {
+            text: text.to_string(),
+            from: from.to_string(),
+            at: Instant::now(),
+        });
+        h.truncate(CLIP_HISTORY);
     }
 }

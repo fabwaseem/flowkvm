@@ -7,6 +7,8 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Clipboard history across PCs** (Home): the last 25 texts copied on any PC, with the PC
+  each came from; click one to copy it again, on every PC.
 - **UAC prompts and the sign-in screen on a Windows PC you control** (Settings, off by
   default): Windows shows these on a separate desktop that ordinary programs can't reach, so the
   pointer seemed stuck there. Turning this on installs a small helper service (one

@@ -466,6 +466,9 @@ export const api = {
   wakePc: (machineId: string) => invoke<void>("wake_pc", { machineId }),
   diagnosticsBundle: () => invoke<string>("diagnostics_bundle"),
   powerAll: (action: PowerAction) => invoke<void>("power_all", { action }),
+  clipboardHistory: () => invoke<ClipEntry[]>("clipboard_history"),
+  copyFromHistory: (index: number) => invoke<boolean>("copy_from_history", { index }),
+  clearClipboardHistory: () => invoke<void>("clear_clipboard_history"),
   secureDesktopStatus: () => invoke<[boolean, boolean]>("secure_desktop_status"),
   setSecureDesktop: (on: boolean) => invoke<[boolean, boolean]>("set_secure_desktop", { on }),
   pickFolder: () => invoke<string | null>("pick_folder"),
@@ -486,3 +489,10 @@ export function errorText(e: unknown): string {
 }
 
 export type PowerAction = "sleep" | "restart" | "shut_down";
+
+export interface ClipEntry {
+  text: string;
+  /** The PC it was copied on. */
+  from: string;
+  secs_ago: number;
+}

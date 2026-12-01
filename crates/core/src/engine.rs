@@ -1012,6 +1012,40 @@ Uptime: {} s
         }
     }
 
+    /// Text copied lately on any PC, newest first: (text, the PC it was copied on, seconds ago).
+    pub fn clipboard_history(&self) -> Vec<(String, String, u64)> {
+        self.inner
+            .hub
+            .clip_history
+            .lock()
+            .iter()
+            .map(|e| (e.text.clone(), e.from.clone(), e.at.elapsed().as_secs()))
+            .collect()
+    }
+
+    /// Put an entry of the clipboard history back on the clipboard (and so on the other PCs).
+    pub fn copy_from_history(&self, i: usize) -> bool {
+        let text = self
+            .inner
+            .hub
+            .clip_history
+            .lock()
+            .get(i)
+            .map(|e| e.text.clone());
+        match text {
+            Some(t) => {
+                self.inner.platform.clipboard_write(t);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Forget the clipboard history.
+    pub fn clear_clipboard_history(&self) {
+        self.inner.hub.clip_history.lock().clear();
+    }
+
     /// The text on this PC's clipboard (it is shared with the other PCs as usual).
     pub fn clipboard_text(&self) -> Option<String> {
         self.inner.platform.clipboard_read(1 << 20)
@@ -2497,6 +2531,7 @@ async fn schedule_clipboard(inner: Arc<Inner>) {
             ClipboardContent::Files(_) => (None, None),
         };
         if let Some(t) = text {
+            i2.hub.remember_clip(&t, &i2.name());
             let svc = i2.service.lock();
             match &*svc {
                 Some(Service::Host { ctx, .. }) => {
