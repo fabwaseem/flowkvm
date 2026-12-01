@@ -141,6 +141,7 @@ fn roundtrip_all_messages() {
     }));
     roundtrip(Message::DeviceStatus(DeviceStatus::default()));
     roundtrip(Message::LockScreen);
+    roundtrip(Message::KeepAwake);
     roundtrip(Message::Arrangement {
         host: vec![MonitorInfo {
             id: "H1".into(),

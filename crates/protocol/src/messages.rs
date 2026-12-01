@@ -273,6 +273,8 @@ pub mod caps {
     /// Both PCs' keyboards and mice drive both: the client also captures and sends input to
     /// the host ([`crate::Message::Arrangement`]).
     pub const TWO_WAY: u32 = 1024;
+    /// Understands [`crate::Message::KeepAwake`].
+    pub const KEEP_AWAKE: u32 = 2048;
 }
 
 /// A game controller in XInput terms (what Xbox controllers report on every OS).
@@ -475,6 +477,8 @@ pub enum Message {
     DeviceStatus(crate::DeviceStatus),
     /// Lock this PC's screen (see [`crate::MessageType::LockScreen`]).
     LockScreen,
+    /// Someone is using the sender (see [`crate::MessageType::KeepAwake`]).
+    KeepAwake,
     Gamepad(GamepadState),
     /// The host's screens, and where each of the client's screens is in the host's arrangement
     /// (x, y, width, height in the host's units, in the client's screen order).
@@ -556,6 +560,7 @@ impl Message {
             Message::SwapRoles => T::SwapRoles,
             Message::DeviceStatus(_) => T::DeviceStatus,
             Message::LockScreen => T::LockScreen,
+            Message::KeepAwake => T::KeepAwake,
             Message::Gamepad(_) => T::Gamepad,
             Message::Arrangement { .. } => T::Arrangement,
             Message::Disconnect(_) => T::Disconnect,
@@ -609,6 +614,7 @@ impl Message {
             | Message::SwapRoles
             | Message::DeviceStatus(_)
             | Message::LockScreen
+            | Message::KeepAwake
             | Message::Gamepad(_)
             | Message::Arrangement { .. }
             | Message::Audio { .. } => return None,
@@ -716,7 +722,8 @@ impl Message {
                 let n = c.data.len().min(MAX_CLIPBOARD_BYTES);
                 w.bytes32(&c.data[..n]);
             }
-            Message::ReleaseAll | Message::SwapRoles | Message::LockScreen => {}
+            Message::ReleaseAll | Message::SwapRoles | Message::LockScreen | Message::KeepAwake => {
+            }
             Message::Audio {
                 rate,
                 channels,
@@ -1006,6 +1013,7 @@ impl Message {
             MessageType::ReleaseAll => Message::ReleaseAll,
             MessageType::SwapRoles => Message::SwapRoles,
             MessageType::LockScreen => Message::LockScreen,
+            MessageType::KeepAwake => Message::KeepAwake,
             MessageType::Audio => {
                 let rate = r.u32()?;
                 let channels = r.u8()?;

@@ -148,6 +148,9 @@ pub enum RouterCommand {
         generation: u64,
     },
     ForceLocal,
+    /// Another keyboard and mouse took over this PC (two-way control): give the pointer back
+    /// to this PC without moving it.
+    Yield,
     EmergencyRelease,
     SetOptions(RouterOptions),
     SetRules(Box<PcRules>),
@@ -480,6 +483,10 @@ impl<IO: RouterIo> Router<IO> {
 
     /// Return control to the host immediately and release everything the previous owner held.
     pub fn force_local(&mut self, reason: SwitchReason) {
+        self.go_local(reason, true);
+    }
+
+    fn go_local(&mut self, reason: SwitchReason, warp: bool) {
         let now = self.io.now();
         let prev = self.owner;
         if prev != LOCAL_OWNER {
@@ -487,8 +494,10 @@ impl<IO: RouterIo> Router<IO> {
             self.ownership.clear_owner(prev);
             self.owner = LOCAL_OWNER;
             self.last_switch = Some(now);
-            let (x, y) = self.last_local;
-            self.io.set_cursor(x, y);
+            if warp {
+                let (x, y) = self.last_local;
+                self.io.set_cursor(x, y);
+            }
             if reason == SwitchReason::QueueOverflow {
                 self.shared.overflow_aborts.inc();
             }
@@ -857,6 +866,7 @@ impl<IO: RouterIo> Router<IO> {
                 self.ownership.clear_owner(idx);
             }
             RouterCommand::ForceLocal => self.force_local(SwitchReason::Requested),
+            RouterCommand::Yield => self.go_local(SwitchReason::Requested, false),
             RouterCommand::SetRules(r) => {
                 self.rules = r;
                 self.edge_wait = None;

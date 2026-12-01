@@ -252,6 +252,22 @@ fn reconnect(s: State<'_, AppState>) {
     s.engine.reconnect();
 }
 
+/// Local API: its address and the token scripts send.
+#[tauri::command]
+fn local_api_info(s: State<'_, AppState>, renew: bool) -> Res<(String, String)> {
+    let dir = std::path::PathBuf::from(&s.engine.status().config_dir);
+    let tok = if renew {
+        local_api::new_token(&dir)
+    } else {
+        local_api::token(&dir)
+    }
+    .ok_or("Couldn't save the token.")?;
+    Ok((
+        format!("http://127.0.0.1:{}", s.engine.config().app.local_api_port),
+        tok,
+    ))
+}
+
 /// Phone remote: the addresses to open and the PIN.
 #[tauri::command]
 fn phone_info(s: State<'_, AppState>, renew: bool) -> Res<(Vec<String>, String)> {
@@ -380,6 +396,29 @@ fn reveal(path: &std::path::Path, select: bool) -> Res<()> {
         });
     }
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Show a received file selected in its folder (where it was really saved).
+#[tauri::command]
+fn show_received(s: State<'_, AppState>, path: String) -> Res<()> {
+    let p = std::path::PathBuf::from(&path);
+    // Only files FlowKVM received: in the inbox, Downloads, or the chosen folder.
+    let c = s.engine.config();
+    let mut roots = vec![std::path::PathBuf::from(s.engine.status().received_dir)];
+    if let Some(d) = flowkvm_core::transfer::downloads_dir() {
+        roots.push(d);
+    }
+    if !c.clipboard.save_to.trim().is_empty() {
+        roots.push(c.clipboard.save_to.trim().into());
+    }
+    if !roots.iter().any(|r| p.starts_with(r)) {
+        return Err("Not a received file.".into());
+    }
+    if p.exists() {
+        reveal(&p, true)
+    } else {
+        reveal(p.parent().unwrap_or(&p), false)
+    }
 }
 
 #[tauri::command]
@@ -904,6 +943,7 @@ pub fn run() {
             save_layout,
             open_config_dir,
             open_received_dir,
+            show_received,
             connect_device,
             cancel_connect,
             accept_invite,
@@ -929,6 +969,7 @@ pub fn run() {
             apply_profile,
             current_network,
             phone_info,
+            local_api_info,
             request_permissions,
             open_permission_settings,
         ])

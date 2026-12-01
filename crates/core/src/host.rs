@@ -310,6 +310,8 @@ pub struct HostCtx {
     pub wake: Arc<crate::wake::WakeBook>,
     /// Two-way control: plays input from a client whose own keyboard and mouse came over.
     pub reverse: Mutex<Option<crate::injector::InjectorThread>>,
+    /// Who has the pointer here (two-way control hands it back when the client's mouse comes).
+    pub router_state: Arc<crate::router::RouterShared>,
 }
 
 impl HostCtx {
@@ -785,6 +787,12 @@ async fn run_session<R, W>(
                             w.flush().await?;
                         }
                     }
+                    Control::KeepAwake => {
+                        if wlive.peer_can(flowkvm_protocol::caps::KEEP_AWAKE) {
+                            w.push(&Message::KeepAwake);
+                            w.flush().await?;
+                        }
+                    }
                     Control::Gamepad(g) => {
                         if wlive.peer_can(flowkvm_protocol::caps::GAMEPAD) {
                             w.push(&Message::Gamepad(g));
@@ -875,6 +883,7 @@ async fn run_session<R, W>(
                     rctx.wake.remember(&hex(&client_id), &d.macs);
                     rctx.hub.set_peer_device(sid, d);
                 }
+                Message::KeepAwake => crate::sync::keep_awake_for_peer(&rctx.hub, &rctx.platform),
                 Message::LockScreen => {
                     crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform)
                 }
@@ -920,6 +929,12 @@ async fn run_session<R, W>(
                             ) {
                                 *rev = Some(t);
                             }
+                        }
+                        // The client's mouse took over: this PC's own pointer comes back here
+                        // (otherwise it stays locked for the PC it was on, and the client's
+                        // moves are held in place).
+                        if rctx.router_state.owner.load(Relaxed) != flowkvm_state::LOCAL_OWNER {
+                            rctx.router.send(RouterCommand::Yield);
                         }
                         if let Some(t) = rev.as_ref() {
                             let tx = t.sender();
@@ -1017,7 +1032,8 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
             | flowkvm_protocol::caps::SWAP_ROLES
             | flowkvm_protocol::caps::DEVICE_STATUS
             | flowkvm_protocol::caps::LOCK_SCREEN
-            | flowkvm_protocol::caps::RICH_TEXT,
+            | flowkvm_protocol::caps::RICH_TEXT
+            | flowkvm_protocol::caps::KEEP_AWAKE,
         detail,
     }
 }

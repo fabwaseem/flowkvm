@@ -103,6 +103,8 @@ pub struct TransferView {
     pub ended_secs_ago: Option<u64>,
     /// Fetched when pasted (0.6+): the data went where it was pasted, not to the inbox.
     pub on_paste: bool,
+    /// Received files: the first one where it was saved (to show it in its folder).
+    pub saved: Option<String>,
     #[serde(skip)]
     ended: Option<Instant>,
 }
@@ -363,7 +365,7 @@ impl Transfers {
         }
         let id = self.next_id.fetch_add(1, Relaxed);
         let mut out = self
-            .build(id, ClipboardContent::Files(paths))?
+            .build(id, ClipboardContent::Files(paths), u64::MAX)?
             .ok_or("Nothing to send.")?;
         out.offer.text = SEND_MARK.into();
         let out = Arc::new(out);
@@ -412,7 +414,18 @@ impl Transfers {
             return;
         }
         let id = self.next_id.fetch_add(1, Relaxed);
-        let out = match self.build(id, content) {
+        // Files wait on this PC until they are pasted on PCs 0.6+: no size limit then (the
+        // limit is for things sent the moment they are copied).
+        let all_lazy = {
+            let l = self.links.lock();
+            !l.is_empty() && l.values().all(|l| l.lazy)
+        };
+        let max = if all_lazy && matches!(content, ClipboardContent::Files(_)) {
+            u64::MAX
+        } else {
+            self.max_bytes()
+        };
+        let out = match self.build(id, content, max) {
             Ok(Some(o)) => Arc::new(o),
             Ok(None) => return,
             Err(msg) => {
@@ -441,8 +454,13 @@ impl Transfers {
         }
     }
 
-    fn build(&self, id: u64, content: ClipboardContent) -> Result<Option<Outgoing>, String> {
-        let max = self.max_bytes();
+    /// `max`: the size limit (files sent on purpose or fetched when pasted have none).
+    fn build(
+        &self,
+        id: u64,
+        content: ClipboardContent,
+        max: u64,
+    ) -> Result<Option<Outgoing>, String> {
         match content {
             ClipboardContent::Text(_) | ClipboardContent::Html { .. } => Ok(None),
             ClipboardContent::Image { png, text } => {
@@ -738,6 +756,7 @@ impl Transfers {
             error: None,
             ended_secs_ago: None,
             on_paste: false,
+            saved: None,
             ended: None,
         });
         w.send(&Message::ClipOffer(out.offer.clone())).await?;
@@ -897,6 +916,7 @@ impl Transfers {
                 error: None,
                 ended_secs_ago: None,
                 on_paste: true,
+                saved: None,
                 ended: None,
             });
         } else {
@@ -1051,6 +1071,7 @@ impl Transfers {
                 error: None,
                 ended_secs_ago: None,
                 on_paste: true,
+                saved: None,
                 ended: None,
             });
         }
@@ -1101,17 +1122,7 @@ impl Transfers {
         if !allowed {
             return Err((id, None));
         }
-        let max = self.max_bytes();
-        if offer.total > max {
-            return Err((
-                id,
-                Some(format!(
-                    "{peer} copied {} — more than this PC's {} sharing limit.",
-                    fmt_size(offer.total),
-                    fmt_size(max)
-                )),
-            ));
-        }
+        // Announced files are fetched only when pasted: no size limit.
         validate_entries(offer).map_err(|e| {
             tracing::warn!(error = %e, %peer, "refusing transfer");
             (id, Some(format!("Refused files from {peer}: {e}")))
@@ -1140,6 +1151,9 @@ impl Transfers {
         peer: &str,
     ) -> Result<Incoming, (u64, Option<String>)> {
         let id = offer.id;
+        // Files sent on purpose ("Send to", dragged across the edge) are always accepted:
+        // the clipboard switches and size limit are for what is copied.
+        let sent = offer.kind == ClipKind::Files && offer.text == SEND_MARK;
         let (images, files) = {
             let c = self.cfg.read();
             (
@@ -1147,15 +1161,16 @@ impl Transfers {
                 c.clipboard.enabled && c.clipboard.files,
             )
         };
-        let allowed = match offer.kind {
-            ClipKind::Image => images,
-            ClipKind::Files => files,
-        };
+        let allowed = sent
+            || match offer.kind {
+                ClipKind::Image => images,
+                ClipKind::Files => files,
+            };
         if !allowed {
             return Err((id, None));
         }
         let max = self.max_bytes();
-        if offer.total > max {
+        if !sent && offer.total > max {
             return Err((
                 id,
                 Some(format!(
@@ -1203,6 +1218,7 @@ impl Transfers {
             error: None,
             ended_secs_ago: None,
             on_paste: false,
+            saved: None,
             ended: None,
         });
         Ok(Incoming::new(offer, dir, key))
@@ -1285,9 +1301,14 @@ impl Transfers {
                 .map(|d| d.display().to_string()),
             _ => None,
         };
+        let first = match &content {
+            ClipboardContent::Files(p) => p.first().map(|f| f.display().to_string()),
+            _ => None,
+        };
         self.view_update(&key, |v| {
             v.done = v.total;
             v.state = TransferState::Done;
+            v.saved = first;
         });
         if sent {
             // Sent on purpose: saved in a folder; the clipboard stays as it was.

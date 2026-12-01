@@ -92,9 +92,35 @@ pub fn mac_addresses() -> Vec<[u8; 6]> {
 
 /// Turn the display on (X11 power saving).
 pub fn wake_display() {
-    if std::env::var_os("DISPLAY").is_some() {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_some() {
         let _ = std::process::Command::new("xset")
             .args(["dpms", "force", "on"])
+            .spawn();
+        let _ = std::process::Command::new("xset")
+            .args(["s", "reset"])
+            .spawn();
+    }
+    // GNOME and KDE (X11 and Wayland): count as the user being active.
+    for (dest, path) in [
+        ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
+        (
+            "org.freedesktop.ScreenSaver",
+            "/org/freedesktop/ScreenSaver",
+        ),
+    ] {
+        let _ = std::process::Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "--dest",
+                dest,
+                "--object-path",
+                path,
+                "--method",
+                &format!("{dest}.SimulateUserActivity"),
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn();
     }
 }

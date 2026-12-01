@@ -55,7 +55,7 @@ pub struct ClientCtx {
     /// Network adapters of paired PCs, for Wake-on-LAN.
     pub wake: Arc<crate::wake::WakeBook>,
     /// Two-way control: this PC's own keyboard and mouse, captured for the host.
-    pub capture: Mutex<Option<Arc<dyn crate::platform::RouterSink>>>,
+    pub capture: Mutex<Option<TwoWay>>,
 }
 
 impl ClientCtx {
@@ -158,6 +158,12 @@ mod address_tests {
     }
 }
 
+/// This PC's own capture while two-way control is on.
+pub struct TwoWay {
+    pub sink: Arc<dyn crate::platform::RouterSink>,
+    pub state: Arc<crate::router::RouterShared>,
+}
+
 /// Two-way control: capture this PC's own keyboard and mouse with a router of its own, whose
 /// one target is the host (arranged as the host arranged the two PCs).
 fn start_two_way(
@@ -195,15 +201,16 @@ fn start_two_way(
         layout.place_monitor(0, i, Rect::new(r.0, r.1, r.2, r.3));
     }
     let mut cur = ctx.capture.lock();
-    if let Some(sink) = cur.as_ref() {
-        sink.send(crate::router::RouterCommand::SetLayout(layout));
+    if let Some(c) = cur.as_ref() {
+        c.sink.send(crate::router::RouterCommand::SetLayout(layout));
         return;
     }
+    let state = Arc::new(crate::router::RouterShared::default());
     let router = crate::router::Router::new(
         crate::platform::PlatformRouterIo,
         layout,
         crate::engine::router_options(&cfg),
-        Arc::new(crate::router::RouterShared::default()),
+        state.clone(),
         None,
     );
     match ctx.platform.start_hooks(router) {
@@ -214,14 +221,14 @@ fn start_two_way(
                 tx,
             });
             tracing::info!("two-way control: this PC's keyboard and mouse can reach the host");
-            *cur = Some(sink);
+            *cur = Some(TwoWay { sink, state });
         }
         Err(e) => tracing::warn!(error = %e, "two-way control: can't capture input here"),
     }
 }
 
 fn stop_two_way(ctx: &ClientCtx, sid: u64) {
-    if let Some(sink) = ctx.capture.lock().take() {
+    if let Some(TwoWay { sink, .. }) = ctx.capture.lock().take() {
         sink.send(crate::router::RouterCommand::TargetDown {
             idx: 1,
             generation: sid,
@@ -596,6 +603,12 @@ pub async fn run_session<R, W>(
                     }
                     w.push(&Message::LockScreen);
                 }
+                Control::KeepAwake => {
+                    if !wlive.peer_can(flowkvm_protocol::caps::KEEP_AWAKE) {
+                        continue;
+                    }
+                    w.push(&Message::KeepAwake);
+                }
                 // The controlled PC doesn't send controller input or arrangements.
                 Control::Gamepad(_) | Control::Arrangement { .. } => continue,
             }
@@ -716,6 +729,16 @@ pub async fn run_session<R, W>(
                         },
                     )?;
                 }
+                Message::KeepAwake => {
+                    crate::sync::keep_awake_for_peer(&rctx.hub, &rctx.platform);
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
                 Message::LockScreen => {
                     crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform);
                     forward(
@@ -754,6 +777,20 @@ pub async fn run_session<R, W>(
                         (t0.elapsed().as_millis() as u64).max(1),
                         std::sync::atomic::Ordering::Relaxed,
                     );
+                    // Two-way control: the host's mouse came over, so this PC's own pointer
+                    // comes back here if it was on the host.
+                    if matches!(
+                        msg,
+                        Message::MouseMove(_) | Message::MouseButton(_) | Message::Key(_)
+                    ) {
+                        if let Some(c) = rctx.capture.lock().as_ref() {
+                            if c.state.owner.load(std::sync::atomic::Ordering::Relaxed)
+                                != flowkvm_state::LOCAL_OWNER
+                            {
+                                c.sink.send(crate::router::RouterCommand::Yield);
+                            }
+                        }
+                    }
                     match &msg {
                         Message::MouseMove(m) if m.mode == flowkvm_protocol::MoveMode::Absolute => {
                             last_abs = (m.x, m.y);

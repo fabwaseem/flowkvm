@@ -74,15 +74,29 @@ pub(crate) fn sync(app: &AppHandle) {
         return;
     }
     let dir = std::path::PathBuf::from(s.engine.status().config_dir);
-    let Some(pin) = pin(&dir) else { return };
+    if pin(&dir).is_none() {
+        return;
+    }
     let port = cfg.app.phone_port;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let listener = match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
-            Ok(l) => l,
-            Err(e) => {
-                tracing::warn!(port, error = %e, "phone remote can't listen");
-                return;
+        // The previous server (settings just changed) lets go of the port within a second.
+        let mut tries = 0;
+        let listener = loop {
+            match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
+                Ok(l) => break l,
+                Err(e) if tries < 8 => {
+                    tries += 1;
+                    tracing::debug!(port, error = %e, "phone remote port busy, retrying");
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    if GENERATION.load(Relaxed) != gen {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(port, error = %e, "phone remote can't listen");
+                    return;
+                }
             }
         };
         tracing::info!(port, "phone remote listening");
@@ -95,8 +109,10 @@ pub(crate) fn sync(app: &AppHandle) {
                 continue;
             };
             let _ = stream.set_nodelay(true);
-            let (app, pin) = (app.clone(), pin.clone());
+            let (app, dir) = (app.clone(), dir.clone());
             tauri::async_runtime::spawn(async move {
+                // The PIN as it is now (Settings can make a new one while this runs).
+                let pin = pin(&dir).unwrap_or_default();
                 let _ = handle(stream, peer.ip(), &app, &pin, gen).await;
             });
         }
@@ -110,11 +126,26 @@ async fn handle(
     pin: &str,
     gen: u64,
 ) -> std::io::Result<()> {
-    let mut buf = vec![0u8; 8192];
-    let n = tokio::time::timeout(Duration::from_secs(5), s.read(&mut buf))
-        .await
-        .map_err(|_| std::io::Error::other("timeout"))??;
-    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+    // The request head (it may arrive in several pieces).
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !buf.windows(4).any(|w| {
+        w == b"
+
+"
+    }) && buf.len() < 16 * 1024
+    {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let n = tokio::time::timeout(left, s.read(&mut chunk))
+            .await
+            .map_err(|_| std::io::Error::other("timeout"))??;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    let req = String::from_utf8_lossy(&buf).to_string();
     let first = req.lines().next().unwrap_or("");
     let target = first.split_whitespace().nth(1).unwrap_or("/");
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
@@ -145,7 +176,8 @@ async fn handle(
                     .write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n")
                     .await;
             }
-            if given != pin {
+            if pin.is_empty() || given != pin {
+                tracing::info!(%ip, "phone remote: wrong PIN");
                 failed(ip);
                 return s
                     .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")

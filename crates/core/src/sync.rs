@@ -20,6 +20,8 @@ pub enum Control {
     DeviceStatus(flowkvm_protocol::DeviceStatus),
     /// This PC was locked: lock the peer too (if it understands it).
     LockScreen,
+    /// Someone is using this PC: the peer turns its screen on.
+    KeepAwake,
     /// A game controller's state, for the PC that has the pointer.
     Gamepad(flowkvm_protocol::GamepadState),
     /// Two-way control: the host's screens and where the client's are (host → client).
@@ -117,4 +119,13 @@ mod tests {
         *p.clipboard.lock() = Some("new local".into());
         assert!(s.local_changed(&p, 100).is_some());
     }
+}
+
+/// Another PC is being used and asked this one to keep its screen on.
+pub fn keep_awake_for_peer(
+    hub: &crate::status::StatusHub,
+    platform: &std::sync::Arc<dyn Platform>,
+) {
+    *hub.woken_by_peer.lock() = Some(std::time::Instant::now());
+    platform.wake_display();
 }
