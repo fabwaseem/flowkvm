@@ -203,6 +203,7 @@ export interface TransferView {
   ended_secs_ago: number | null;
   /** Fetched when pasted: the data went where it was pasted. */
   on_paste: boolean;
+  saved: string | null;
 }
 
 export interface HookStats {
@@ -442,6 +443,7 @@ export const api = {
   ) => invoke<void>("save_layout", { placements, disabledEdges, crossGaps }),
   openConfigDir: () => invoke<void>("open_config_dir"),
   openReceivedDir: () => invoke<void>("open_received_dir"),
+  showReceived: (path: string) => invoke<void>("show_received", { path }),
   shareStart: () => invoke<ShareState>("share_start"),
   shareStop: () => invoke<void>("share_stop"),
   shareState: () => invoke<ShareState>("get_share_state"),
@@ -459,6 +461,7 @@ export const api = {
   applyProfile: (name: string) => invoke<void>("apply_profile", { name }),
   currentNetwork: () => invoke<string>("current_network"),
   phoneInfo: (renew: boolean) => invoke<[string[], string]>("phone_info", { renew }),
+  localApiInfo: (renew: boolean) => invoke<[string, string]>("local_api_info", { renew }),
 };
 
 export function errorText(e: unknown): string {

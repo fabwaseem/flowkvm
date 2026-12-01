@@ -329,6 +329,7 @@ impl Engine {
         engine.inner.spawn_device_status();
         engine.inner.spawn_hooks_watcher();
         engine.inner.spawn_profiles_and_power();
+        engine.inner.spawn_keep_awake();
         tracing::info!(
             version = crate::session::APP_VERSION,
             machine = %engine.inner.name(),
@@ -1527,6 +1528,7 @@ impl Inner {
             transfers: self.transfers.clone(),
             wake: self.wake.clone(),
             reverse: Mutex::new(None),
+            router_state: self.router_shared.clone(),
         });
         ctx.set_host_monitors(self.platform.monitors());
         let bind_ip: Ipv4Addr = cfg
@@ -1842,7 +1844,8 @@ impl Inner {
                 n += 1;
                 let Some(i) = inner.upgrade() else { break };
                 let cfg = i.cfg.read().clone();
-                // Keep awake: someone used a connected PC within the last minute.
+                // Keep awake (older PCs that don't understand the KeepAwake message): someone
+                // used a connected PC within the last minute.
                 if cfg.input.keep_awake_together && n.is_multiple_of(3) {
                     let busy = i.hub.sessions.read().iter().any(|s| {
                         s.device
@@ -2007,6 +2010,50 @@ impl Inner {
             Some(Service::Client { ctx, .. }) => ctx.send_control(c),
             None => {}
         }
+    }
+
+    /// Keep connected PCs awake: while someone uses this PC, tell the others now and then
+    /// (and at once when they come back after a break), so their screens turn on and stay on.
+    /// Turning it on here is enough: the other PCs follow it whatever their own setting.
+    fn spawn_keep_awake(self: &Arc<Self>) {
+        let inner = Arc::downgrade(self);
+        let task = self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            let mut last_sent: Option<Instant> = None;
+            let mut quiet_s = u32::MAX;
+            let mut forwarded = 0u64;
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                if !i.cfg.read().input.keep_awake_together || i.hub.session_count() == 0 {
+                    quiet_s = u32::MAX;
+                    continue;
+                }
+                let idle = i.platform.idle_ms().unwrap_or(u64::MAX);
+                // A wake-up another PC asked for isn't someone using this one.
+                let woken = i
+                    .hub
+                    .woken_by_peer
+                    .lock()
+                    .is_some_and(|t| t.elapsed().as_millis() as u64 <= idle + 500);
+                // Input sent to another PC counts too (it may never reach this PC's idle timer).
+                let f = i.router_shared.forwarded.get();
+                let active = (idle < 1500 && !woken) || f != forwarded;
+                forwarded = f;
+                if active {
+                    if quiet_s >= 10
+                        || last_sent.is_none_or(|t| t.elapsed() >= Duration::from_secs(20))
+                    {
+                        last_sent = Some(Instant::now());
+                        i.send_to_peers(crate::sync::Control::KeepAwake);
+                    }
+                    quiet_s = 0;
+                } else {
+                    quiet_s = quiet_s.saturating_add(1);
+                }
+            }
+        });
+        self.discovery_tasks.lock().push(task);
     }
 
     /// "Stay on this PC while a full-screen app is in front": checks the foreground window.

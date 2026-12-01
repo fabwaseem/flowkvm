@@ -504,3 +504,44 @@ async fn no_two_way_capture_unless_turned_on() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(h.client.capture.lock().is_none());
 }
+
+/// Files sent on purpose go through whole, even past the receiver's clipboard size limit
+/// (that limit is for what is copied).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn big_sent_file_arrives_past_the_clipboard_limit() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    let base = std::env::temp_dir().join(format!("flowkvm-big-{}", uuid::Uuid::new_v4()));
+    let dest = base.join("Inbox");
+    std::fs::create_dir_all(&dest).unwrap();
+    h.host.cfg.write().clipboard.save_to = dest.display().to_string();
+    h.host.cfg.write().clipboard.max_transfer_mb = 1;
+    h.client.cfg.write().clipboard.max_transfer_mb = 1;
+    let src = base.join("big.bin");
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&src).unwrap();
+        let block: Vec<u8> = (0..(1 << 20) as u32).map(|i| (i % 251) as u8).collect();
+        for _ in 0..24 {
+            f.write_all(&block).unwrap();
+        }
+    }
+    let t = h.client.transfers.clone();
+    tokio::task::spawn_blocking(move || t.send_files(vec![src], None))
+        .await
+        .unwrap()
+        .unwrap();
+    let got = dest.join("big.bin");
+    wait_until("big file saved", Duration::from_secs(120), || {
+        got.metadata().map(|m| m.len() == 24 << 20).unwrap_or(false)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "views: {:?} / {:?}",
+            h.client.transfers.views(),
+            h.host.transfers.views()
+        )
+    });
+    let _ = std::fs::remove_dir_all(base);
+}

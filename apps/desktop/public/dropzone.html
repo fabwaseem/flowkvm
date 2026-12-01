@@ -27,7 +27,12 @@
         gap: 4px;
         text-align: center;
         padding: 10px;
-        transition: background 120ms;
+        transition: background 120ms, opacity 120ms;
+      }
+      /* Not quite 0: fully see-through windows let drags pass to what is behind on some
+         systems, and this one must still catch them. */
+      .zone.armed {
+        opacity: 0.01;
       }
       .zone.over {
         background: rgba(0, 95, 184, 0.95);
@@ -55,7 +60,7 @@
     </style>
   </head>
   <body>
-    <div class="zone" id="z" role="region" aria-label="Drop files here to send them">
+    <div class="zone armed" id="z" role="region" aria-label="Drop files here to send them">
       <div class="t" id="t">Drop to send</div>
       <div class="s">Files go to that PC's Downloads</div>
     </div>
@@ -65,7 +70,12 @@
         document.getElementById("t").textContent = "Drop to send to " + name;
         z.classList.remove("over");
       };
-      window.setOver = (on) => z.classList.toggle("over", !!on);
+      // Placed but invisible: shown only when files are dragged over it.
+      window.arm = () => z.classList.add("armed");
+      window.setOver = (on) => {
+        if (on) z.classList.remove("armed");
+        z.classList.toggle("over", !!on);
+      };
     </script>
   </body>
 </html>
