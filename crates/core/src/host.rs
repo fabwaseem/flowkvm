@@ -787,6 +787,18 @@ async fn run_session<R, W>(
                             w.flush().await?;
                         }
                     }
+                    Control::PeerInfo(info) => {
+                        if protocol >= flowkvm_protocol::PROTOCOL_HID {
+                            w.push(&Message::PeerInfo(info));
+                            w.flush().await?;
+                        }
+                    }
+                    Control::Setting(name, on) => {
+                        if wlive.peer_can(flowkvm_protocol::caps::SETTINGS_SYNC) {
+                            w.push(&Message::SettingSync { name, on });
+                            w.flush().await?;
+                        }
+                    }
                     Control::KeepAwake => {
                         if wlive.peer_can(flowkvm_protocol::caps::KEEP_AWAKE) {
                             w.push(&Message::KeepAwake);
@@ -884,6 +896,11 @@ async fn run_session<R, W>(
                     rctx.hub.set_peer_device(sid, d);
                 }
                 Message::KeepAwake => crate::sync::keep_awake_for_peer(&rctx.hub, &rctx.platform),
+                Message::SettingSync { name, on } => rctx.hub.emit(EngineEvent::PeerSetting {
+                    name,
+                    on,
+                    peer: client_name.clone(),
+                }),
                 Message::LockScreen => {
                     crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform)
                 }
@@ -1033,7 +1050,8 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
             | flowkvm_protocol::caps::DEVICE_STATUS
             | flowkvm_protocol::caps::LOCK_SCREEN
             | flowkvm_protocol::caps::RICH_TEXT
-            | flowkvm_protocol::caps::KEEP_AWAKE,
+            | flowkvm_protocol::caps::KEEP_AWAKE
+            | flowkvm_protocol::caps::SETTINGS_SYNC,
         detail,
     }
 }

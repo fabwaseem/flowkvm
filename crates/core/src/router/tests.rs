@@ -651,3 +651,24 @@ fn dragging_against_an_edge_offers_a_drop_zone_once() {
     ));
     assert!(f.events.try_recv().is_err(), "told once per drag");
 }
+
+#[test]
+fn yield_hands_the_pointer_back_without_moving_it() {
+    // Two-way control: the other PC's mouse took over this PC.
+    let mut f = fixture(64);
+    f.go_remote();
+    f.key(0x41, 0x1E, false); // A held on the other PC
+    f.drain();
+    f.io.cursor.set((500, 500)); // moved by the other PC's mouse
+    f.r.handle(RouterCommand::Yield);
+    assert_eq!(f.r.owner(), LOCAL_OWNER);
+    assert_eq!(
+        f.io.cursor.get(),
+        (500, 500),
+        "the cursor stays where it was put"
+    );
+    assert!(f.drain().contains(&OutMsg::ReleaseAll));
+    // Already here: nothing happens.
+    f.r.handle(RouterCommand::Yield);
+    assert!(f.drain().is_empty());
+}

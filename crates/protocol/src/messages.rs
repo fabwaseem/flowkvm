@@ -275,6 +275,8 @@ pub mod caps {
     pub const TWO_WAY: u32 = 1024;
     /// Understands [`crate::Message::KeepAwake`].
     pub const KEEP_AWAKE: u32 = 2048;
+    /// Understands [`crate::Message::SettingSync`].
+    pub const SETTINGS_SYNC: u32 = 4096;
 }
 
 /// A game controller in XInput terms (what Xbox controllers report on every OS).
@@ -479,6 +481,11 @@ pub enum Message {
     LockScreen,
     /// Someone is using the sender (see [`crate::MessageType::KeepAwake`]).
     KeepAwake,
+    /// An option that works across PCs, by name, turned on or off on the sender.
+    SettingSync {
+        name: String,
+        on: bool,
+    },
     Gamepad(GamepadState),
     /// The host's screens, and where each of the client's screens is in the host's arrangement
     /// (x, y, width, height in the host's units, in the client's screen order).
@@ -561,6 +568,7 @@ impl Message {
             Message::DeviceStatus(_) => T::DeviceStatus,
             Message::LockScreen => T::LockScreen,
             Message::KeepAwake => T::KeepAwake,
+            Message::SettingSync { .. } => T::SettingSync,
             Message::Gamepad(_) => T::Gamepad,
             Message::Arrangement { .. } => T::Arrangement,
             Message::Disconnect(_) => T::Disconnect,
@@ -615,6 +623,7 @@ impl Message {
             | Message::DeviceStatus(_)
             | Message::LockScreen
             | Message::KeepAwake
+            | Message::SettingSync { .. }
             | Message::Gamepad(_)
             | Message::Arrangement { .. }
             | Message::Audio { .. } => return None,
@@ -723,6 +732,10 @@ impl Message {
                 w.bytes32(&c.data[..n]);
             }
             Message::ReleaseAll | Message::SwapRoles | Message::LockScreen | Message::KeepAwake => {
+            }
+            Message::SettingSync { name, on } => {
+                w.str16(name, 64);
+                w.u8(*on as u8);
             }
             Message::Audio {
                 rate,
@@ -1014,6 +1027,10 @@ impl Message {
             MessageType::SwapRoles => Message::SwapRoles,
             MessageType::LockScreen => Message::LockScreen,
             MessageType::KeepAwake => Message::KeepAwake,
+            MessageType::SettingSync => Message::SettingSync {
+                name: r.str16(64)?,
+                on: r.u8()? != 0,
+            },
             MessageType::Audio => {
                 let rate = r.u32()?;
                 let channels = r.u8()?;

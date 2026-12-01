@@ -603,6 +603,18 @@ pub async fn run_session<R, W>(
                     }
                     w.push(&Message::LockScreen);
                 }
+                Control::PeerInfo(info) => {
+                    if protocol < flowkvm_protocol::PROTOCOL_HID {
+                        continue;
+                    }
+                    w.push(&Message::PeerInfo(info));
+                }
+                Control::Setting(name, on) => {
+                    if !wlive.peer_can(flowkvm_protocol::caps::SETTINGS_SYNC) {
+                        continue;
+                    }
+                    w.push(&Message::SettingSync { name, on });
+                }
                 Control::KeepAwake => {
                     if !wlive.peer_can(flowkvm_protocol::caps::KEEP_AWAKE) {
                         continue;
@@ -721,6 +733,20 @@ pub async fn run_session<R, W>(
                 }
                 Message::Gamepad(g) => {
                     rctx.platform.play_gamepad(g);
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
+                Message::SettingSync { name, on } => {
+                    rctx.hub.emit(EngineEvent::PeerSetting {
+                        name,
+                        on,
+                        peer: host_name.clone(),
+                    });
                     forward(
                         &rctx,
                         InjectCmd::Seen {

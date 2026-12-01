@@ -545,3 +545,42 @@ async fn big_sent_file_arrives_past_the_clipboard_limit() {
     });
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Options that work across PCs reach the other PC (which matches them), and a keep-awake
+/// request lights the other PC's screen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shared_settings_and_keep_awake_reach_the_other_pc() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    let mut events = h.client.hub.events.subscribe();
+    wait_until("peer info exchanged", T, || {
+        h.host
+            .hub
+            .sessions
+            .read()
+            .first()
+            .is_some_and(|s| s.peer_can(flowkvm_protocol::caps::SETTINGS_SYNC))
+    })
+    .await
+    .unwrap();
+    h.host
+        .broadcast(Control::Setting("lock_together".into(), true));
+    let got = tokio::time::timeout(T, async {
+        loop {
+            if let Ok(crate::status::EngineEvent::PeerSetting { name, on, .. }) =
+                events.recv().await
+            {
+                return (name, on);
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(got, ("lock_together".to_string(), true));
+
+    h.host.broadcast(Control::KeepAwake);
+    wait_until("the laptop was asked to stay awake", T, || {
+        h.client.hub.woken_by_peer.lock().is_some()
+    })
+    .await
+    .unwrap();
+}
