@@ -7,6 +7,8 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Key mappings per PC** (Devices → a PC → Key mappings): keys that type as other keys on
+  that PC only, for example `CapsLock=Ctrl, RightAlt=Win`.
 - **Type on all PCs** (tray, Settings, Ctrl+Alt+Shift+A): everything typed on this PC is
   typed on every connected PC too, for setting up several PCs at once. Turning it off lets go
   of every key on the other PCs.

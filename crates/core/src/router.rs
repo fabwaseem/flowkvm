@@ -160,6 +160,45 @@ pub struct PcRule {
     /// Scroll speed multiplier on that PC (1 = unchanged).
     pub scroll_speed: f32,
     pub invert_scroll: bool,
+    /// Keys typed as other keys on that PC.
+    pub key_map: KeyMap,
+}
+
+/// Up to [`KeyMap::MAX`] key mappings for one PC (fixed size, so rules stay `Copy`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeyMap {
+    pairs: [(KeyCode, KeyCode); KeyMap::MAX],
+    len: u8,
+}
+
+impl Default for KeyMap {
+    fn default() -> Self {
+        Self {
+            pairs: [(KeyCode::kb(0), KeyCode::kb(0)); Self::MAX],
+            len: 0,
+        }
+    }
+}
+
+impl KeyMap {
+    pub const MAX: usize = 16;
+
+    pub fn from_pairs(pairs: impl IntoIterator<Item = (KeyCode, KeyCode)>) -> Self {
+        let mut m = Self::default();
+        for (from, to) in pairs.into_iter().take(Self::MAX) {
+            m.pairs[m.len as usize] = (from, to);
+            m.len += 1;
+        }
+        m
+    }
+
+    /// The key `code` types on that PC.
+    pub fn map(&self, code: KeyCode) -> KeyCode {
+        self.pairs[..self.len as usize]
+            .iter()
+            .find(|(from, _)| *from == code)
+            .map_or(code, |(_, to)| *to)
+    }
 }
 
 impl Default for PcRule {
@@ -169,6 +208,7 @@ impl Default for PcRule {
             pointer_speed: 1.0,
             scroll_speed: 1.0,
             invert_scroll: false,
+            key_map: KeyMap::default(),
         }
     }
 }
@@ -1106,6 +1146,11 @@ impl<IO: RouterIo> Router<IO> {
         let r = if to == LOCAL_OWNER {
             false
         } else {
+            // That PC's own key mappings (the release maps the same way as the press).
+            let k = KeyEvent {
+                code: self.rule(to).key_map.map(k.code),
+                ..k
+            };
             if self.alive(to) && !self.send(to, OutMsg::Input(InputEvent::Key(k)), now) {
                 self.force_local(SwitchReason::QueueOverflow);
             }

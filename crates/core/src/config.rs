@@ -203,6 +203,17 @@ pub struct PcSettings {
     /// Scroll speed on that PC (1 = unchanged).
     pub scroll_speed: f32,
     pub invert_scroll: bool,
+    /// Keys that type as other keys on that PC ("CapsLock" → "Ctrl").
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub key_map: Vec<KeyMapping>,
+}
+
+/// One key mapping: pressing `from` types `to` on that PC (key names: "CapsLock", "RightAlt",
+/// "Win", "F5", "A"…).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct KeyMapping {
+    pub from: String,
+    pub to: String,
 }
 
 impl Default for PcSettings {
@@ -213,6 +224,7 @@ impl Default for PcSettings {
             pointer_speed: 1.0,
             scroll_speed: 1.0,
             invert_scroll: false,
+            key_map: Vec::new(),
         }
     }
 }
@@ -224,6 +236,12 @@ impl PcSettings {
             pointer_speed: self.pointer_speed.clamp(0.2, 5.0),
             scroll_speed: self.scroll_speed.clamp(0.2, 10.0),
             invert_scroll: self.invert_scroll,
+            key_map: crate::router::KeyMap::from_pairs(self.key_map.iter().filter_map(|m| {
+                Some((
+                    crate::hotkey::key_by_name(&m.from)?,
+                    crate::hotkey::key_by_name(&m.to)?,
+                ))
+            })),
         }
     }
 }
