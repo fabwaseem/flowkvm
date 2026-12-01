@@ -262,6 +262,8 @@ export interface Config {
     discovery_port: number;
     bind_address: string;
     host_address: string;
+    relay: string;
+    relay_token: string;
     discovery: boolean;
     auto_reconnect: boolean;
     heartbeat_ms: number;
@@ -463,6 +465,7 @@ export const api = {
   currentNetwork: () => invoke<string>("current_network"),
   phoneInfo: (renew: boolean) => invoke<[string[], string]>("phone_info", { renew }),
   localApiInfo: (renew: boolean) => invoke<[string, string]>("local_api_info", { renew }),
+  qrSvg: (text: string) => invoke<string>("qr_svg", { text }),
   testHook: (event: string, command: string) => invoke<string>("test_hook", { event, command }),
   gamepadInfo: () => invoke<[boolean, number]>("gamepad_info"),
   setupGamepads: () => invoke<void>("setup_gamepads"),

@@ -364,12 +364,34 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         <SettingsCard icon={RefreshIcon} title="Reconnect automatically" description="Reconnect paired PCs after sleep, network changes or restarts" keywords="auto reconnect">
           <Toggle checked={cfg.network.auto_reconnect} onChange={(v) => update((c) => (c.network.auto_reconnect = v))} label="Reconnect automatically" />
         </SettingsCard>
-        <SettingsCard
+        <Expander
           icon={Globe02Icon}
           title="PCs on other networks"
-          description="To use a PC elsewhere (home and office), put both on a private network such as Tailscale or ZeroTier, then enter the other PC's name or address under Advanced network settings → Address of the other PC."
-          keywords="internet remote vpn tailscale zerotier relay across networks"
-        />
+          description={
+            cfg.network.relay
+              ? `Through the relay ${cfg.network.relay} when the other PC isn't on this network`
+              : "Home and office, or anywhere: through a relay server, or a private network such as Tailscale"
+          }
+          keywords="internet remote vpn tailscale zerotier relay across networks token"
+        >
+          <SubRow
+            title="Relay server"
+            description="Both PCs connect out to it, so no router settings are needed. It only passes along their encrypted connection and can't read it. Set the same relay on both PCs; they must have been connected once on the same network (or by address) first."
+          >
+            <CommitText value={cfg.network.relay} placeholder="relay.example.com" onCommit={(v) => update((c) => (c.network.relay = v))} />
+          </SubRow>
+          <SubRow title="Relay token" description="Only if the relay asks for one">
+            <CommitText value={cfg.network.relay_token} placeholder="None" onCommit={(v) => update((c) => (c.network.relay_token = v))} />
+          </SubRow>
+          <SubRow
+            title="Or use a private network"
+            description="With Tailscale or ZeroTier on both PCs, enter the other PC's name (for example desk.tailnet.ts.net) under Advanced network settings → Address of the other PC."
+          />
+          <SubRow
+            title="Run your own relay"
+            description="flowkvm-relay runs on any small server: flowkvm-relay --token SECRET (port 47900). See docs/RELAY.md."
+          />
+        </Expander>
         <Expander icon={Shield01Icon} title="Advanced network settings" description="Ports, discovery and timeouts. Changing these restarts networking." keywords="port adapter discovery address heartbeat timeout watchdog">
           <SubRow title="Network adapter" description="Where FlowKVM listens and announces this PC">
             <Select
@@ -524,7 +546,10 @@ function PhoneRemote({ cfg, update, push }: { cfg: Config; update: (m: (c: Confi
       {cfg.app.phone_remote && info ? (
         <>
           <SubRow title="1. Connect the phone to the same Wi-Fi as this PC" />
-          <SubRow title="2. Open this address in the phone's browser" description={info[0].length > 1 ? "Try the next one if the first doesn't open." : undefined}>
+          <SubRow title="2. Scan this with the phone's camera" description="Or type the address below in the phone's browser.">
+            {info[0][0] && <PhoneQr url={info[0][0]} />}
+          </SubRow>
+          <SubRow title="Address" description={info[0].length > 1 ? "Try the next one if the first doesn't open." : undefined}>
             <div className="flex flex-col items-end gap-1">
               {info[0].length ? (
                 info[0].map((u) => (
@@ -565,6 +590,16 @@ function PhoneRemote({ cfg, update, push }: { cfg: Config; update: (m: (c: Confi
       </SubRow>
     </Expander>
   );
+}
+
+/** QR code of the phone remote address (black on white, as cameras expect). */
+function PhoneQr({ url }: { url: string }) {
+  const [svg, setSvg] = useState("");
+  useEffect(() => {
+    api.qrSvg(url).then(setSvg).catch(() => setSvg(""));
+  }, [url]);
+  if (!svg) return null;
+  return <div className="h-[132px] w-[132px] overflow-hidden rounded-[var(--radius-control)] bg-white p-1 [&_svg]:h-full [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
 /** Example commands for each system. */

@@ -8,6 +8,7 @@
 pub mod backoff;
 pub mod discovery;
 pub mod framed;
+pub mod relay;
 pub mod transport;
 
 use thiserror::Error;

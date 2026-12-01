@@ -78,6 +78,11 @@ pub struct NetworkConfig {
     pub bind_address: String,
     /// Client: manual host address ("192.168.1.10" or "192.168.1.10:47800"); empty = discovery.
     pub host_address: String,
+    /// Relay server for PCs on different networks ("relay.example.com" or "host:port");
+    /// empty = no relay. Used when the other PC can't be reached directly.
+    pub relay: String,
+    /// Token the relay asks for (if it asks for one).
+    pub relay_token: String,
     pub discovery: bool,
     pub auto_reconnect: bool,
     pub heartbeat_ms: u64,
@@ -96,6 +101,8 @@ impl Default for NetworkConfig {
             discovery_port: DEFAULT_DISCOVERY_PORT,
             bind_address: "0.0.0.0".into(),
             host_address: String::new(),
+            relay: String::new(),
+            relay_token: String::new(),
             discovery: true,
             auto_reconnect: true,
             heartbeat_ms: 250,
