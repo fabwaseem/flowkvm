@@ -6,6 +6,8 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-01
+
 ### Added
 - **French and Portuguese** (Settings → Language), and German and Spanish for the new settings.
 - **Pre-paired fleets:** PCs given the same `fleet_code` in `policy.toml` pair with each other
