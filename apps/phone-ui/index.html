@@ -564,6 +564,40 @@
         background: var(--control);
         border: 1px solid var(--stroke);
       }
+      .big .btn {
+        min-height: 64px;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .btn.laser.held {
+        background: #ff4d4d;
+        color: #fff;
+        border-color: transparent;
+      }
+      textarea.text {
+        font: inherit;
+        font-size: 15px;
+        min-height: 64px;
+        resize: vertical;
+        padding: 10px 12px;
+        border-radius: var(--r-s);
+        border: 1px solid var(--stroke);
+        background: var(--control);
+        color: var(--fg);
+        outline: none;
+        -webkit-user-select: text;
+        user-select: text;
+      }
+      .note {
+        font-size: 12.5px;
+        color: var(--fg-3);
+        margin: 0 2px;
+      }
+      .pc .wake {
+        font-size: 12.5px;
+        padding: 6px 10px;
+        min-height: 32px;
+      }
       #kb {
         position: fixed;
         left: -1000px;
@@ -707,6 +741,8 @@
         <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 00-2 2v3M21 8V5a2 2 0 00-2-2h-3M3 16v3a2 2 0 002 2h3M16 21h3a2 2 0 002-2v-3" /></symbol>
         <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></symbol>
         <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></symbol>
+        <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></symbol>
+        <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.3a8 8 0 1011.4 0" /></symbol>
       </defs>
     </svg>
 
@@ -810,6 +846,26 @@
           <button class="btn small" data-k="PrintScreen">PrtSc</button>
         </div>
         <div class="row" id="fkeys" style="--cols: 6"></div>
+        <div class="label">Number pad</div>
+        <div class="row" style="--cols: 4">
+          <button class="btn" data-x="numlock">Num</button>
+          <button class="btn" data-x="kpdiv">/</button>
+          <button class="btn" data-x="kpmul">*</button>
+          <button class="btn" data-x="kpminus">−</button>
+          <button class="btn" data-x="kp7">7</button>
+          <button class="btn" data-x="kp8">8</button>
+          <button class="btn" data-x="kp9">9</button>
+          <button class="btn" data-x="kpplus">+</button>
+          <button class="btn" data-x="kp4">4</button>
+          <button class="btn" data-x="kp5">5</button>
+          <button class="btn" data-x="kp6">6</button>
+          <button class="btn" data-x="kpdot">.</button>
+          <button class="btn" data-x="kp1">1</button>
+          <button class="btn" data-x="kp2">2</button>
+          <button class="btn" data-x="kp3">3</button>
+          <button class="btn" data-x="kpenter">⏎</button>
+          <button class="btn" data-x="kp0" style="grid-column: span 4">0</button>
+        </div>
       </section>
 
       <section id="panel-shortcuts" class="card panel" hidden>
@@ -839,6 +895,9 @@
           <button class="btn small" data-x="win+period">Emoji</button>
           <button class="btn small" data-x="win+l">Lock</button>
         </div>
+        <div class="label">My buttons</div>
+        <div class="row" id="mine" style="--cols: 4"></div>
+        <p class="note">Hold one of your buttons to remove it.</p>
       </section>
 
       <section id="panel-media" class="card panel" hidden>
@@ -858,12 +917,43 @@
         </div>
       </section>
 
+      <section id="panel-more" class="card panel" hidden>
+        <div class="label">Presentation</div>
+        <div class="row big" style="--cols: 2">
+          <button class="btn" data-x="left">◀ Back</button>
+          <button class="btn" data-x="right">Next ▶</button>
+        </div>
+        <div class="row" style="--cols: 4">
+          <button class="btn small" data-x="f5">Start</button>
+          <button class="btn small" data-x="shift+f5">From here</button>
+          <button class="btn small" data-x="b">Black</button>
+          <button class="btn small" data-x="esc">End</button>
+        </div>
+        <button id="laser" class="btn laser">Hold for laser pointer</button>
+
+        <div class="label">Air mouse</div>
+        <button id="air" class="btn">Hold and tilt the phone to move</button>
+        <p id="air-note" class="note" hidden></p>
+
+        <div class="label">Clipboard</div>
+        <textarea id="clip" class="text" placeholder="Text to put on the PC's clipboard"></textarea>
+        <div class="row" style="--cols: 2">
+          <button id="clip-send" class="btn">Copy to PC</button>
+          <button id="clip-get" class="btn">Get from PC</button>
+        </div>
+
+        <div class="label">Photos and files</div>
+        <button id="send-file" class="btn">Send photos or files to the PC</button>
+        <input id="file" type="file" multiple hidden />
+        <p id="file-note" class="note"></p>
+      </section>
+
       <nav id="dock" class="dock">
         <button class="btn" id="d-type"><svg><use href="#i-keyboard" /></svg><span>Type</span></button>
         <button class="btn" data-panel="keys"><svg><use href="#i-keys" /></svg><span>Keys</span></button>
         <button class="btn" data-panel="shortcuts"><svg><use href="#i-bolt" /></svg><span>Shortcuts</span></button>
         <button class="btn" data-panel="media"><svg><use href="#i-music" /></svg><span>Media</span></button>
-        <button class="btn" id="d-settings"><svg><use href="#i-gear" /></svg><span>Settings</span></button>
+        <button class="btn" data-panel="more"><svg><use href="#i-more" /></svg><span>More</span></button>
       </nav>
       <input id="kb" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Typing goes to the PC" />
     </main>
@@ -1012,7 +1102,6 @@
         $("sheet").hidden = false;
       };
       $("settingsbtn").onclick = openSettings;
-      $("d-settings").onclick = openSettings;
       $("fsettings").onclick = openSettings;
       $("done").onclick = () => {
         $("sheet").hidden = true;
@@ -1168,6 +1257,15 @@
         }
       };
       onStatus = (s) => {
+        if (s.clip !== undefined) return gotClip(s.clip);
+        // Remember this PC's network addresses, to wake it later from the list.
+        if (APP && current && s.macs && s.macs.length && JSON.stringify(current.macs) !== JSON.stringify(s.macs)) {
+          current.macs = s.macs;
+          store.set(
+            "pcs",
+            pcsList().map((p) => (p.addr === current.addr ? { ...p, macs: s.macs } : p)),
+          );
+        }
         if (s.pointer_on) $("statetext").textContent = `Pointer on ${s.pointer_on}`;
         const box = $("pcs");
         box.innerHTML = "";
@@ -1217,11 +1315,21 @@
         pcs.forEach((pc, i) => {
           const row = document.createElement("div");
           row.className = "pc";
-          row.innerHTML = '<span class="ic"><svg><use href="#i-monitor"/></svg></span><span class="meta"><b></b><small></small></span><button class="icon-btn" aria-label="Remove"><svg><use href="#i-trash"/></svg></button><svg style="color:var(--fg-3)"><use href="#i-chevron"/></svg>';
+          row.innerHTML = '<span class="ic"><svg><use href="#i-monitor"/></svg></span><span class="meta"><b></b><small></small></span><button class="btn wake" hidden><svg><use href="#i-power"/></svg>Wake</button><button class="icon-btn remove" aria-label="Remove"><svg><use href="#i-trash"/></svg></button><svg style="color:var(--fg-3)"><use href="#i-chevron"/></svg>';
           row.querySelector("b").textContent = pc.name || "PC";
           row.querySelector("small").textContent = pc.addr;
           row.onclick = () => openRemote(pc);
-          row.querySelector("button").onclick = (e) => {
+          const wake = row.querySelector(".wake");
+          wake.hidden = !(pc.macs && pc.macs.length);
+          wake.onclick = (e) => {
+            e.stopPropagation();
+            buzz();
+            window.__TAURI__.core
+              .invoke("wake", { macs: pc.macs })
+              .then(() => (row.querySelector("small").textContent = "Wake-up sent. It connects once it's awake."))
+              .catch((err) => (row.querySelector("small").textContent = String(err)));
+          };
+          row.querySelector(".remove").onclick = (e) => {
             e.stopPropagation();
             if (!confirm(`Remove ${pc.name || pc.addr}?`)) return;
             const l = pcsList();
@@ -1331,7 +1439,7 @@
 
       // Panels (one open at a time).
       function closePanels() {
-        ["keys", "shortcuts", "media"].forEach((p) => ($("panel-" + p).hidden = true));
+        ["keys", "shortcuts", "media", "more"].forEach((p) => ($("panel-" + p).hidden = true));
         document.querySelectorAll("[data-panel]").forEach((b) => b.classList.remove("on"));
       }
       document.querySelectorAll("[data-panel]").forEach(
@@ -1407,6 +1515,174 @@
           pressKey(e.key);
         }
       });
+
+      /* ───────────── My buttons ───────────── */
+
+      // Shortcuts of your own: a name and keys ("ctrl+shift+n").
+      function drawMine() {
+        const box = $("mine");
+        box.innerHTML = "";
+        const mine = store.get("mine", []);
+        mine.forEach((m, i) => {
+          const b = document.createElement("button");
+          b.className = "btn small";
+          b.textContent = m.label;
+          let timer = 0,
+            long = false;
+          b.addEventListener("pointerdown", () => {
+            long = false;
+            timer = setTimeout(() => {
+              long = true;
+              if (confirm(`Remove "${m.label}"?`)) {
+                const l = store.get("mine", []);
+                l.splice(i, 1);
+                store.set("mine", l);
+                drawMine();
+              }
+            }, 650);
+          });
+          b.addEventListener("pointerup", () => clearTimeout(timer));
+          b.addEventListener("pointerleave", () => clearTimeout(timer));
+          b.onclick = () => !long && shortcut(m.keys);
+          box.append(b);
+        });
+        const add = document.createElement("button");
+        add.className = "btn small";
+        add.textContent = "+ Add";
+        add.onclick = () => {
+          const keys = (prompt("Keys to press, for example ctrl+shift+n, alt+f4 or win+e") || "").trim().toLowerCase().replace(/\s+/g, "");
+          if (!keys) return;
+          const label = (prompt("Name on the button", keys) || keys).trim().slice(0, 20);
+          const l = store.get("mine", []);
+          l.push({ label, keys });
+          store.set("mine", l);
+          drawMine();
+        };
+        box.append(add);
+      }
+      drawMine();
+
+      /* ───────────── Presentation: laser pointer ───────────── */
+
+      // While held, the PC shows a ring where the pointer is, again and again.
+      {
+        const el = $("laser");
+        let timer = 0;
+        const start = (e) => {
+          e.preventDefault();
+          el.classList.add("held");
+          buzz(10);
+          send({ t: "f" });
+          clearInterval(timer);
+          timer = setInterval(() => send({ t: "f" }), 650);
+        };
+        const stop = () => {
+          el.classList.remove("held");
+          clearInterval(timer);
+        };
+        el.addEventListener("pointerdown", start);
+        el.addEventListener("pointerup", stop);
+        el.addEventListener("pointercancel", stop);
+        el.addEventListener("pointerleave", stop);
+      }
+
+      /* ───────────── Air mouse ───────────── */
+
+      // Hold the button and tilt or turn the phone: its gyroscope moves the pointer.
+      {
+        const el = $("air");
+        const note = $("air-note");
+        let on = false;
+        const motion = (e) => {
+          if (!on) return;
+          const r = e.rotationRate || {};
+          // Degrees per second → pixels per event (turning left/right moves sideways,
+          // tilting forward/back moves up/down).
+          const dt = Math.min(0.05, (e.interval || 16) / (e.interval > 1 ? 1000 : 1));
+          const k = prefs.speed * 14 * dt;
+          const dx = -(r.alpha || 0) * k;
+          const dy = -(r.beta || 0) * k;
+          if (Math.abs(dx) + Math.abs(dy) > 0.02) move(dx, dy);
+        };
+        const begin = async (e) => {
+          e.preventDefault();
+          if (typeof DeviceMotionEvent === "undefined" || !window.isSecureContext) {
+            note.hidden = false;
+            note.textContent = "The air mouse needs the FlowKVM Remote app (browsers only allow motion sensors on secure pages).";
+            return;
+          }
+          if (typeof DeviceMotionEvent.requestPermission === "function") {
+            try {
+              if ((await DeviceMotionEvent.requestPermission()) !== "granted") return;
+            } catch {
+              return;
+            }
+          }
+          on = true;
+          el.classList.add("held");
+        };
+        const end = () => {
+          on = false;
+          el.classList.remove("held");
+        };
+        window.addEventListener("devicemotion", motion);
+        el.addEventListener("pointerdown", begin);
+        el.addEventListener("pointerup", end);
+        el.addEventListener("pointercancel", end);
+        el.addEventListener("pointerleave", end);
+      }
+
+      /* ───────────── Clipboard ───────────── */
+
+      $("clip-send").onclick = () => {
+        const text = $("clip").value;
+        if (!text) return;
+        buzz();
+        send({ t: "cs", c: text.slice(0, 60000) });
+        $("clip-send").textContent = "Copied to the PC ✓";
+        setTimeout(() => ($("clip-send").textContent = "Copy to PC"), 1500);
+      };
+      $("clip-get").onclick = () => {
+        buzz();
+        send({ t: "cg" });
+      };
+      function gotClip(text) {
+        $("clip").value = text;
+        try {
+          navigator.clipboard && navigator.clipboard.writeText(text).catch(() => {});
+        } catch {}
+        $("clip-get").textContent = text ? "Got it ✓" : "The PC's clipboard has no text";
+        setTimeout(() => ($("clip-get").textContent = "Get from PC"), 1800);
+      }
+
+      /* ───────────── Photos and files ───────────── */
+
+      $("send-file").onclick = () => $("file").click();
+      $("file").onchange = async () => {
+        const files = Array.from($("file").files || []);
+        $("file").value = "";
+        const note = $("file-note");
+        let ok = 0;
+        for (const [i, f] of files.entries()) {
+          note.textContent = `Sending ${f.name} (${i + 1} of ${files.length})…`;
+          try {
+            if (APP) {
+              const data = new Uint8Array(await f.arrayBuffer());
+              await window.__TAURI__.core.invoke("upload", data, {
+                headers: { addr: current.addr, id: phoneId, name: encodeURIComponent(f.name) },
+              });
+            } else {
+              const r = await fetch(`/upload?id=${phoneId}&name=${encodeURIComponent(f.name)}`, { method: "POST", body: f });
+              if (!r.ok) throw new Error(r.status === 413 ? "too big (200 MB at most)" : `the PC answered ${r.status}`);
+            }
+            ok++;
+          } catch (e) {
+            note.textContent = `${f.name}: ${e.message || e}`;
+            return;
+          }
+        }
+        note.textContent = ok ? `Sent ${ok === 1 ? files[0].name : ok + " files"}: it's in the PC's received files folder.` : "";
+      };
 
       /* ───────────── Mouse buttons ───────────── */
 

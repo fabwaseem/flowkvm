@@ -6,6 +6,13 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Phone remote:** a **More** panel with presentation controls (back, next, start, black
+  screen, end) and a laser pointer you hold, an **air mouse** (hold and tilt the phone; in the
+  app), the **clipboard** both ways, and **sending photos and files** to the PC. A **number
+  pad** under Keys, **your own buttons** under Shortcuts, and **Wake** for a sleeping PC in the
+  app's PC list.
+
 ## [0.9.1] - 2026-12-01
 
 ### Added
