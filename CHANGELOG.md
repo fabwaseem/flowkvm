@@ -6,6 +6,12 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-01
+
+### Added
+- **FlowKVM Remote** phone app redesigned in FlowKVM's look, with shortcut keys (Copy, Paste,
+  Undo, Switch app, Start) and pointer and scroll settings; Android and iPhone builds from CI.
+
 ### Changed
 - **Options that work across PCs are set once, on the PC that shares its keyboard and mouse**
   (two-way control, sound, lock together, keep awake, text formatting). The PCs it controls
