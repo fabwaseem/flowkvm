@@ -7,6 +7,8 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **"Stay during full-screen apps" on macOS:** the pointer stays on a Mac while a full-screen
+  app, game, video or presentation is in front (already on Windows and Linux X11).
 - **Key mappings per PC** (Devices → a PC → Key mappings): keys that type as other keys on
   that PC only, for example `CapsLock=Ctrl, RightAlt=Win`.
 - **Type on all PCs** (tray, Settings, Ctrl+Alt+Shift+A): everything typed on this PC is
