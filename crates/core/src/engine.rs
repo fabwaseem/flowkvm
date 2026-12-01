@@ -159,6 +159,8 @@ pub struct StatusSnapshot {
     pub disconnected_peers: Vec<String>,
     /// "Stay on this PC" is on: edges don't switch PCs.
     pub stay: bool,
+    /// "Type on all PCs" is on.
+    pub broadcast: bool,
     /// A full-screen app keeps the pointer on this PC right now.
     pub auto_stay: bool,
     /// PCs in PC-switch hotkey order (1, 2, ...): hex ids, "" for this PC. Host only.
@@ -244,6 +246,7 @@ pub(crate) fn router_options(cfg: &Config) -> RouterOptions {
             .unwrap_or_else(|_| Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap()),
         jump_modifiers: crate::hotkey::parse_modifiers(&cfg.input.switch_modifiers).ok(),
         stay_hotkey: Hotkey::parse(&cfg.input.stay_hotkey).ok(),
+        broadcast_hotkey: Hotkey::parse(&cfg.input.broadcast_hotkey).ok(),
         find_pointer: cfg.input.find_pointer,
         hot_corners: [
             &cfg.input.hot_corners.top_left,
@@ -502,6 +505,24 @@ impl Engine {
     }
 
     /// "Stay on this PC": edges stop switching PCs (hotkeys and the switcher still work).
+    /// "Type on all PCs": every key typed here is typed on every connected PC too (only on the
+    /// PC that shares its keyboard).
+    pub fn set_broadcast(&self, on: bool) -> Result<(), String> {
+        match &*self.inner.service.lock() {
+            Some(Service::Host { ctx, .. }) => ctx.router.send(RouterCommand::SetBroadcast(on)),
+            _ => return Err("Only the PC that shares its keyboard can type on all PCs.".into()),
+        }
+        self.inner.hub.emit(EngineEvent::Notice {
+            message: if on {
+                "Typing on all PCs".into()
+            } else {
+                "Typing on one PC again".into()
+            },
+        });
+        self.inner.hub.emit(EngineEvent::Status);
+        Ok(())
+    }
+
     pub fn set_stay(&self, on: bool) {
         self.inner.router_shared.stay.store(on, Relaxed);
         self.inner.hub.emit(EngineEvent::Status);
@@ -879,6 +900,7 @@ impl Engine {
                 .collect(),
             managed: i.policy.locked(),
             stay: i.router_shared.stay.load(Relaxed),
+            broadcast: i.router_shared.broadcast.load(Relaxed),
             auto_stay: i.router_shared.auto_stay.load(Relaxed),
             switch_order,
             wakeable: i
@@ -1779,6 +1801,17 @@ impl Inner {
                                 c.tell(id, crate::sync::Control::FindPointer);
                             }
                         }
+                        continue;
+                    }
+                    RouterEvent::BroadcastChanged(on) => {
+                        hub.emit(EngineEvent::Notice {
+                            message: if on {
+                                "Typing on all PCs".into()
+                            } else {
+                                "Typing on one PC again".into()
+                            },
+                        });
+                        hub.emit(EngineEvent::Status);
                         continue;
                     }
                     RouterEvent::StayChanged(on) => {

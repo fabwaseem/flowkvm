@@ -33,6 +33,7 @@ pub(crate) struct AppState {
     tray_status: MenuItem<Wry>,
     tray_sharing: CheckMenuItem<Wry>,
     tray_stay: CheckMenuItem<Wry>,
+    tray_broadcast: CheckMenuItem<Wry>,
     tray_switch: Submenu<Wry>,
     tray_update: MenuItem<Wry>,
     /// What the tray shows now (owner name, switch targets), to skip needless updates.
@@ -335,6 +336,13 @@ async fn current_network(app: AppHandle) -> String {
 fn set_stay(s: State<'_, AppState>, on: bool) {
     s.engine.set_stay(on);
     refresh_tray(&s);
+}
+
+#[tauri::command]
+fn set_broadcast(s: State<'_, AppState>, on: bool) -> Res<()> {
+    s.engine.set_broadcast(on)?;
+    refresh_tray(&s);
+    Ok(())
 }
 
 #[tauri::command]
@@ -728,6 +736,7 @@ pub(crate) fn refresh_tray(s: &AppState) {
     let _ = s.tray_status.set_text(text);
     let _ = s.tray_sharing.set_checked(st.sharing_enabled);
     let _ = s.tray_stay.set_checked(st.stay);
+    let _ = s.tray_broadcast.set_checked(st.broadcast);
 
     // Icon and tooltip show which PC has the pointer; "Switch to" lists the PCs.
     let owner = if st.control_is_local {
@@ -844,6 +853,14 @@ pub fn run() {
             )?;
             let stay =
                 CheckMenuItem::with_id(app, "stay", "Stay on this PC", true, false, None::<&str>)?;
+            let broadcast = CheckMenuItem::with_id(
+                app,
+                "broadcast",
+                "Type on all PCs",
+                true,
+                false,
+                None::<&str>,
+            )?;
             let switch = Submenu::with_id(app, "switch", "Switch to", false)?;
             let disconnect =
                 MenuItem::with_id(app, "disconnect", "Disconnect", true, None::<&str>)?;
@@ -872,6 +889,7 @@ pub fn run() {
                     &sep1,
                     &sharing,
                     &stay,
+                    &broadcast,
                     &switch,
                     &disconnect,
                     &emergency,
@@ -898,6 +916,11 @@ pub fn run() {
                         "stay" => {
                             let on = !s.engine.status().stay;
                             s.engine.set_stay(on);
+                            refresh_tray(&s);
+                        }
+                        "broadcast" => {
+                            let on = !s.engine.status().broadcast;
+                            let _ = s.engine.set_broadcast(on);
                             refresh_tray(&s);
                         }
                         id if id.starts_with("switch:") => {
@@ -1020,6 +1043,7 @@ pub fn run() {
                 tray_status: status,
                 tray_sharing: sharing,
                 tray_stay: stay,
+                tray_broadcast: broadcast,
                 tray_switch: switch,
                 tray_update: update_item,
                 tray_shown: Default::default(),
@@ -1149,6 +1173,7 @@ pub fn run() {
             get_transfers,
             cancel_transfer,
             set_stay,
+            set_broadcast,
             switch_to,
             wake_pc,
             power_all,

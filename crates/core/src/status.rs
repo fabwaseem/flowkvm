@@ -390,8 +390,7 @@ impl StatusHub {
         let mut h = self.clip_history.lock();
         // Text that just arrived from another PC is also "copied here" a moment later, when
         // it lands on this PC's clipboard: keep where it came from.
-        if h
-            .iter()
+        if h.iter()
             .any(|e| e.text == text && e.at.elapsed() < std::time::Duration::from_secs(3))
         {
             return;

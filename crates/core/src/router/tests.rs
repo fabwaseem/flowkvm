@@ -64,6 +64,7 @@ fn opts() -> RouterOptions {
         hotkey: Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap(),
         jump_modifiers: Some(crate::hotkey::parse_modifiers("Ctrl+Alt").unwrap()),
         stay_hotkey: Some(Hotkey::parse("Ctrl+Alt+Shift+S").unwrap()),
+        broadcast_hotkey: Some(Hotkey::parse("Ctrl+Alt+Shift+A").unwrap()),
         find_pointer: true,
         hot_corners: Default::default(),
         edge_hint: false,
@@ -834,4 +835,40 @@ fn near_an_edge_to_another_pc_its_name_shows() {
     f.mv(-1900, 500);
     assert_eq!(f.events.try_recv().unwrap(), RouterEvent::EdgeHint(None));
     assert!(f.events.try_recv().is_err());
+}
+
+#[test]
+fn typing_on_all_pcs_types_here_and_there() {
+    use flowkvm_protocol::keys::hid;
+    let mut f = fixture(64);
+    let a = hid::letter(b'A').unwrap();
+    let s = hid::letter(b'S').unwrap();
+    // The hotkey turns it on (and is swallowed).
+    assert!(
+        press(&mut f, &[hid::LEFT_CTRL, hid::LEFT_ALT, hid::LEFT_SHIFT, a])
+            .iter()
+            .any(|swallowed| *swallowed)
+    );
+    assert!(f.r.shared.broadcast.load(Relaxed));
+    assert_eq!(
+        f.events.try_recv().unwrap(),
+        RouterEvent::BroadcastChanged(true)
+    );
+    f.drain();
+    // A key: typed here (not swallowed) and sent to the laptop.
+    assert!(!f.r.on_key(s, false));
+    assert!(!f.r.on_key(s, true));
+    let sent = f.drain();
+    assert_eq!(
+        sent.iter()
+            .filter(|m| matches!(m, OutMsg::Input(InputEvent::Key(k)) if k.code == s))
+            .count(),
+        2
+    );
+    // Off: the laptop lets go of everything.
+    f.r.handle(RouterCommand::SetBroadcast(false));
+    assert!(f.drain().iter().any(|m| matches!(m, OutMsg::ReleaseAll)));
+    assert!(!f.r.on_key(s, false));
+    assert!(f.drain().is_empty(), "only here again");
+    f.r.on_key(s, true);
 }

@@ -7,6 +7,9 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Type on all PCs** (tray, Settings, Ctrl+Alt+Shift+A): everything typed on this PC is
+  typed on every connected PC too, for setting up several PCs at once. Turning it off lets go
+  of every key on the other PCs.
 - **Clipboard history across PCs** (Home): the last 25 texts copied on any PC, with the PC
   each came from; click one to copy it again, on every PC.
 - **UAC prompts and the sign-in screen on a Windows PC you control** (Settings, off by

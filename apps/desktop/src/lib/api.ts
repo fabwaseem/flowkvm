@@ -178,6 +178,8 @@ export interface StatusSnapshot {
   disconnected_peers: string[];
   /** "Stay on this PC": edges don't switch PCs. */
   stay: boolean;
+  /** "Type on all PCs" is on. */
+  broadcast: boolean;
   /** A full-screen app keeps the pointer on this PC right now. */
   auto_stay: boolean;
   /** PCs in hotkey order (1, 2, …): ids, "" for this PC. Only on the PC that shares. */
@@ -286,6 +288,7 @@ export interface Config {
     dim_other_screens: boolean;
     find_pointer: boolean;
     stay_apps: string[];
+    broadcast_hotkey: string;
     hot_corners: { top_left: string; top_right: string; bottom_left: string; bottom_right: string };
     accept_power_actions: boolean;
     edge_hint: boolean;
@@ -466,6 +469,7 @@ export const api = {
   wakePc: (machineId: string) => invoke<void>("wake_pc", { machineId }),
   diagnosticsBundle: () => invoke<string>("diagnostics_bundle"),
   powerAll: (action: PowerAction) => invoke<void>("power_all", { action }),
+  setBroadcast: (on: boolean) => invoke<void>("set_broadcast", { on }),
   clipboardHistory: () => invoke<ClipEntry[]>("clipboard_history"),
   copyFromHistory: (index: number) => invoke<boolean>("copy_from_history", { index }),
   clearClipboardHistory: () => invoke<void>("clear_clipboard_history"),
