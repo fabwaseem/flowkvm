@@ -20,6 +20,8 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | 0.7 | **Hotkeys to switch PCs** and a PC switcher (tray, Devices); **Stay on this PC** (hotkey, tray, sidebar, automatic in full-screen apps); edge rules (push, rest, hold a key; per PC); per-PC pointer and scroll speed; tray shows which PC has the pointer; battery, Wi-Fi and latency of each PC; **lock together**, wake the screen on arrival, **Wake-on-LAN**; use whichever keyboard and mouse you touch (automatic swap); Explorer **Send to** and a choosable folder for received files; formatted (HTML) clipboard text; one-click diagnostics zip; command line actions (`--switch`, `--stay`, `--wake`, `--send`); keyboard navigation and high-contrast pass |
 | 0.8 | Settings search and regrouping; options that work across PCs set once on the PC that shares; **sound** on Mac and Linux; **controllers** from Mac and Linux, one-click driver setup; phone remote QR code and the **FlowKVM Remote** phone app (source); command tests; fixes for two-way control, keep awake, large files, the drop zone |
 | 0.7 (also) | **Two-way control** (both PCs' keyboards and mice drive both, no swap); **drag files across the screen edge** (drop zone); **Linux Wayland** can control other PCs (InputCapture portal + libei); **phone remote** (touchpad and keyboard in a phone's browser); connect across networks by name (Tailscale, WireGuard, port forwarding); **game controllers** and **sound** follow the pointer; arrangements per network; keep awake together; commands on events (plugins) and a **local API**; managed settings (`policy.toml`) and an **MSI** installer; German and Spanish; formatted text from Mac and Linux; full-screen detection on Linux X11 |
+| 0.9 | **One phone remote** for the browser and the app (every touchpad gesture, keys, media, layouts, themes), the phone's pointer crosses PCs at the edge; **dim the other screens**, **find my pointer** (Ctrl or shake), **stay on a PC for chosen apps**, **hot corners**, **sleep / restart / shut down all PCs**, a label showing **where the pointer will go**; live phone typing |
+| 0.9.2 | Phone remote: **presentation mode** and laser pointer, **air mouse**, **number pad** and your own buttons, **clipboard both ways**, **photos and files** to the PC, **wake a PC** from the app; **UAC prompts and the sign-in screen** on Windows (optional SYSTEM helper); **clipboard history across PCs**; **type on all PCs at once**; **key mappings per PC**; full-screen detection on **macOS**; **pre-paired fleets** (`fleet_code`); **French and Portuguese** |
 
 ## Next
 
@@ -28,42 +30,17 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | **Code signing** | Removes "Windows protected your PC" and unlocks an EXE listing in the Microsoft Store; needs a paid certificate in Anjum Labs' name (SignPath's free programme was ruled out because it would show SignPath Foundation as the publisher); signing step in the release workflow | S (+ certificate cost) |
 | **Microsoft Store** | EXE listing after code signing; Store updates from CI via the submission API | S |
 | **Phone apps in the stores** | The app's source is in `apps/mobile` since 0.8; store listings need developer accounts, signing and store review | M (+ accounts) |
-| **More languages** | German and Spanish cover the main screens since 0.7; more languages, the installer, and longer help texts | S per language |
+| **More languages** | German, Spanish, French and Portuguese since 0.9.2; more languages, the installer, and longer help texts | S per language |
+| **Full-screen detection on Wayland** | Windows, macOS and Linux X11 have it; Wayland has no way for an app to see other apps' windows (would need one per desktop: GNOME extension, KDE script) | M |
 | **Mac sound without a loopback device** | Capture what a Mac plays with Core Audio taps (macOS 14.2+) instead of BlackHole | M |
-| **Pre-paired fleets** | Deploy pairings with managed settings, for offices that set up many desks | M |
-| **Full-screen detection on macOS and Wayland** | "Stay on this PC while a full-screen app is in front" works on Windows and Linux X11 | S |
-
-## Quick wins
-
-| Feature | What it does | Effort |
-|---|---|---|
-| **Dim the other screens** | Screens of the PCs that don't have the pointer dim a little, so you always see where you are; off during full-screen video | S |
-| **Find my pointer** | Shake the mouse or tap Ctrl and the pointer pulses on whichever PC it is on | S |
-| **Stay on a PC for chosen apps** | "Stay on this PC while a game or Photoshop is in front", per app, next to the full-screen rule | S |
-| **Hot corners** | Push into a screen corner to switch PCs, lock all PCs or open the PC switcher | S |
-| **Power actions for all PCs** | Sleep, restart or shut down every PC from the tray, next to Wake-on-LAN and lock together | S |
-| **Where the pointer will appear** | A mark on the next PC's screen edge shows where the pointer will arrive before it crosses | S |
-
-## Phone remote
-
-| Feature | What it does | Effort |
-|---|---|---|
-| **Presentation mode** | Big next / previous slide buttons, blank screen, and a laser-pointer highlight while held | S |
-| **Air mouse** | Tilt the phone to move the pointer (motion sensor) | S |
-| **Number pad and macro pad** | A full number pad, and buttons of your own that send any shortcut | S |
-| **Phone clipboard** | Send text and photos from the phone to the PC, and get the PC's clipboard on the phone | M |
-| **Wake a PC from the phone** | Wake-on-LAN from the app's PC list | S |
 
 ## Bigger features
 
-| Feature | What it does | Effort |
-|---|---|---|
-| **Clipboard history across PCs** | Pick one of the last things copied on any PC | M |
-| **Type on all PCs at once** | Broadcast keyboard input to several PCs, for setting up many machines | M |
-| **Notifications from other PCs** | A notification on the laptop shows on the screen you are using | M |
-| **A phone or tablet as a screen** | Use a phone or tablet as a small extra screen for a PC | L |
-| **Key mappings per PC** | Your own key remaps for each PC, beyond the Ctrl / Cmd swap | M |
-| **Share a USB device** | Use a webcam, printer or other USB device of one PC from another | L |
+| Feature | What it does | What it needs | Effort |
+|---|---|---|---|
+| **Notifications from other PCs** | A notification on the laptop shows on the screen you are using | Windows only lets packaged (Store/MSIX) apps read notifications; macOS has no API for other apps' notifications | M (+ MSIX packaging) |
+| **A phone or tablet as a screen** | Use a phone or tablet as a small extra screen for a PC | A virtual display driver on Windows (signed by Microsoft) and screen capture + video streaming | L |
+| **Share a USB device** | Use a webcam, printer or other USB device of one PC from another | A USB-over-network driver (like usbip-win), kernel-signed | L |
 
 ## Cross-platform (macOS and Linux)
 
