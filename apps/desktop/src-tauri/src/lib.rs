@@ -19,7 +19,6 @@ use tokio::sync::broadcast::error::RecvError;
 mod cli;
 mod dropzone;
 mod halo;
-mod local_api;
 mod phone;
 mod popup;
 mod send_to;
@@ -136,10 +135,6 @@ fn save_config(app: AppHandle, s: State<'_, AppState>, config: Config) -> Res<()
     let autostart = config.app.start_with_windows;
     let send_to = config.app.send_to_menu;
     let send_to_changed = s.engine.config().app.send_to_menu != send_to;
-    let api_changed = {
-        let old = s.engine.config().app;
-        old.local_api != config.app.local_api || old.local_api_port != config.app.local_api_port
-    };
     let phone_changed = {
         let old = s.engine.config().app;
         old.phone_remote != config.app.phone_remote || old.phone_port != config.app.phone_port
@@ -147,9 +142,6 @@ fn save_config(app: AppHandle, s: State<'_, AppState>, config: Config) -> Res<()
     s.engine.update_config(config)?;
     if send_to_changed {
         send_to::sync(send_to);
-    }
-    if api_changed {
-        local_api::sync(&app);
     }
     if phone_changed {
         phone::sync(&app);
@@ -279,23 +271,6 @@ async fn setup_gamepads(s: State<'_, AppState>) -> Res<()> {
         .map_err(|e| e.to_string())?
 }
 
-/// Local API: its address and the token scripts send.
-#[tauri::command]
-fn local_api_info(s: State<'_, AppState>, renew: bool) -> Res<(String, String)> {
-    let dir = std::path::PathBuf::from(&s.engine.status().config_dir);
-    let tok = if renew {
-        local_api::new_token(&dir)
-    } else {
-        local_api::token(&dir)
-    }
-    .ok_or("Couldn't save the token.")?;
-    Ok((
-        format!("http://127.0.0.1:{}", s.engine.config().app.local_api_port),
-        tok,
-    ))
-}
-
-/// A QR code (SVG) of a phone remote address, for the phone's camera.
 #[tauri::command]
 fn qr_svg(text: String) -> Res<String> {
     if !text.starts_with("http://") || text.len() > 200 {
@@ -888,7 +863,6 @@ pub fn run() {
                 mica,
             });
             send_to::sync(app.state::<AppState>().engine.config().app.send_to_menu);
-            local_api::sync(app.handle());
             phone::sync(app.handle());
             // Started with a command line action and no window wanted (e.g. --send).
             let args: Vec<String> = std::env::args().collect();
@@ -1010,7 +984,6 @@ pub fn run() {
             apply_profile,
             current_network,
             phone_info,
-            local_api_info,
             qr_svg,
             test_hook,
             gamepad_info,

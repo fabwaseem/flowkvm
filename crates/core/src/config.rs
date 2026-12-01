@@ -78,11 +78,6 @@ pub struct NetworkConfig {
     pub bind_address: String,
     /// Client: manual host address ("192.168.1.10" or "192.168.1.10:47800"); empty = discovery.
     pub host_address: String,
-    /// Relay server for PCs on different networks ("relay.example.com" or "host:port");
-    /// empty = no relay. Used when the other PC can't be reached directly.
-    pub relay: String,
-    /// Token the relay asks for (if it asks for one).
-    pub relay_token: String,
     pub discovery: bool,
     pub auto_reconnect: bool,
     pub heartbeat_ms: u64,
@@ -101,8 +96,6 @@ impl Default for NetworkConfig {
             discovery_port: DEFAULT_DISCOVERY_PORT,
             bind_address: "0.0.0.0".into(),
             host_address: String::new(),
-            relay: String::new(),
-            relay_token: String::new(),
             discovery: true,
             auto_reconnect: true,
             heartbeat_ms: 250,
@@ -141,9 +134,6 @@ pub struct InputConfig {
     pub per_pc: Vec<PcSettings>,
     /// Locking one PC locks the other connected PCs too.
     pub lock_together: bool,
-    /// On the controlled PC: touching its own keyboard or mouse makes it the one that
-    /// shares (the two PCs swap), so either PC's keyboard and mouse can drive both.
-    pub follow_touch: bool,
     /// While you use one PC, the connected PCs don't go to sleep or turn their screens off.
     pub keep_awake_together: bool,
     /// Game controllers on this PC work on the PC that has the pointer.
@@ -254,7 +244,6 @@ impl Default for InputConfig {
             edge: EdgeConfig::default(),
             per_pc: Vec::new(),
             lock_together: false,
-            follow_touch: false,
             keep_awake_together: false,
             share_gamepads: false,
             audio_follows_pointer: false,
@@ -308,18 +297,11 @@ pub struct AppConfig {
     pub auto_check_updates: bool,
     /// "FlowKVM (other PC)" in Explorer's Send to menu.
     pub send_to_menu: bool,
-    /// Local API for scripts and Stream Deck: http://127.0.0.1:<port> with the token in
-    /// `api-token` in the data folder.
-    pub local_api: bool,
-    pub local_api_port: u16,
     /// Language of the app ("de", "es", …); empty: the system's.
     pub language: String,
     /// Serve the phone remote (touchpad and keyboard in a phone's browser) on the network.
     pub phone_remote: bool,
     pub phone_port: u16,
-    /// Options that work across PCs (both keyboards both ways, lock together…) are kept the
-    /// same on connected PCs: changing one here changes it there, and the other way round.
-    pub sync_shared_settings: bool,
 }
 
 impl Default for AppConfig {
@@ -330,12 +312,9 @@ impl Default for AppConfig {
             log_level: "info".into(),
             auto_check_updates: true,
             send_to_menu: true,
-            local_api: false,
-            local_api_port: 47809,
             language: String::new(),
             phone_remote: false,
             phone_port: 47812,
-            sync_shared_settings: true,
         }
     }
 }
@@ -737,11 +716,10 @@ allow_new_pairings = false
     }
 }
 
-/// Options that only make sense when connected PCs agree, with their names in Settings; kept
-/// the same on all of them when `app.sync_shared_settings` is on.
-pub const SHARED_SETTINGS: [(&str, &str); 6] = [
+/// Options that work across PCs, with their names in Settings. They are set on the PC that
+/// shares its keyboard and mouse; the PCs it controls follow its values.
+pub const SHARED_SETTINGS: [(&str, &str); 5] = [
     ("two_way", "Both keyboards and mice work both ways"),
-    ("follow_touch", "Use whichever keyboard and mouse you touch"),
     ("audio_follows_pointer", "Sound follows the pointer"),
     ("lock_together", "Lock together"),
     ("keep_awake_together", "Keep awake together"),
@@ -753,7 +731,6 @@ impl Config {
     pub fn shared_setting(&self, name: &str) -> Option<bool> {
         Some(match name {
             "two_way" => self.input.two_way,
-            "follow_touch" => self.input.follow_touch,
             "audio_follows_pointer" => self.input.audio_follows_pointer,
             "lock_together" => self.input.lock_together,
             "keep_awake_together" => self.input.keep_awake_together,
@@ -766,7 +743,6 @@ impl Config {
     pub fn set_shared_setting(&mut self, name: &str, on: bool) -> bool {
         let slot = match name {
             "two_way" => &mut self.input.two_way,
-            "follow_touch" => &mut self.input.follow_touch,
             "audio_follows_pointer" => &mut self.input.audio_follows_pointer,
             "lock_together" => &mut self.input.lock_together,
             "keep_awake_together" => &mut self.input.keep_awake_together,

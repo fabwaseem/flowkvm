@@ -1701,8 +1701,9 @@ impl Inner {
     fn update_config(self: &Arc<Self>, new: Config) -> Result<(), String> {
         let new = self.policy.apply(&new);
         let old = self.cfg.read().clone();
-        // Options that work across PCs: changed here, changed on the connected PCs too.
-        let changed: Vec<(&str, bool)> = if new.app.sync_shared_settings {
+        // Options that work across PCs are set on the PC that shares: it passes them on.
+        let host = matches!(&*self.service.lock(), Some(Service::Host { .. }));
+        let changed: Vec<(&str, bool)> = if host {
             crate::config::SHARED_SETTINGS
                 .iter()
                 .filter_map(|(name, _)| {
@@ -1716,39 +1717,23 @@ impl Inner {
         for (name, on) in &changed {
             self.send_to_peers(crate::sync::Control::Setting(name.to_string(), *on));
         }
-        if changed.iter().any(|(n, _)| *n == "two_way") {
-            // That one restarts the connection: let the message go out first.
-            std::thread::sleep(Duration::from_millis(300));
-        }
         self.apply_config(new)
     }
 
-    /// A connected PC changed an option that works across PCs: match it here (unless this PC
-    /// doesn't keep them in step, or the setting is managed).
+    /// The PC that shares set an option that works across PCs: follow it here (this PC is
+    /// controlled by it). Quietly: the option is shown as set on that PC.
     fn apply_peer_setting(self: &Arc<Self>, name: &str, on: bool, peer: &str) {
+        if !matches!(&*self.service.lock(), Some(Service::Client { .. })) {
+            return; // only the PC that shares decides
+        }
         let mut c = self.cfg.read().clone();
-        if !c.app.sync_shared_settings || c.shared_setting(name) == Some(on) {
+        if c.shared_setting(name) == Some(on) || !c.set_shared_setting(name, on) {
             return;
         }
-        if !c.set_shared_setting(name, on) {
-            return;
-        }
-        let label = crate::config::SHARED_SETTINGS
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map(|(_, l)| *l)
-            .unwrap_or(name);
+        tracing::info!(name, on, from = peer, "following the sharing PC's setting");
         match self.apply_config(c) {
-            Ok(()) if self.cfg.read().shared_setting(name) == Some(on) => {
-                self.hub.emit(EngineEvent::Notice {
-                    message: format!(
-                        "\u{201c}{label}\u{201d} turned {} here too, to match {peer}.",
-                        if on { "on" } else { "off" }
-                    ),
-                })
-            }
-            Ok(()) => {} // managed by the organization: unchanged
-            Err(e) => tracing::warn!(error = %e, name, "couldn't match a shared setting"),
+            Ok(()) => self.hub.emit(EngineEvent::ConfigChanged),
+            Err(e) => tracing::warn!(error = %e, name, "couldn't follow a shared setting"),
         }
     }
 
@@ -1763,8 +1748,7 @@ impl Inner {
         new.save(&self.config_path).map_err(|e| e.to_string())?;
         *self.cfg.write() = new.clone();
         let _ = crate::logging::set_level(&new.app.log_level);
-        let restart = old.input.two_way != new.input.two_way
-            || old.role != new.role
+        let restart = old.role != new.role
             || old.network != new.network
             || old.machine_name != new.machine_name;
         if restart {
@@ -1994,50 +1978,6 @@ impl Inner {
         self.discovery_tasks.lock().push(task);
     }
 
-    /// "Use whichever keyboard and mouse you touch": on the controlled PC, input that FlowKVM
-    /// didn't inject means someone is using this PC's own keyboard or mouse, so the two PCs
-    /// swap and this one shares from now on.
-    fn spawn_follow_touch(self: &Arc<Self>, ctx: Arc<ClientCtx>) -> JoinHandle<()> {
-        const POLL: Duration = Duration::from_millis(250);
-        let inner = Arc::downgrade(self);
-        self.rt.spawn(async move {
-            let mut tick = tokio::time::interval(POLL);
-            let mut last_injected = ctx.inject_stats.injected.get();
-            let mut last_swap: Option<Instant> = None;
-            loop {
-                tick.tick().await;
-                let Some(i) = inner.upgrade() else { break };
-                let injected = ctx.inject_stats.injected.get();
-                let ours = injected != last_injected;
-                last_injected = injected;
-                let (follow, two_way) = {
-                    let c = i.cfg.read();
-                    (c.input.follow_touch, c.input.two_way)
-                };
-                // Two-way control already lets this PC's keyboard and mouse reach the host.
-                if !follow || two_way || ours {
-                    continue;
-                }
-                let touched = i
-                    .platform
-                    .idle_ms()
-                    .is_some_and(|ms| ms < POLL.as_millis() as u64);
-                let one_peer = {
-                    let s = i.hub.sessions.read();
-                    s.len() == 1 && s[0].peer_can(flowkvm_protocol::caps::SWAP_ROLES)
-                };
-                let calm = last_swap.is_none_or(|t| t.elapsed() > Duration::from_secs(5));
-                if touched && one_peer && calm {
-                    last_swap = Some(Instant::now());
-                    tracing::info!("this PC's own keyboard or mouse was used: swapping");
-                    if let Err(e) = i.reverse_connection() {
-                        tracing::debug!(error = %e, "swap on touch skipped");
-                    }
-                }
-            }
-        })
-    }
-
     fn start_client(self: &Arc<Self>, cfg: &Config) -> Result<Service, String> {
         let injector = InjectorThread::spawn(
             self.platform.input_sink(),
@@ -2062,14 +2002,12 @@ impl Inner {
             transfers: self.transfers.clone(),
             wake: self.wake.clone(),
             capture: Mutex::new(None),
-            relay_route: Mutex::new(None),
         });
         *self.hub.local_monitors.write() = self.platform.monitors();
         let mut tasks = Vec::new();
         let c = ctx.clone();
         tasks.push(self.rt.spawn(run_client(c)));
         tasks.push(self.spawn_wifi_keeper());
-        tasks.push(self.spawn_follow_touch(ctx.clone()));
         self.sync_audio(true);
         Ok(Service::Client {
             ctx,
@@ -2276,10 +2214,17 @@ impl Inner {
 
     fn apply_live(&self) {
         let cfg = self.cfg.read().clone();
-        if let Some(Service::Host { ctx, .. }) = &*self.service.lock() {
-            ctx.router
-                .send(RouterCommand::SetOptions(router_options(&cfg)));
-            ctx.rebuild_layout();
+        match &*self.service.lock() {
+            Some(Service::Host { ctx, .. }) => {
+                ctx.router
+                    .send(RouterCommand::SetOptions(router_options(&cfg)));
+                // Also tells the controlled PCs where their screens are (two-way control).
+                ctx.rebuild_layout();
+            }
+            Some(Service::Client { ctx, .. }) if !cfg.input.two_way => {
+                crate::client::stop_capture(ctx);
+            }
+            _ => {}
         }
         self.router_shared
             .sharing

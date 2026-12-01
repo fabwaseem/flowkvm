@@ -54,8 +54,6 @@ pub struct ClientCtx {
     pub transfers: Arc<Transfers>,
     /// Network adapters of paired PCs, for Wake-on-LAN.
     pub wake: Arc<crate::wake::WakeBook>,
-    /// Set while connected through a relay: the transfer connection goes the same way.
-    pub relay_route: Mutex<Option<RelayRoute>>,
     /// Two-way control: this PC's own keyboard and mouse, captured for the host.
     pub capture: Mutex<Option<TwoWay>>,
 }
@@ -160,42 +158,6 @@ mod address_tests {
     }
 }
 
-/// How to reach the host through a relay.
-#[derive(Debug, Clone)]
-pub struct RelayRoute {
-    pub relay: String,
-    pub token: String,
-    pub room: String,
-    /// The relay's address (shown as the other PC's address).
-    pub addr: SocketAddr,
-}
-
-/// The relay route to the paired host, when a relay is set.
-async fn relay_route(ctx: &ClientCtx) -> Option<RelayRoute> {
-    let (relay, token) = {
-        let c = ctx.cfg.read();
-        (
-            c.network.relay.trim().to_string(),
-            c.network.relay_token.trim().to_string(),
-        )
-    };
-    if relay.is_empty() {
-        return None;
-    }
-    let host = ctx
-        .store
-        .peers()
-        .into_iter()
-        .find(|p| p.role == Role::Host)?;
-    let addr = flowkvm_networking::relay::resolve(&relay).await.ok()?;
-    Some(RelayRoute {
-        room: flowkvm_security::relay_room(&ctx.store.identity.fingerprint, &host.fingerprint),
-        relay,
-        token,
-        addr,
-    })
-}
-
 /// This PC's own capture while two-way control is on.
 pub struct TwoWay {
     pub sink: Arc<dyn crate::platform::RouterSink>,
@@ -239,6 +201,9 @@ fn start_two_way(
         layout.place_monitor(0, i, Rect::new(r.0, r.1, r.2, r.3));
     }
     let mut cur = ctx.capture.lock();
+    if tx.is_closed() {
+        return; // that connection ended while this was starting
+    }
     if let Some(c) = cur.as_ref() {
         c.sink.send(crate::router::RouterCommand::SetLayout(layout));
         return;
@@ -259,9 +224,25 @@ fn start_two_way(
                 tx,
             });
             tracing::info!("two-way control: this PC's keyboard and mouse can reach the host");
+            let (caps, detail) = ctx.platform.capabilities();
+            if caps & flowkvm_protocol::caps::CAPTURE == 0 {
+                ctx.hub.emit(EngineEvent::Notice {
+                    message: format!(
+                        "To use this PC's own keyboard and mouse on the other PC, allow it first. {detail}"
+                    ),
+                });
+            }
             *cur = Some(TwoWay { sink, state });
         }
         Err(e) => tracing::warn!(error = %e, "two-way control: can't capture input here"),
+    }
+}
+
+/// Stop capturing this PC's own keyboard and mouse (two-way control turned off).
+pub fn stop_capture(ctx: &ClientCtx) {
+    if ctx.capture.lock().take().is_some() {
+        ctx.platform.stop_hooks();
+        tracing::info!("two-way control off");
     }
 }
 
@@ -306,15 +287,7 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
             continue;
         }
         let pairing = ctx.pending_pair.lock().clone();
-        // Not on this network: through the relay, when one is set and this PC is paired.
-        let direct = ctx.choose_target(pairing.as_ref());
-        let relay = if direct.is_none() && pairing.is_none() {
-            relay_route(&ctx).await
-        } else {
-            None
-        };
-        let addr = direct.or(relay.as_ref().map(|r| r.addr));
-        let Some(addr) = addr else {
+        let Some(addr) = ctx.choose_target(pairing.as_ref()) else {
             let detail = if ctx.store.peers().iter().any(|p| p.role == Role::Host) {
                 "Looking for the paired PC on the network…"
             } else {
@@ -334,35 +307,10 @@ pub async fn run_client(ctx: Arc<ClientCtx>) {
         } else {
             ConnState::Connecting
         };
-        ctx.hub.set_state(
-            state,
-            match &relay {
-                Some(r) => format!("Connecting through the relay {}", r.relay),
-                None => format!("Connecting to {addr}"),
-            },
-        );
-        *ctx.relay_route.lock() = relay.clone();
+        ctx.hub.set_state(state, format!("Connecting to {addr}"));
 
         let attempt = async {
-            let conn = match &relay {
-                None => transport.connect(addr).await.map_err(Attempt::Net)?,
-                Some(r) => {
-                    let tcp = flowkvm_networking::relay::relay_connect(
-                        &r.relay,
-                        &r.room,
-                        "main",
-                        flowkvm_networking::relay::RelayRole::Client,
-                        &r.token,
-                        Duration::from_secs(8),
-                    )
-                    .await
-                    .map_err(Attempt::Net)?;
-                    transport
-                        .connect_stream(tcp, addr)
-                        .await
-                        .map_err(Attempt::Net)?
-                }
-            };
+            let conn = transport.connect(addr).await.map_err(Attempt::Net)?;
             if let Some(expected) = pairing.as_ref().and_then(|p| p.expect_host) {
                 if conn.peer_fingerprint != expected {
                     return Err(Attempt::Net(NetError::Other(
@@ -579,9 +527,8 @@ pub async fn run_session<R, W>(
     let stats = ctx.inject_stats.clone();
     let hub = ctx.hub.clone();
     let mut my_info = crate::host::local_peer_info(&*ctx.platform, false);
-    if ctx.cfg.read().input.two_way {
-        my_info.caps |= flowkvm_protocol::caps::TWO_WAY;
-    }
+    // Understands two-way control; the PC that shares decides whether it is on.
+    my_info.caps |= flowkvm_protocol::caps::TWO_WAY;
     // Two-way control: what this PC's own capture sends to the host.
     let (out_tx, mut out_rx) =
         mpsc::channel::<crate::router::Outgoing>(crate::router::SESSION_QUEUE);
@@ -790,10 +737,11 @@ pub async fn run_session<R, W>(
                     )?;
                 }
                 Message::Arrangement { host, yours } => {
-                    let wanted = rctx.cfg.read().input.two_way;
-                    if wanted {
-                        start_two_way(&rctx, sid, &host, &yours, out_tx.clone());
-                    }
+                    // The PC that shares turned two-way control on. Starting capture can wait
+                    // (a permission prompt on a Mac): never in this loop, which must keep
+                    // reading or the connection times out.
+                    let (c, tx) = (rctx.clone(), out_tx.clone());
+                    std::thread::spawn(move || start_two_way(&c, sid, &host, &yours, tx));
                     forward(
                         &rctx,
                         InjectCmd::Seen {
@@ -965,24 +913,7 @@ fn spawn_transfer_link(
         };
         let transport = TcpTlsTransport::new(tls, Duration::from_secs(5));
         loop {
-            let route = ctx.relay_route.lock().clone();
-            let conn = match route {
-                None => transport.connect(addr).await,
-                Some(r) => match flowkvm_networking::relay::relay_connect(
-                    &r.relay,
-                    &r.room,
-                    "xfer",
-                    flowkvm_networking::relay::RelayRole::Client,
-                    &r.token,
-                    Duration::from_secs(8),
-                )
-                .await
-                {
-                    Ok(tcp) => transport.connect_stream(tcp, addr).await,
-                    Err(e) => Err(e),
-                },
-            };
-            match conn {
+            match transport.connect(addr).await {
                 Ok(conn) => {
                     let (r, w) = tokio::io::split(conn.stream);
                     let mut r = FrameReader::new(r);
