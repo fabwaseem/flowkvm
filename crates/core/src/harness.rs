@@ -160,6 +160,7 @@ impl Harness {
                 hotkey: crate::hotkey::Hotkey::parse("Ctrl+Alt+Shift+F12").unwrap(),
                 jump_modifiers: None,
                 stay_hotkey: None,
+                broadcast_hotkey: None,
                 find_pointer: false,
                 hot_corners: Default::default(),
                 edge_hint: false,

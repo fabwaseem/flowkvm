@@ -237,6 +237,17 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
             </SubRow>
           ))}
         </Expander>
+        <Expander
+          icon={KeyboardIcon}
+          title="Type on all PCs"
+          description="Everything you type here is typed on every connected PC too: for setting up several PCs at once"
+          keywords="broadcast type all pcs same time keyboard multiple"
+          header={<Toggle checked={status.broadcast} onChange={(v) => api.setBroadcast(v).then(refresh).catch((e) => push("error", errorText(e)))} label="Type on all PCs" />}
+        >
+          <SubRow title="Shortcut" description="Turns it on and off from anywhere. Leave empty for none.">
+            <CommitText value={cfg.input.broadcast_hotkey} className="w-[200px] font-mono" placeholder="None" onCommit={(v) => update((c) => (c.input.broadcast_hotkey = v))} />
+          </SubRow>
+        </Expander>
         <SettingsCard icon={KeyboardIcon} title="Release shortcut" description="Brings the pointer back to this PC and releases every key, from anywhere" keywords="emergency stuck keys hotkey">
           <CommitText value={cfg.input.emergency_hotkey} className="w-[200px] font-mono" onCommit={(v) => update((c) => (c.input.emergency_hotkey = v))} />
         </SettingsCard>

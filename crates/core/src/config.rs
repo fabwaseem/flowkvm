@@ -117,6 +117,8 @@ pub struct InputConfig {
     pub switch_modifiers: String,
     /// Turns "Stay on this PC" on and off. Empty: no hotkey.
     pub stay_hotkey: String,
+    /// Turns "Type on all PCs" on and off. Empty: no hotkey.
+    pub broadcast_hotkey: String,
     /// Stay on this PC while a full-screen app (a game, a video) is in front.
     pub stay_in_fullscreen: bool,
     /// Stay on this PC while one of these apps is in front ("photoshop", "game.exe").
@@ -242,6 +244,7 @@ impl Default for InputConfig {
             find_pointer: true,
             switch_modifiers: "Ctrl+Alt".into(),
             stay_hotkey: "Ctrl+Alt+Shift+S".into(),
+            broadcast_hotkey: "Ctrl+Alt+Shift+A".into(),
             stay_in_fullscreen: false,
             stay_apps: Vec::new(),
             hot_corners: HotCorners::default(),
