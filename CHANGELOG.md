@@ -6,6 +6,8 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-05
+
 ### Added
 - **Synced settings**: options that matter across PCs stay the same on every connected PC.
   Change one on any PC and the others follow: highlight the pointer, show where the pointer
