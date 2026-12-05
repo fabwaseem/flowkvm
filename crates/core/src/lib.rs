@@ -5,6 +5,8 @@
 //! the headless daemon and tests.
 
 pub mod bundle;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod cam;
 pub mod client;
 pub mod config;
 pub mod engine;

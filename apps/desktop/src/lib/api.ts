@@ -182,6 +182,8 @@ export interface StatusSnapshot {
   broadcast: boolean;
   /** Microphone sharing: the microphone apps here choose (null: no virtual cable installed). */
   virtual_mic: string | null;
+  /** Camera sharing: the camera apps here choose (null: no virtual camera installed). */
+  virtual_cam: string | null;
   /** A full-screen app keeps the pointer on this PC right now. */
   auto_stay: boolean;
   /** PCs in hotkey order (1, 2, …): ids, "" for this PC. Only on the PC that shares. */
@@ -295,6 +297,8 @@ export interface Config {
     accept_power_actions: boolean;
     /** Use this paired PC's microphone here (machine id; empty: off). */
     mic_from: string;
+    /** Use this paired PC's camera here (machine id; empty: off). */
+    cam_from: string;
     edge_hint: boolean;
     switch_modifiers: string;
     stay_hotkey: string;
