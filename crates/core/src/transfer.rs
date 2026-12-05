@@ -53,6 +53,11 @@ pub fn peer_supports_lazy(version: &str) -> bool {
     parse_version(version) >= LAZY_PEER_VERSION
 }
 
+/// Does a peer reporting `version` share its microphone (and understand the request)?
+pub fn peer_supports_mic(version: &str) -> bool {
+    parse_version(version) >= (0, 9, 3)
+}
+
 /// Does a peer reporting `version` take sound on the transfer link?
 pub fn peer_supports_audio(version: &str) -> bool {
     parse_version(version) >= (0, 7, 0)
@@ -145,6 +150,22 @@ enum LinkCmd {
         channels: u8,
         pcm: Vec<u8>,
     },
+    /// Ask the peer to send its microphone, or to stop.
+    MicControl(bool),
+    /// This PC's microphone, for the peer that asked for it.
+    MicAudio {
+        rate: u32,
+        channels: u8,
+        pcm: Vec<u8>,
+    },
+    /// Ask the peer to send its camera, or to stop.
+    CamControl(bool),
+    /// One frame of this PC's camera, for the peer that asked for it.
+    CamFrame {
+        width: u16,
+        height: u16,
+        jpeg: Vec<u8>,
+    },
     /// The peer asked for an entry (or everything) of what we announced.
     Serve {
         id: u64,
@@ -164,6 +185,12 @@ struct Link {
     lazy: bool,
     /// The peer takes sound on this link (0.7+).
     audio: bool,
+    /// The peer shares its microphone and understands the request (0.9.3+).
+    mic: bool,
+    /// The peer asked for this PC's microphone.
+    mic_wanted: bool,
+    /// The peer asked for this PC's camera.
+    cam_wanted: bool,
 }
 
 /// One pending fetch on the receiving side: data for the reader that asked for it.
@@ -195,6 +222,14 @@ pub struct Transfers {
     /// Hash of the picture/file list last sent or received: an unchanged clipboard (or our
     /// own write coming back) is not sent again.
     last_hash: AtomicU64,
+    /// This PC's microphone, recording while a peer wants it.
+    mic_capture: Mutex<Option<Box<dyn Send>>>,
+    /// Peers this PC asked for their microphone.
+    mic_asked: Mutex<HashSet<[u8; 16]>>,
+    /// This PC's camera, capturing while a peer wants it.
+    cam_capture: Mutex<Option<Box<dyn Send>>>,
+    /// Peers this PC asked for their camera.
+    cam_asked: Mutex<HashSet<[u8; 16]>>,
     /// The files last announced to lazy peers, kept to serve their fetches.
     announced: Mutex<Option<Arc<Outgoing>>>,
     /// Receiving: fetches in progress, by (peer, transfer id, entry index).
@@ -260,6 +295,10 @@ impl Transfers {
             inbox,
             last_hash: AtomicU64::new(0),
             announced: Mutex::new(None),
+            mic_capture: Mutex::new(None),
+            mic_asked: Mutex::new(HashSet::new()),
+            cam_capture: Mutex::new(None),
+            cam_asked: Mutex::new(HashSet::new()),
             parts: Mutex::new(HashMap::new()),
             offers: Mutex::new(HashMap::new()),
         });
@@ -359,6 +398,123 @@ impl Transfers {
         for l in self.links.lock().values().filter(|l| l.audio) {
             for chunk in pcm.chunks(flowkvm_protocol::MAX_AUDIO_BYTES & !3) {
                 let _ = l.tx.try_send(LinkCmd::Audio {
+                    rate,
+                    channels: channels.min(8) as u8,
+                    pcm: chunk.to_vec(),
+                });
+            }
+        }
+    }
+
+    /// Use the microphone of PC `from` here (None: none). Asks that PC to send it and tells
+    /// any other one to stop; repeated calls only send what changed (links that came back
+    /// are asked again).
+    pub fn use_mic_from(&self, from: Option<[u8; 16]>) {
+        let links: Vec<([u8; 16], mpsc::Sender<LinkCmd>)> = self
+            .links
+            .lock()
+            .iter()
+            .filter(|(_, l)| l.mic)
+            .map(|(id, l)| (*id, l.tx.clone()))
+            .collect();
+        let mut asked = self.mic_asked.lock();
+        asked.retain(|id| links.iter().any(|(l, _)| l == id));
+        for (id, tx) in links {
+            let want = from == Some(id);
+            if want != asked.contains(&id) && tx.try_send(LinkCmd::MicControl(want)).is_ok() {
+                if want {
+                    asked.insert(id);
+                } else {
+                    asked.remove(&id);
+                }
+            }
+        }
+    }
+
+    /// Use the camera of PC `from` here (None: none), like [`Self::use_mic_from`].
+    pub fn use_cam_from(&self, from: Option<[u8; 16]>) {
+        let links: Vec<([u8; 16], mpsc::Sender<LinkCmd>)> = self
+            .links
+            .lock()
+            .iter()
+            .filter(|(_, l)| l.mic)
+            .map(|(id, l)| (*id, l.tx.clone()))
+            .collect();
+        let mut asked = self.cam_asked.lock();
+        asked.retain(|id| links.iter().any(|(l, _)| l == id));
+        for (id, tx) in links {
+            let want = from == Some(id);
+            if want != asked.contains(&id) && tx.try_send(LinkCmd::CamControl(want)).is_ok() {
+                if want {
+                    asked.insert(id);
+                } else {
+                    asked.remove(&id);
+                }
+            }
+        }
+    }
+
+    /// Capture this PC's camera while some peer wants it.
+    fn update_cam_capture(self: &Arc<Self>) {
+        let wanted = self.links.lock().values().any(|l| l.cam_wanted);
+        let mut cap = self.cam_capture.lock();
+        if wanted && cap.is_none() {
+            let me = Arc::downgrade(self);
+            *cap = self.platform.start_cam_capture(Box::new(move |w, h, jpeg| {
+                if jpeg.len() > flowkvm_protocol::MAX_CAM_FRAME_BYTES {
+                    return; // a very detailed frame: skip it
+                }
+                if let Some(t) = me.upgrade() {
+                    for l in t.links.lock().values().filter(|l| l.cam_wanted) {
+                        let _ = l.tx.try_send(LinkCmd::CamFrame {
+                            width: w,
+                            height: h,
+                            jpeg: jpeg.clone(),
+                        });
+                    }
+                }
+            }));
+            if cap.is_none() {
+                tracing::warn!("couldn't capture the camera");
+            }
+        } else if !wanted && cap.is_some() {
+            *cap = None;
+            tracing::info!("stopped sharing the camera");
+        }
+    }
+
+    /// Record this PC's microphone while some peer wants it.
+    fn update_mic_capture(self: &Arc<Self>) {
+        let wanted = self.links.lock().values().any(|l| l.mic_wanted);
+        let mut cap = self.mic_capture.lock();
+        if wanted && cap.is_none() {
+            let me = Arc::downgrade(self);
+            *cap = self
+                .platform
+                .start_mic_capture(Box::new(move |rate, ch, s| {
+                    if let Some(t) = me.upgrade() {
+                        t.send_mic(rate, ch, s);
+                    }
+                }));
+            if cap.is_some() {
+                tracing::info!("sharing this PC's microphone");
+            } else {
+                tracing::warn!("couldn't record the microphone");
+            }
+        } else if !wanted && cap.is_some() {
+            *cap = None;
+            tracing::info!("stopped sharing the microphone");
+        }
+    }
+
+    fn send_mic(&self, rate: u32, channels: u16, samples: &[i16]) {
+        let mut pcm = Vec::with_capacity(samples.len() * 2);
+        for s in samples {
+            pcm.extend_from_slice(&s.to_le_bytes());
+        }
+        for l in self.links.lock().values().filter(|l| l.mic_wanted) {
+            for chunk in pcm.chunks(flowkvm_protocol::MAX_AUDIO_BYTES & !3) {
+                let _ = l.tx.try_send(LinkCmd::MicAudio {
                     rate,
                     channels: channels.min(8) as u8,
                     pcm: chunk.to_vec(),
@@ -603,14 +759,17 @@ impl Transfers {
         self: Arc<Self>,
         peer_id: [u8; 16],
         peer_name: String,
-        lazy: bool,
-        audio: bool,
+        peer_version: &str,
         mut r: FrameReader<R>,
         w: FrameWriter<W>,
     ) where
         R: AsyncRead + Unpin + Send,
         W: AsyncWrite + Unpin + Send + 'static,
     {
+        // What the peer understands, by its version.
+        let lazy = peer_supports_lazy(peer_version);
+        let audio = peer_supports_audio(peer_version);
+        let mic = peer_supports_mic(peer_version);
         let (tx, rx) = mpsc::channel::<LinkCmd>(8);
         let generation = self.next_link.fetch_add(1, Relaxed);
         self.links.lock().insert(
@@ -620,6 +779,9 @@ impl Transfers {
                 generation,
                 lazy,
                 audio,
+                mic,
+                mic_wanted: false,
+                cam_wanted: false,
             },
         );
         tracing::info!(peer = %peer_name, "transfer link up");
@@ -631,6 +793,43 @@ impl Transfers {
                 Err(_) => break,
             };
             match frame.message {
+                Message::CamControl(on) => {
+                    if let Some(l) = self.links.lock().get_mut(&peer_id) {
+                        l.cam_wanted = on;
+                    }
+                    tracing::info!(peer = %peer_name, on, "camera asked for");
+                    let me = self.clone();
+                    // Opening a camera takes a moment: not on the link's reader.
+                    tokio::task::spawn_blocking(move || me.update_cam_capture());
+                }
+                Message::CamFrame { jpeg, .. } => {
+                    if self.cam_asked.lock().contains(&peer_id) {
+                        let p = self.platform.clone();
+                        tokio::task::spawn_blocking(move || p.show_cam_frame(&jpeg));
+                    }
+                }
+                Message::MicControl(on) => {
+                    if let Some(l) = self.links.lock().get_mut(&peer_id) {
+                        l.mic_wanted = on;
+                    }
+                    tracing::info!(peer = %peer_name, on, "microphone asked for");
+                    self.update_mic_capture();
+                }
+                Message::MicAudio {
+                    rate,
+                    channels,
+                    pcm,
+                } => {
+                    if self.mic_asked.lock().contains(&peer_id) {
+                        let s: Vec<i16> = pcm
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|b| i16::from_le_bytes(*b))
+                            .collect();
+                        self.platform.play_mic(rate, channels as u16, s);
+                    }
+                }
                 Message::Audio {
                     rate,
                     channels,
@@ -756,6 +955,11 @@ impl Transfers {
         {
             links.remove(&peer_id);
         }
+        drop(links);
+        self.mic_asked.lock().remove(&peer_id);
+        self.cam_asked.lock().remove(&peer_id);
+        self.update_mic_capture();
+        self.update_cam_capture();
         tracing::info!(peer = %peer_name, "transfer link down");
     }
 
@@ -788,6 +992,32 @@ impl Transfers {
                     pcm,
                 } => w
                     .send(&Message::Audio {
+                        rate,
+                        channels,
+                        pcm,
+                    })
+                    .await
+                    .map(|_| ()),
+                LinkCmd::MicControl(on) => w.send(&Message::MicControl(on)).await.map(|_| ()),
+                LinkCmd::CamControl(on) => w.send(&Message::CamControl(on)).await.map(|_| ()),
+                LinkCmd::CamFrame {
+                    width,
+                    height,
+                    jpeg,
+                } => w
+                    .send(&Message::CamFrame {
+                        width,
+                        height,
+                        jpeg,
+                    })
+                    .await
+                    .map(|_| ()),
+                LinkCmd::MicAudio {
+                    rate,
+                    channels,
+                    pcm,
+                } => w
+                    .send(&Message::MicAudio {
                         rate,
                         channels,
                         pcm,

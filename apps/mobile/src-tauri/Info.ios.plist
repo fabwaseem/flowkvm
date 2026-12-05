@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Merged into the iPhone app's Info.plist by Tauri. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>FlowKVM Remote connects to your PCs on this network.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Lets your PC use this iPhone's microphone, when you turn that on.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Lets your PC use this iPhone's camera, when you turn that on.</string>
+  <!-- Files received from the PC show in the Files app. -->
+  <key>UIFileSharingEnabled</key>
+  <true/>
+  <key>LSSupportsOpeningDocumentsInPlace</key>
+  <true/>
+</dict>
+</plist>

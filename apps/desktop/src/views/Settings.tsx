@@ -200,16 +200,16 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
             />
           </SubRow>
         </Expander>
-        <SettingsCard icon={EyeIcon} title="Highlight the pointer" description="A brief ring shows where the pointer is when it arrives on this PC from another one" keywords="find cursor ring">
+        <SettingsCard icon={EyeIcon} title="Highlight the pointer" description="A brief ring shows where the pointer is when it arrives on this PC from another one" keywords="find cursor ring" synced>
           <Toggle checked={cfg.input.highlight_pointer} onChange={(v) => update((c) => (c.input.highlight_pointer = v))} label="Highlight the pointer" />
         </SettingsCard>
-        <SettingsCard icon={EyeIcon} title="Show where the pointer will go" description="Near a screen edge that leads to another PC, a small label shows that PC's name" keywords="edge label name preview arrive cross">
+        <SettingsCard icon={EyeIcon} title="Show where the pointer will go" description="Near a screen edge that leads to another PC, a small label shows that PC's name" keywords="edge label name preview arrive cross" synced>
           <Toggle checked={cfg.input.edge_hint} onChange={(v) => update((c) => (c.input.edge_hint = v))} label="Show where the pointer will go" />
         </SettingsCard>
-        <SettingsCard icon={EyeIcon} title="Find my pointer" description="Tap Ctrl on its own or shake the mouse: a ring shows where the pointer is, on whichever PC has it" keywords="find locate cursor shake ctrl sonar">
+        <SettingsCard icon={EyeIcon} title="Find my pointer" description="Shake the mouse hard: the screens dim and a ring follows the pointer, on whichever PC has it" keywords="find locate cursor shake spotlight sonar" synced>
           <Toggle checked={cfg.input.find_pointer} onChange={(v) => update((c) => (c.input.find_pointer = v))} label="Find my pointer" />
         </SettingsCard>
-        <SettingsCard icon={EyeIcon} title="Dim the other screens" description="This PC's screens dim a little while the pointer is on another PC, so you always see where you are" keywords="dim darken inactive screen focus">
+        <SettingsCard icon={EyeIcon} title="Dim the other screens" description="This PC's screens dim a little while the pointer is on another PC, so you always see where you are" keywords="dim darken inactive screen focus" synced>
           <Toggle checked={cfg.input.dim_other_screens} onChange={(v) => update((c) => (c.input.dim_other_screens = v))} label="Dim the other screens" />
         </SettingsCard>
         <Expander icon={Cursor01Icon} title="Hot corners" description="Push the pointer into a corner of a screen to go to the next PC, stay on this PC or lock" keywords="corner screen edge action lock next">
@@ -307,7 +307,7 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
           description="Copy on one PC and paste on the other: text, pictures and files. Sent over the encrypted connection."
           header={<Toggle checked={cfg.clipboard.enabled} onChange={(v) => update((c) => (c.clipboard.enabled = v))} label="Shared clipboard" />}
           defaultOpen
-          keywords="copy paste pictures images files folders size limit text formatting"
+          keywords="copy paste pictures images files folders size limit text formatting" synced
         >
           <SubRow title="Pictures" description="Screenshots and copied images.">
             <Toggle checked={cfg.clipboard.images} disabled={!cfg.clipboard.enabled} onChange={(v) => update((c) => (c.clipboard.images = v))} label="Share pictures" />
@@ -370,7 +370,7 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
           title="Sound follows the pointer"
           description={`While the pointer is on another PC, what that PC plays comes out of this PC's speakers.${
             os === "macos"
-              ? " To send this Mac's own sound to other PCs, install a free loopback device such as BlackHole and play through it; other PCs' sound plays here without it."
+              ? " On macOS 14.2 and later this Mac's sound is sent as it is (macOS asks once to allow recording system audio). On older macOS, install a loopback device such as BlackHole and play through it."
               : os === "linux"
                 ? " Uses PulseAudio or PipeWire (the pulseaudio-utils tools)."
                 : ""

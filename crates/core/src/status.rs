@@ -256,6 +256,11 @@ pub struct StatusHub {
     pub pointer_here: std::sync::atomic::AtomicBool,
     /// Text copied lately on any PC, newest first.
     pub clip_history: parking_lot::Mutex<std::collections::VecDeque<ClipEntry>>,
+    /// The microphone apps here choose to use another PC's microphone (the virtual cable's
+    /// recording end), when one is installed.
+    pub virtual_mic: RwLock<Option<String>>,
+    /// The camera apps here choose to use another PC's camera, when one is installed.
+    pub virtual_cam: RwLock<Option<String>>,
     /// When another PC last asked this one to keep its screen on (that wake-up isn't someone
     /// using this PC, so it isn't passed back).
     pub woken_by_peer: parking_lot::Mutex<Option<Instant>>,
@@ -283,6 +288,8 @@ impl StatusHub {
             pointer_on: RwLock::new(None),
             pointer_here: std::sync::atomic::AtomicBool::new(true),
             clip_history: Default::default(),
+            virtual_mic: RwLock::new(None),
+            virtual_cam: RwLock::new(None),
             woken_by_peer: Default::default(),
         }
     }

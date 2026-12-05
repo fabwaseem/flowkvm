@@ -550,6 +550,22 @@ pub enum Message {
         channels: u8,
         pcm: Vec<u8>,
     },
+    /// "Send me your microphone" (true) or stop.
+    MicControl(bool),
+    /// The sender's microphone: interleaved 16-bit little-endian samples.
+    MicAudio {
+        rate: u32,
+        channels: u8,
+        pcm: Vec<u8>,
+    },
+    /// "Send me your camera" (true) or stop.
+    CamControl(bool),
+    /// One camera frame, JPEG.
+    CamFrame {
+        width: u16,
+        height: u16,
+        jpeg: Vec<u8>,
+    },
 }
 
 impl From<InputEvent> for Message {
@@ -607,6 +623,10 @@ impl Message {
             Message::ClipPart { .. } => T::ClipPart,
             Message::ClipPartEnd { .. } => T::ClipPartEnd,
             Message::Audio { .. } => T::Audio,
+            Message::MicControl(_) => T::MicControl,
+            Message::MicAudio { .. } => T::MicAudio,
+            Message::CamControl(_) => T::CamControl,
+            Message::CamFrame { .. } => T::CamFrame,
         }
     }
 
@@ -654,7 +674,11 @@ impl Message {
             | Message::Power(_)
             | Message::Gamepad(_)
             | Message::Arrangement { .. }
-            | Message::Audio { .. } => return None,
+            | Message::Audio { .. }
+            | Message::MicControl(_)
+            | Message::MicAudio { .. }
+            | Message::CamControl(_)
+            | Message::CamFrame { .. } => return None,
             m => m,
         })
     }
@@ -770,7 +794,23 @@ impl Message {
             }
             Message::PointerHere(here) => w.u8(*here as u8),
             Message::Power(a) => w.u8(*a as u8),
+            Message::MicControl(on) | Message::CamControl(on) => w.u8(*on as u8),
+            Message::CamFrame {
+                width,
+                height,
+                jpeg,
+            } => {
+                w.u16(*width);
+                w.u16(*height);
+                let n = jpeg.len().min(crate::MAX_CAM_FRAME_BYTES);
+                w.bytes32(&jpeg[..n]);
+            }
             Message::Audio {
+                rate,
+                channels,
+                pcm,
+            }
+            | Message::MicAudio {
                 rate,
                 channels,
                 pcm,
@@ -1072,19 +1112,34 @@ impl Message {
                 3 => PowerAction::ShutDown,
                 _ => return Err(ProtocolError::InvalidField("power action")),
             }),
-            MessageType::Audio => {
+            MessageType::Audio | MessageType::MicAudio => {
                 let rate = r.u32()?;
                 let channels = r.u8()?;
                 if !(8000..=192_000).contains(&rate) || channels == 0 || channels > 8 {
                     return Err(ProtocolError::InvalidField("audio format"));
                 }
                 let pcm = r.bytes32(crate::MAX_AUDIO_BYTES)?.to_vec();
-                Message::Audio {
-                    rate,
-                    channels,
-                    pcm,
+                if ty == MessageType::Audio {
+                    Message::Audio {
+                        rate,
+                        channels,
+                        pcm,
+                    }
+                } else {
+                    Message::MicAudio {
+                        rate,
+                        channels,
+                        pcm,
+                    }
                 }
             }
+            MessageType::MicControl => Message::MicControl(r.u8()? != 0),
+            MessageType::CamControl => Message::CamControl(r.u8()? != 0),
+            MessageType::CamFrame => Message::CamFrame {
+                width: r.u16()?,
+                height: r.u16()?,
+                jpeg: r.bytes32(crate::MAX_CAM_FRAME_BYTES)?.to_vec(),
+            },
             MessageType::Arrangement => {
                 let n = r.u8()? as usize;
                 if n > MAX_MONITORS {

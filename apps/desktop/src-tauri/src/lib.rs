@@ -25,6 +25,7 @@ mod phone;
 mod popup;
 mod send_to;
 mod share;
+mod spotlight;
 mod tray_icon;
 mod updates;
 
@@ -297,6 +298,74 @@ fn phone_info(s: State<'_, AppState>) -> (Vec<String>, Vec<phone::Phone>) {
     (urls, phone::phones(&dir))
 }
 
+/// Phones under Devices: every allowed phone, and whether it is connected.
+#[tauri::command]
+fn phone_devices(s: State<'_, AppState>) -> Vec<phone::PhoneView> {
+    phone::phone_views(std::path::Path::new(&s.engine.status().config_dir))
+}
+
+/// Send files to a connected phone: pick them, then the phone downloads them.
+#[tauri::command]
+async fn send_files_to_phone(id: String) -> Res<usize> {
+    let picked = tauri::async_runtime::spawn_blocking(pick_files_blocking)
+        .await
+        .map_err(|e| e.to_string())?;
+    if picked.is_empty() {
+        return Ok(0);
+    }
+    match phone::send_files(&id, &picked) {
+        0 => Err("The phone isn't connected. Open FlowKVM Remote on it.".into()),
+        n => Ok(n),
+    }
+}
+
+fn pick_files_blocking() -> Vec<std::path::PathBuf> {
+    let out = if cfg!(windows) {
+        let ps = "Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.OpenFileDialog;$d.Multiselect=$true;$d.Title='Send files to the phone';if($d.ShowDialog() -eq 'OK'){$d.FileNames -join \"`n\"}";
+        let mut c = std::process::Command::new("powershell");
+        c.args(["-NoProfile", "-STA", "-Command", ps]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
+        c.output().ok()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("osascript")
+            .args([
+                "-e",
+                "set fs to choose file with prompt \"Send files to the phone\" with multiple selections allowed",
+                "-e",
+                "set out to \"\"",
+                "-e",
+                "repeat with f in fs",
+                "-e",
+                "set out to out & POSIX path of f & linefeed",
+                "-e",
+                "end repeat",
+                "-e",
+                "out",
+            ])
+            .output()
+            .ok()
+    } else {
+        std::process::Command::new("zenity")
+            .args(["--file-selection", "--multiple", "--separator=\n"])
+            .output()
+            .ok()
+    };
+    out.filter(|o| o.status.success())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(std::path::PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Accept or decline a phone that asks to connect.
 #[tauri::command]
 fn phone_decide(id: String, accept: bool) {
@@ -348,6 +417,28 @@ fn set_broadcast(s: State<'_, AppState>, on: bool) -> Res<()> {
 #[tauri::command]
 fn switch_to(s: State<'_, AppState>, machine_id: String) -> Res<()> {
     s.engine.switch_to(&machine_id)
+}
+
+/// Open a download page in the browser (only the few pages the app links to).
+#[tauri::command]
+fn open_url(url: String) -> Res<()> {
+    const ALLOWED: [&str; 2] = ["https://vb-audio.com/", "https://obsproject.com/"];
+    if !ALLOWED.iter().any(|a| url.starts_with(a)) {
+        return Err("not a page FlowKVM opens".into());
+    }
+    #[cfg(windows)]
+    let r = {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer")
+            .arg(&url)
+            .creation_flags(0x0800_0000)
+            .spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(target_os = "linux")]
+    let r = std::process::Command::new("xdg-open").arg(&url).spawn();
+    r.map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[derive(serde::Serialize)]
@@ -1005,8 +1096,8 @@ pub fn run() {
                         hint::show(&handle, name.as_deref(), side, *x, *y);
                         continue;
                     }
-                    if let EngineEvent::FindPointer { x, y } = ev {
-                        halo::flash(&handle, x, y);
+                    if let EngineEvent::FindPointer { .. } = ev {
+                        spotlight::show(&handle);
                         continue;
                     }
                     if let EngineEvent::DragAtEdge {
@@ -1102,6 +1193,18 @@ pub fn run() {
             if app.state::<AppState>().engine.config().input.edge_hint {
                 hint::create(app.handle());
             }
+            if app.state::<AppState>().engine.config().input.find_pointer {
+                spotlight::create(app.handle());
+            }
+            // Development aid: FLOWKVM_SPOT_TEST=1 shows the spotlight every 4 s.
+            #[cfg(debug_assertions)]
+            if std::env::var_os("FLOWKVM_SPOT_TEST").is_some() {
+                let h = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    spotlight::show(&h);
+                });
+            }
             // Development aid: FLOWKVM_HALO_TEST=x,y flashes the pointer highlight there every 2 s.
             #[cfg(debug_assertions)]
             if let Some((x, y)) = std::env::var("FLOWKVM_HALO_TEST")
@@ -1178,6 +1281,9 @@ pub fn run() {
             wake_pc,
             power_all,
             secure_desktop_status,
+            open_url,
+            phone_devices,
+            send_files_to_phone,
             clipboard_history,
             copy_from_history,
             clear_clipboard_history,

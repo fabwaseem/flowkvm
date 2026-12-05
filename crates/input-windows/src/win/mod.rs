@@ -8,6 +8,8 @@ mod inject;
 mod monitors;
 mod power;
 pub mod secure;
+mod vcam;
+pub use vcam::*;
 mod sysevents;
 mod system;
 mod virtual_files;

@@ -998,14 +998,7 @@ fn spawn_transfer_link(
                         Ok(hs) if hs.peer.machine_id == host_id => {
                             ctx.transfers
                                 .clone()
-                                .run_link(
-                                    host_id,
-                                    host_name.clone(),
-                                    crate::transfer::peer_supports_lazy(&hs.peer_version),
-                                    crate::transfer::peer_supports_audio(&hs.peer_version),
-                                    r,
-                                    w,
-                                )
+                                .run_link(host_id, host_name.clone(), &hs.peer_version, r, w)
                                 .await;
                         }
                         Ok(_) => return, // a different host answered: give up

@@ -163,6 +163,10 @@ pub struct StatusSnapshot {
     pub stay: bool,
     /// "Type on all PCs" is on.
     pub broadcast: bool,
+    /// Microphone sharing: the microphone apps here choose (None: no virtual cable installed).
+    pub virtual_mic: Option<String>,
+    /// Camera sharing: the camera apps here choose (None: no virtual camera installed).
+    pub virtual_cam: Option<String>,
     /// A full-screen app keeps the pointer on this PC right now.
     pub auto_stay: bool,
     /// PCs in PC-switch hotkey order (1, 2, ...): hex ids, "" for this PC. Host only.
@@ -541,7 +545,13 @@ impl Engine {
         } else {
             let id = flowkvm_security::unhex::<16>(machine_id_hex).ok_or("unknown PC")?;
             let idx = ctx.machines.lock().index_of(&id).ok_or("unknown PC")?;
-            let connected = ctx.controls.lock().contains_key(&id);
+            // A PC with a session, or a phone being controlled from here.
+            let connected = ctx.controls.lock().contains_key(&id)
+                || ctx
+                    .machines
+                    .lock()
+                    .entry_mut(idx)
+                    .is_some_and(|e| e.connected);
             if !connected {
                 return Err("That PC is not connected.".into());
             }
@@ -825,7 +835,7 @@ impl Engine {
                         if m == flowkvm_screen_layout::HOST {
                             switch_order.push(String::new());
                         } else if let Some(e) = t.entries.get(m as usize - 1) {
-                            if connected.contains_key(&e.machine_id) {
+                            if connected.contains_key(&e.machine_id) || e.connected {
                                 switch_order.push(hex(&e.machine_id));
                             }
                         }
@@ -903,6 +913,8 @@ impl Engine {
             managed: i.policy.locked(),
             stay: i.router_shared.stay.load(Relaxed),
             broadcast: i.router_shared.broadcast.load(Relaxed),
+            virtual_mic: i.hub.virtual_mic.read().clone(),
+            virtual_cam: i.hub.virtual_cam.read().clone(),
             auto_stay: i.router_shared.auto_stay.load(Relaxed),
             switch_order,
             wakeable: i
@@ -1023,6 +1035,88 @@ Uptime: {} s
 
     /// Input from the phone remote: goes to the PC that has the pointer (this one, or the PC
     /// this one controls right now).
+    /// A phone that this PC's mouse and keyboard can control (Android, with FlowKVM Remote's
+    /// control service on): its screen joins the arrangement like another PC's, and the input
+    /// meant for it comes out of the returned channel. Only on the PC that shares its keyboard
+    /// and mouse. `width` and `height` are the phone's screen in pixels.
+    pub fn attach_phone(
+        &self,
+        id: [u8; 16],
+        name: &str,
+        width: u32,
+        height: u32,
+    ) -> Option<(u64, tokio::sync::mpsc::Receiver<crate::router::Outgoing>)> {
+        static GENERATIONS: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1 << 62);
+        let guard = self.inner.service.lock();
+        let Some(Service::Host { ctx, .. }) = &*guard else {
+            return None;
+        };
+        let idx = ctx.machines.lock().register(id, name);
+        if let Some(e) = ctx.machines.lock().entry_mut(idx) {
+            e.connected = true;
+            e.monitors = vec![flowkvm_protocol::MonitorInfo {
+                id: "phone".into(),
+                x: 0,
+                y: 0,
+                width: width.clamp(200, 10_000),
+                height: height.clamp(200, 10_000),
+                dpi: 96,
+                primary: true,
+            }];
+        }
+        let (tx, rx) = tokio::sync::mpsc::channel(crate::router::SESSION_QUEUE);
+        let generation = GENERATIONS.fetch_add(1, Relaxed);
+        ctx.router.send(RouterCommand::TargetUp {
+            idx,
+            generation,
+            tx,
+        });
+        ctx.rebuild_layout();
+        tracing::info!(%name, width, height, "phone joined the arrangement");
+        Some((generation, rx))
+    }
+
+    /// The phone isn't controlled any more (it disconnected or turned control off).
+    pub fn detach_phone(&self, id: [u8; 16], generation: u64) {
+        let guard = self.inner.service.lock();
+        let Some(Service::Host { ctx, .. }) = &*guard else {
+            return;
+        };
+        let Some(idx) = ctx.machines.lock().index_of(&id) else {
+            return;
+        };
+        ctx.router
+            .send(RouterCommand::TargetDown { idx, generation });
+        if let Some(e) = ctx.machines.lock().entry_mut(idx) {
+            e.connected = false;
+        }
+        ctx.rebuild_layout();
+    }
+
+    /// A phone's microphone: play it into this PC's virtual cable (like another PC's).
+    pub fn play_mic(&self, rate: u32, channels: u16, pcm: Vec<i16>) {
+        self.inner.platform.play_mic(rate, channels, pcm);
+    }
+
+    /// A phone's camera: show the frame (JPEG) in this PC's virtual camera.
+    pub fn show_cam_frame(&self, jpeg: &[u8]) {
+        self.inner.platform.show_cam_frame(jpeg);
+    }
+
+    /// Record what this PC plays (for a phone that plays it); dropping the result stops it.
+    pub fn start_sound_capture(&self, cb: crate::platform::AudioSink) -> Option<Box<dyn Send>> {
+        self.inner.platform.start_audio_capture(cb)
+    }
+
+    /// Lock this PC (the others follow with "Lock together").
+    pub fn lock_screen(&self) {
+        let p = self.inner.platform.clone();
+        std::thread::spawn(move || {
+            p.lock_screen();
+        });
+    }
+
     /// Show where the pointer is now, on whichever PC has it (the phone's laser pointer).
     pub fn find_pointer(&self) {
         match &*self.inner.service.lock() {
@@ -1862,6 +1956,7 @@ impl Inner {
         tasks.push(self.spawn_wifi_keeper());
         tasks.push(self.spawn_fullscreen_watcher());
         tasks.push(self.spawn_fleet_keeper());
+        tasks.push(self.spawn_mic_keeper());
         spawn_gamepad_poller(&ctx, self.router_shared.clone(), self.platform.clone());
         Ok(Service::Host { ctx, tasks })
     }
@@ -1927,38 +2022,52 @@ impl Inner {
     fn update_config(self: &Arc<Self>, new: Config) -> Result<(), String> {
         let new = self.policy.apply(&new);
         let old = self.cfg.read().clone();
-        // Options that work across PCs are set on the PC that shares: it passes them on.
+        // Options that work across PCs are set on the PC that shares: it passes them on. The
+        // ones kept the same on every PC (dimming, the clipboard…) go out from any PC.
         let host = matches!(&*self.service.lock(), Some(Service::Host { .. }));
-        let changed: Vec<(&str, bool)> = if host {
-            crate::config::SHARED_SETTINGS
-                .iter()
-                .filter_map(|(name, _)| {
-                    let v = new.shared_setting(name)?;
-                    (old.shared_setting(name) != Some(v)).then_some((*name, v))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let shared = crate::config::SHARED_SETTINGS
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|_| host);
+        let changed: Vec<(&str, bool)> = shared
+            .chain(crate::config::SYNCED_SETTINGS)
+            .filter_map(|name| {
+                let v = new.shared_setting(name)?;
+                (old.shared_setting(name) != Some(v)).then_some((name, v))
+            })
+            .collect();
         for (name, on) in &changed {
             self.send_to_peers(crate::sync::Control::Setting(name.to_string(), *on));
         }
         self.apply_config(new)
     }
 
-    /// The PC that shares set an option that works across PCs: follow it here (this PC is
-    /// controlled by it). Quietly: the option is shown as set on that PC.
+    /// A connected PC set an option that works across PCs: follow it here. Shared options come
+    /// only from the PC that shares; the ones kept the same on every PC come from any PC, and
+    /// the sharing PC passes them on to the others. Quietly: no message, Settings just updates.
     fn apply_peer_setting(self: &Arc<Self>, name: &str, on: bool, peer: &str) {
-        if !matches!(&*self.service.lock(), Some(Service::Client { .. })) {
+        let host = match &*self.service.lock() {
+            Some(Service::Host { .. }) => true,
+            Some(Service::Client { .. }) => false,
+            None => return,
+        };
+        let synced = crate::config::SYNCED_SETTINGS.contains(&name);
+        if host && !synced {
             return; // only the PC that shares decides
         }
         let mut c = self.cfg.read().clone();
         if c.shared_setting(name) == Some(on) || !c.set_shared_setting(name, on) {
-            return;
+            return; // already so: also what stops a change going round in circles
         }
-        tracing::info!(name, on, from = peer, "following the sharing PC's setting");
+        tracing::info!(name, on, from = peer, "following a connected PC's setting");
         match self.apply_config(c) {
-            Ok(()) => self.hub.emit(EngineEvent::ConfigChanged),
+            Ok(()) => {
+                self.hub.emit(EngineEvent::ConfigChanged);
+                if host {
+                    // The other PCs this one controls follow too (the sender has it already).
+                    self.send_to_peers(crate::sync::Control::Setting(name.to_string(), on));
+                }
+            }
             Err(e) => tracing::warn!(error = %e, name, "couldn't follow a shared setting"),
         }
     }
@@ -2137,6 +2246,7 @@ impl Inner {
         tasks.push(self.rt.spawn(run_client(c)));
         tasks.push(self.spawn_wifi_keeper());
         tasks.push(self.spawn_fleet_keeper());
+        tasks.push(self.spawn_mic_keeper());
         self.sync_audio(true);
         Ok(Service::Client {
             ctx,
@@ -2273,6 +2383,51 @@ impl Inner {
                 tick.tick().await;
                 let Some(i) = inner.upgrade() else { break };
                 i.fleet_tick();
+            }
+        })
+    }
+
+    /// Microphone sharing: keeps asking the chosen PC for its microphone (it may reconnect),
+    /// and notices a virtual cable being installed.
+    fn spawn_mic_keeper(self: &Arc<Self>) -> JoinHandle<()> {
+        let inner = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(2));
+            let mut n: u32 = 0;
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                let (from, cam_from) = {
+                    let c = i.cfg.read();
+                    (
+                        flowkvm_security::unhex::<16>(&c.input.mic_from),
+                        flowkvm_security::unhex::<16>(&c.input.cam_from),
+                    )
+                };
+                // Looking for the cable lists every sound device: not too often.
+                if n.is_multiple_of(5) || from.is_some() || cam_from.is_some() {
+                    let platform = i.platform.clone();
+                    let (cable, vcam) = tokio::task::spawn_blocking(move || {
+                        (
+                            platform.virtual_mic().map(|(_, mic)| mic),
+                            platform.virtual_cam(),
+                        )
+                    })
+                    .await
+                    .unwrap_or((None, None));
+                    let changed =
+                        *i.hub.virtual_mic.read() != cable || *i.hub.virtual_cam.read() != vcam;
+                    if changed {
+                        *i.hub.virtual_mic.write() = cable;
+                        *i.hub.virtual_cam.write() = vcam;
+                        i.hub.emit(EngineEvent::Status);
+                    }
+                }
+                n = n.wrapping_add(1);
+                let usable = i.hub.virtual_mic.read().is_some();
+                i.transfers.use_mic_from(from.filter(|_| usable));
+                let usable = i.hub.virtual_cam.read().is_some();
+                i.transfers.use_cam_from(cam_from.filter(|_| usable));
             }
         })
     }

@@ -5,5 +5,13 @@
   <!-- macOS 15+ asks before an app talks to devices on the local network. -->
   <key>NSLocalNetworkUsageDescription</key>
   <string>FlowKVM finds your other PCs on this network and connects to them so one keyboard and mouse can control them all.</string>
+  <!-- Sound that follows the pointer: what this Mac plays goes to the PC you are at. -->
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>FlowKVM sends what this Mac plays to the PC you're using while the pointer is on this Mac.</string>
+  <!-- Mic and camera sharing: use this Mac's microphone and camera in apps on another PC. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>FlowKVM lets you use this Mac's microphone in apps on your other PC, when you turn that on.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>FlowKVM lets you use this Mac's camera in apps on your other PC, when you turn that on.</string>
 </dict>
 </plist>
