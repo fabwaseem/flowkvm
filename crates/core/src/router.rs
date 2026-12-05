@@ -293,11 +293,9 @@ pub enum RouterEvent {
     EdgeHint(Option<EdgeHint>),
 }
 
-/// Tapping Ctrl on its own or shaking the mouse asks "where is my pointer?".
+/// Shaking the mouse hard asks "where is my pointer?".
 #[derive(Debug, Default)]
 struct Finder {
-    /// Ctrl went down with nothing else held, at this time.
-    ctrl_down: Option<Instant>,
     /// Shake: the direction the mouse is going (-1, 0, 1), how far it went that way, when it
     /// last turned, and how many quick turns in a row.
     dir: i8,
@@ -307,35 +305,16 @@ struct Finder {
     last_shown: Option<Instant>,
 }
 
-const CTRL_TAP: Duration = Duration::from_millis(400);
-/// A shake: this many turns, each after at least SHAKE_RUN pixels, less than SHAKE_GAP apart.
-const SHAKE_TURNS: u8 = 4;
-const SHAKE_RUN: i32 = 40;
-const SHAKE_GAP: Duration = Duration::from_millis(220);
+/// A shake: this many turns in a row, each after a fast stroke of at least SHAKE_RUN pixels,
+/// less than SHAKE_GAP apart. Strict, so moving the mouse back and forth while working
+/// doesn't set it off: it takes a deliberate, hard shake (about half a second).
+const SHAKE_TURNS: u8 = 6;
+const SHAKE_RUN: i32 = 110;
+const SHAKE_GAP: Duration = Duration::from_millis(170);
 /// Not shown again sooner than this.
 const FIND_COOLDOWN: Duration = Duration::from_millis(900);
 
 impl Finder {
-    /// A key went down or up; true when it completes a Ctrl tap.
-    fn key(&mut self, code: KeyCode, up: bool, mods_held: bool, now: Instant) -> bool {
-        use flowkvm_protocol::keys::hid;
-        let ctrl = code == hid::LEFT_CTRL || code == hid::RIGHT_CTRL;
-        if !ctrl {
-            self.ctrl_down = None;
-            return false;
-        }
-        if !up {
-            // Held down (key repeat) keeps the first time; with other modifiers it's a shortcut.
-            if self.ctrl_down.is_none() && !mods_held {
-                self.ctrl_down = Some(now);
-            }
-            return false;
-        }
-        self.ctrl_down
-            .take()
-            .is_some_and(|t| now.duration_since(t) <= CTRL_TAP)
-    }
-
     /// Horizontal motion; true when it completes a shake.
     fn motion(&mut self, dx: i32, now: Instant) -> bool {
         if dx == 0 {
@@ -736,7 +715,6 @@ impl<IO: RouterIo> Router<IO> {
         let r = match ev {
             RawMouse::Move { x, y } => self.on_move(x, y, now),
             RawMouse::Button { button, down, .. } => {
-                self.finder.ctrl_down = None;
                 let b = MouseButtonEvent { button, down };
                 let to = self.ownership.route_button(&b, self.owner);
                 if to == LOCAL_OWNER {
@@ -749,7 +727,6 @@ impl<IO: RouterIo> Router<IO> {
                 }
             }
             RawMouse::Wheel { axis, delta, .. } => {
-                self.finder.ctrl_down = None; // Ctrl + wheel is zooming, not a tap
                 if self.owner == LOCAL_OWNER {
                     false
                 } else {
@@ -1101,12 +1078,6 @@ impl<IO: RouterIo> Router<IO> {
     pub fn on_key(&mut self, code: KeyCode, up: bool) -> bool {
         let now = self.io.now();
         self.check_owner_alive();
-        if self.opts.find_pointer {
-            let others = self.mods.any_held();
-            if self.finder.key(code, up, others, now) {
-                self.find_pointer(now);
-            }
-        }
         self.mods.update(code, !up);
         if !up && self.mods.matches(&self.opts.hotkey, code) {
             self.emergency();

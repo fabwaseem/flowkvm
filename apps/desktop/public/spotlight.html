@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>FlowKVM spotlight</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+      }
+      /* The veil: dark everywhere except a soft-edged circle around the pointer. */
+      #veil {
+        position: fixed;
+        inset: 0;
+        opacity: 0;
+        transition: opacity 180ms ease-out;
+        background: radial-gradient(
+          circle at var(--x, -999px) var(--y, -999px),
+          transparent 0,
+          transparent var(--r, 90px),
+          rgba(0, 0, 0, 0.62) calc(var(--r, 90px) + 28px)
+        );
+      }
+      #ring {
+        position: fixed;
+        left: var(--x, -999px);
+        top: var(--y, -999px);
+        width: calc(var(--r, 90px) * 2);
+        height: calc(var(--r, 90px) * 2);
+        margin: calc(var(--r, 90px) * -1) 0 0 calc(var(--r, 90px) * -1);
+        border-radius: 50%;
+        border: 4px solid #cfff1a;
+        box-shadow:
+          0 0 22px rgba(207, 255, 26, 0.6),
+          inset 0 0 14px rgba(207, 255, 26, 0.35);
+        opacity: 0;
+        transform: scale(1.6);
+        transition:
+          opacity 180ms ease-out,
+          transform 320ms cubic-bezier(0.2, 0.8, 0.3, 1);
+      }
+      .on #veil {
+        opacity: 1;
+      }
+      .on #ring {
+        opacity: 1;
+        transform: scale(1);
+      }
+      /* Screens without the pointer: only the veil. */
+      .away #ring {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="veil"></div>
+    <div id="ring"></div>
+    <script>
+      // Called by spotlight.rs about 60 times a second while it shows: the pointer at (x, y)
+      // in this window's pixels (null when it is on another screen), or off.
+      const root = document.documentElement;
+      window.spot = (x, y, on) => {
+        document.body.classList.toggle("on", !!on);
+        document.body.classList.toggle("away", x === null);
+        if (x !== null) {
+          root.style.setProperty("--x", x + "px");
+          root.style.setProperty("--y", y + "px");
+        } else {
+          root.style.setProperty("--x", "-999px");
+        }
+      };
+    </script>
+  </body>
+</html>
