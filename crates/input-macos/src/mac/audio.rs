@@ -1,9 +1,9 @@
 //! Sound that follows the pointer on macOS (Core Audio through cpal).
 //!
 //! - playback: sound from another PC plays on the default output;
-//! - capture: macOS has no built-in way to record what it plays, so this Mac's sound is read
-//!   from a loopback device when one is installed (BlackHole, Loopback, Soundflower,
-//!   Background Music). Without one, other PCs still play their sound here.
+//! - capture: on macOS 14.2 and later, a system audio tap records what this Mac plays (see
+//!   tap.rs); before that, a loopback device when one is installed (BlackHole, Loopback,
+//!   Soundflower, Background Music). Without either, other PCs still play their sound here.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use flowkvm_input_windows::audio_convert::convert;
@@ -21,6 +21,8 @@ const LOOPBACK_NAMES: [&str; 4] = ["blackhole", "loopback", "soundflower", "back
 /// Captures while it lives.
 pub struct AudioCapture {
     stop: Arc<AtomicBool>,
+    /// The system audio tap the sound comes from (macOS 14.2+), removed when capture stops.
+    _tap: Option<super::tap::SystemTap>,
 }
 
 impl Drop for AudioCapture {
@@ -45,9 +47,33 @@ pub fn loopback_device_name() -> Option<String> {
         })
 }
 
-/// Start capturing this Mac's sound from a loopback device. `None` when there is none.
-pub fn start_audio_capture(mut cb: AudioCallback) -> Option<AudioCapture> {
-    let name = loopback_device_name()?;
+/// Start capturing this Mac's sound: from a system audio tap (macOS 14.2+), or else from a
+/// loopback device. `None` when neither is available.
+pub fn start_audio_capture(cb: AudioCallback) -> Option<AudioCapture> {
+    if let Some(tap) = super::tap::SystemTap::new() {
+        // The new device shows up in the device list a moment later.
+        for _ in 0..20 {
+            let listed = cpal::default_host()
+                .input_devices()
+                .ok()
+                .is_some_and(|mut d| {
+                    d.any(|d| d.name().ok().as_deref() == Some(super::tap::DEVICE_NAME))
+                });
+            if listed {
+                return capture_from(super::tap::DEVICE_NAME.to_string(), cb, Some(tap));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        eprintln!("audio: the system sound device didn't appear; trying a loopback device");
+    }
+    capture_from(loopback_device_name()?, cb, None)
+}
+
+fn capture_from(
+    name: String,
+    mut cb: AudioCallback,
+    tap: Option<super::tap::SystemTap>,
+) -> Option<AudioCapture> {
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
     let (ok_tx, ok_rx) = mpsc::channel::<bool>();
@@ -107,7 +133,7 @@ pub fn start_audio_capture(mut cb: AudioCallback) -> Option<AudioCapture> {
         .recv_timeout(Duration::from_secs(3))
         .ok()
         .filter(|ok| *ok)
-        .map(|_| AudioCapture { stop })
+        .map(|_| AudioCapture { stop, _tap: tap })
 }
 
 /// Plays sound from another PC on the default output device.
