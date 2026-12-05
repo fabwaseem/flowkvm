@@ -192,3 +192,5 @@ the sizes to add up to `total`, write into a private folder, and set their clipb
 | Type | Name | Payload |
 |---|---|---|
 | 0x58 | AUDIO | `rate u32, channels u8, pcm bytes32` (interleaved 16-bit little-endian samples, at most 16 KiB). Sent only to peers reporting version 0.7 or later; played only while that peer has the pointer |
+| 0x59 | MIC_CONTROL | `on u8`. "Send me your microphone" (1) or stop (0). Sent only to peers reporting version 0.9.3 or later |
+| 0x5A | MIC_AUDIO | `rate u32, channels u8, pcm bytes32`, like AUDIO: the sender's microphone, sent while the peer asked for it and played into its virtual audio cable |

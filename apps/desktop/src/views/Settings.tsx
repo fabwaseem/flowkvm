@@ -370,7 +370,7 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
           title="Sound follows the pointer"
           description={`While the pointer is on another PC, what that PC plays comes out of this PC's speakers.${
             os === "macos"
-              ? " To send this Mac's own sound to other PCs, install a free loopback device such as BlackHole and play through it; other PCs' sound plays here without it."
+              ? " On macOS 14.2 and later this Mac's sound is sent as it is (macOS asks once to allow recording system audio). On older macOS, install a loopback device such as BlackHole and play through it."
               : os === "linux"
                 ? " Uses PulseAudio or PipeWire (the pulseaudio-utils tools)."
                 : ""

@@ -6,6 +6,18 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Use another PC's microphone** (Devices → a PC → Use its microphone on this PC): the laptop's
+  or Mac's microphone streams to this PC and shows up in Zoom, Teams and other apps as a
+  microphone. Needs the free VB-CABLE driver on this PC (the setting links to it). Both PCs need
+  FlowKVM 0.9.3.
+
+### Fixed
+- **A Mac's sound now reaches the other PC** without installing anything (macOS 14.2 and later):
+  FlowKVM records what the Mac plays with a system audio tap (macOS asks once). Before, it
+  needed a loopback device like BlackHole with the Mac's output routed through it, or nothing
+  was sent.
+
 ### Changed
 - **Find my pointer** is now a spotlight: every screen dims and a ring follows the pointer for
   a moment. It takes a hard, fast shake of the mouse (ordinary moving no longer sets it off),

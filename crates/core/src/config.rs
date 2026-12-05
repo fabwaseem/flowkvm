@@ -133,6 +133,8 @@ pub struct InputConfig {
     /// Other PCs may put this one to sleep, restart or shut it down ("power actions for all
     /// PCs").
     pub accept_power_actions: bool,
+    /// Use this paired PC's microphone here (machine id; empty: off). Needs a virtual cable.
+    pub mic_from: String,
     /// Near a screen edge that leads to another PC, show that PC's name there.
     pub edge_hint: bool,
     /// What it takes to cross an edge onto another PC (unless a PC has its own rule).
@@ -272,6 +274,7 @@ impl Default for InputConfig {
             stay_apps: Vec::new(),
             hot_corners: HotCorners::default(),
             accept_power_actions: true,
+            mic_from: String::new(),
             edge_hint: true,
             edge: EdgeConfig::default(),
             per_pc: Vec::new(),
