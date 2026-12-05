@@ -163,6 +163,8 @@ pub struct StatusSnapshot {
     pub stay: bool,
     /// "Type on all PCs" is on.
     pub broadcast: bool,
+    /// Microphone sharing: the microphone apps here choose (None: no virtual cable installed).
+    pub virtual_mic: Option<String>,
     /// A full-screen app keeps the pointer on this PC right now.
     pub auto_stay: bool,
     /// PCs in PC-switch hotkey order (1, 2, ...): hex ids, "" for this PC. Host only.
@@ -903,6 +905,7 @@ impl Engine {
             managed: i.policy.locked(),
             stay: i.router_shared.stay.load(Relaxed),
             broadcast: i.router_shared.broadcast.load(Relaxed),
+            virtual_mic: i.hub.virtual_mic.read().clone(),
             auto_stay: i.router_shared.auto_stay.load(Relaxed),
             switch_order,
             wakeable: i
@@ -1862,6 +1865,7 @@ impl Inner {
         tasks.push(self.spawn_wifi_keeper());
         tasks.push(self.spawn_fullscreen_watcher());
         tasks.push(self.spawn_fleet_keeper());
+        tasks.push(self.spawn_mic_keeper());
         spawn_gamepad_poller(&ctx, self.router_shared.clone(), self.platform.clone());
         Ok(Service::Host { ctx, tasks })
     }
@@ -2137,6 +2141,7 @@ impl Inner {
         tasks.push(self.rt.spawn(run_client(c)));
         tasks.push(self.spawn_wifi_keeper());
         tasks.push(self.spawn_fleet_keeper());
+        tasks.push(self.spawn_mic_keeper());
         self.sync_audio(true);
         Ok(Service::Client {
             ctx,
@@ -2273,6 +2278,38 @@ impl Inner {
                 tick.tick().await;
                 let Some(i) = inner.upgrade() else { break };
                 i.fleet_tick();
+            }
+        })
+    }
+
+    /// Microphone sharing: keeps asking the chosen PC for its microphone (it may reconnect),
+    /// and notices a virtual cable being installed.
+    fn spawn_mic_keeper(self: &Arc<Self>) -> JoinHandle<()> {
+        let inner = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(2));
+            let mut n: u32 = 0;
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                let from = flowkvm_security::unhex::<16>(&i.cfg.read().input.mic_from);
+                // Looking for the cable lists every sound device: not too often.
+                if n.is_multiple_of(5) || from.is_some() {
+                    let platform = i.platform.clone();
+                    let cable = tokio::task::spawn_blocking(move || platform.virtual_mic())
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|(_, mic)| mic);
+                    let changed = *i.hub.virtual_mic.read() != cable;
+                    if changed {
+                        *i.hub.virtual_mic.write() = cable;
+                        i.hub.emit(EngineEvent::Status);
+                    }
+                }
+                n = n.wrapping_add(1);
+                let usable = i.hub.virtual_mic.read().is_some();
+                i.transfers.use_mic_from(from.filter(|_| usable));
             }
         })
     }

@@ -125,6 +125,17 @@ pub trait Platform: Send + Sync {
     }
     /// Play sound from another PC.
     fn play_audio(&self, _rate: u32, _channels: u16, _pcm: Vec<i16>) {}
+    /// Record this PC's microphone for another PC; dropping the result stops it.
+    fn start_mic_capture(&self, _cb: AudioSink) -> Option<Box<dyn Send>> {
+        None
+    }
+    /// Play another PC's microphone into this PC's virtual cable (where apps pick it up).
+    fn play_mic(&self, _rate: u32, _channels: u16, _pcm: Vec<i16>) {}
+    /// The virtual cable to play a shared microphone into: (its playback device, the
+    /// microphone apps choose). `None` when none is installed.
+    fn virtual_mic(&self) -> Option<(String, String)> {
+        None
+    }
     /// What this PC can do right now ([`flowkvm_protocol::caps`] bits) and, if something is
     /// missing, why (shown on the other PC). Permissions can change at runtime.
     fn capabilities(&self) -> (u32, String) {
@@ -265,6 +276,8 @@ mod native {
         sys: Mutex<Option<w::SysEventsThread>>,
         pads: Mutex<Option<w::VirtualPads>>,
         player: Mutex<Option<w::AudioPlayer>>,
+        #[cfg(any(windows, target_os = "macos"))]
+        mic_player: Mutex<Option<crate::mic::MicPlayer>>,
         /// When opening the sound output last failed (not retried for a while).
         player_failed: Mutex<Option<std::time::Instant>>,
     }
@@ -421,6 +434,24 @@ mod native {
         fn start_audio_capture(&self, cb: AudioSink) -> Option<Box<dyn Send>> {
             w::start_audio_capture(cb).map(|g| Box::new(g) as Box<dyn Send>)
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        fn start_mic_capture(&self, cb: AudioSink) -> Option<Box<dyn Send>> {
+            crate::mic::start_capture(cb).map(|c| Box::new(c) as Box<dyn Send>)
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        fn play_mic(&self, rate: u32, channels: u16, pcm: Vec<i16>) {
+            let mut p = self.mic_player.lock();
+            if p.is_none() {
+                *p = crate::mic::MicPlayer::new();
+            }
+            if let Some(p) = p.as_ref() {
+                p.play(rate, channels, pcm);
+            }
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        fn virtual_mic(&self) -> Option<(String, String)> {
+            crate::mic::virtual_mic()
+        }
         fn play_audio(&self, rate: u32, channels: u16, pcm: Vec<i16>) {
             let mut p = self.player.lock();
             if p.is_none() {
@@ -499,6 +530,8 @@ pub struct FakePlatform {
     pub hooked: Arc<parking_lot::Mutex<Option<crate::router::Router<PlatformRouterIo>>>>,
     /// Everything injected through `input_sink`.
     pub injected: Arc<parking_lot::Mutex<Vec<flowkvm_protocol::InputEvent>>>,
+    /// Samples of another PC's microphone played here.
+    pub mic_played: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// Files on the fake clipboard that are read when "pasted".
@@ -517,6 +550,7 @@ impl FakePlatform {
             virtual_files: parking_lot::Mutex::new(None),
             hooked: Default::default(),
             injected: Default::default(),
+            mic_played: Default::default(),
         }
     }
 }
@@ -539,9 +573,36 @@ impl RouterSink for FakeRouterSink {
     }
 }
 
+/// A fake microphone: a quiet tone every 10 ms until dropped.
+struct FakeMic(Arc<std::sync::atomic::AtomicBool>);
+impl Drop for FakeMic {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 impl Platform for FakePlatform {
     fn monitors(&self) -> Vec<MonitorInfo> {
         self.monitors.lock().clone()
+    }
+    fn start_mic_capture(&self, mut cb: AudioSink) -> Option<Box<dyn Send>> {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let s = stop.clone();
+        std::thread::spawn(move || {
+            let tone: Vec<i16> = (0..480).map(|i| ((i % 48) * 100) as i16).collect();
+            while !s.load(std::sync::atomic::Ordering::Relaxed) {
+                cb(48_000, 1, &tone);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
+        Some(Box::new(FakeMic(stop)))
+    }
+    fn play_mic(&self, _rate: u32, _channels: u16, pcm: Vec<i16>) {
+        self.mic_played
+            .fetch_add(pcm.len(), std::sync::atomic::Ordering::Relaxed);
+    }
+    fn virtual_mic(&self) -> Option<(String, String)> {
+        Some(("Fake cable input".into(), "Fake cable output".into()))
     }
     fn machine_info(&self) -> MachineInfo {
         MachineInfo {

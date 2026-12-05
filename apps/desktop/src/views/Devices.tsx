@@ -204,7 +204,7 @@ function DeviceCard({ d, status, refresh, push, onForget }: { d: MyDevice; statu
         <span className="font-mono text-caption selectable">{d.fingerprint}</span>
       </SubRow>
       <SubRow title="Paired">{d.paired_at ? new Date(d.paired_at * 1000).toLocaleDateString() : "—"}</SubRow>
-      {!isClient && d.relation === "controlled" && <PcTuning id={d.machine_id} refresh={refresh} push={push} />}
+      {!isClient && d.relation === "controlled" && <PcTuning id={d.machine_id} status={status} refresh={refresh} push={push} />}
     </Expander>
   );
 }
@@ -212,7 +212,7 @@ function DeviceCard({ d, status, refresh, push, onForget }: { d: MyDevice; statu
 const DEFAULT_PC: Omit<PcSettings, "machine_id"> = { pointer_speed: 1, scroll_speed: 1, invert_scroll: false, edge: null };
 
 /** Pointer, scroll and edge settings for one PC this one controls. */
-function PcTuning({ id, refresh, push }: { id: string; refresh: () => void; push: Push }) {
+function PcTuning({ id, status, refresh, push }: { id: string; status: StatusSnapshot; refresh: () => void; push: Push }) {
   const { cfg, reload } = useConfig(push);
   if (!cfg) return null;
   // Several PCs' cards can be open: save on top of the latest settings, not this card's copy.
@@ -242,6 +242,28 @@ function PcTuning({ id, refresh, push }: { id: string; refresh: () => void; push
       </SubRow>
       <SubRow title="Scroll speed on this PC">
         <NumberBox value={pct(pc.scroll_speed)} min={20} max={1000} suffix="%" onCommit={(v) => set({ scroll_speed: v / 100 })} />
+      </SubRow>
+      <SubRow
+        title="Use its microphone on this PC"
+        description={
+          status.virtual_mic
+            ? `In Zoom, Teams and other apps here, choose “${status.virtual_mic}” as the microphone`
+            : "Needs a free virtual audio cable on this PC (VB-CABLE) to show up as a microphone"
+        }
+      >
+        <div className="flex items-center gap-2">
+          {!status.virtual_mic && (
+            <Button size="compact" variant="subtle" onClick={() => api.openUrl("https://vb-audio.com/Cable/").catch(() => {})}>
+              Get VB-CABLE
+            </Button>
+          )}
+          <Toggle
+            disabled={!status.virtual_mic}
+            checked={cfg.input.mic_from === id}
+            onChange={(v) => update((c) => (c.input.mic_from = v ? id : c.input.mic_from === id ? "" : c.input.mic_from))}
+            label="Use its microphone on this PC"
+          />
+        </div>
       </SubRow>
       <SubRow title="Key mappings" description="Keys that type as other keys on this PC, for example CapsLock=Ctrl, RightAlt=Win">
         <CommitText

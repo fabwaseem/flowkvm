@@ -152,6 +152,10 @@ pub enum MessageType {
     ClipPartEnd = 0x57,
     /// Transfer connection, peers 0.7+: sound from the sender, as 16-bit PCM.
     Audio = 0x58,
+    /// Transfer connection, peers 0.9.3+: "send me your microphone" (1) or stop (0).
+    MicControl = 0x59,
+    /// Transfer connection, peers 0.9.3+: the sender's microphone, as 16-bit PCM.
+    MicAudio = 0x5A,
 }
 
 /// Most PCM bytes in one Audio message (about 50 ms of 48 kHz stereo).
@@ -168,7 +172,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 40] = [
+    pub const ALL: [MessageType; 42] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -209,6 +213,8 @@ impl MessageType {
         MessageType::ClipPart,
         MessageType::ClipPartEnd,
         MessageType::Audio,
+        MessageType::MicControl,
+        MessageType::MicAudio,
     ];
 
     pub fn from_u8(v: u8) -> Result<Self> {
@@ -261,7 +267,8 @@ impl MessageType {
             ClipOffer | ClipAnnounce | ClipChunk | ClipPart => LengthRule::Max(MAX_PAYLOAD),
             ClipFetch | ClipPartEnd => LengthRule::Exact(12),
             ClipDone => LengthRule::Exact(8),
-            Audio => LengthRule::Max(4 + 1 + 4 + MAX_AUDIO_BYTES as u32),
+            Audio | MicAudio => LengthRule::Max(4 + 1 + 4 + MAX_AUDIO_BYTES as u32),
+            MicControl => LengthRule::Exact(1),
             ClipCancel => LengthRule::Exact(9),
         }
     }

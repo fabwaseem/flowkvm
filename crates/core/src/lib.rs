@@ -13,6 +13,8 @@ pub mod host;
 pub mod hotkey;
 pub mod injector;
 pub mod logging;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod mic;
 pub mod nearby;
 pub mod permissions;
 pub mod platform;

@@ -652,8 +652,7 @@ pub async fn handle_connection<R, W>(
             .run_link(
                 hs.peer.machine_id,
                 hs.peer.name.clone(),
-                crate::transfer::peer_supports_lazy(&hs.peer_version),
-                crate::transfer::peer_supports_audio(&hs.peer_version),
+                &hs.peer_version,
                 r,
                 w,
             )

@@ -180,6 +180,8 @@ export interface StatusSnapshot {
   stay: boolean;
   /** "Type on all PCs" is on. */
   broadcast: boolean;
+  /** Microphone sharing: the microphone apps here choose (null: no virtual cable installed). */
+  virtual_mic: string | null;
   /** A full-screen app keeps the pointer on this PC right now. */
   auto_stay: boolean;
   /** PCs in hotkey order (1, 2, …): ids, "" for this PC. Only on the PC that shares. */
@@ -291,6 +293,8 @@ export interface Config {
     broadcast_hotkey: string;
     hot_corners: { top_left: string; top_right: string; bottom_left: string; bottom_right: string };
     accept_power_actions: boolean;
+    /** Use this paired PC's microphone here (machine id; empty: off). */
+    mic_from: string;
     edge_hint: boolean;
     switch_modifiers: string;
     stay_hotkey: string;
@@ -475,6 +479,7 @@ export const api = {
   clipboardHistory: () => invoke<ClipEntry[]>("clipboard_history"),
   copyFromHistory: (index: number) => invoke<boolean>("copy_from_history", { index }),
   clearClipboardHistory: () => invoke<void>("clear_clipboard_history"),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
   secureDesktopStatus: () => invoke<[boolean, boolean]>("secure_desktop_status"),
   setSecureDesktop: (on: boolean) => invoke<[boolean, boolean]>("set_secure_desktop", { on }),
   pickFolder: () => invoke<string | null>("pick_folder"),

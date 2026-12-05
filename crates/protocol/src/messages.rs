@@ -550,6 +550,14 @@ pub enum Message {
         channels: u8,
         pcm: Vec<u8>,
     },
+    /// "Send me your microphone" (true) or stop.
+    MicControl(bool),
+    /// The sender's microphone: interleaved 16-bit little-endian samples.
+    MicAudio {
+        rate: u32,
+        channels: u8,
+        pcm: Vec<u8>,
+    },
 }
 
 impl From<InputEvent> for Message {
@@ -607,6 +615,8 @@ impl Message {
             Message::ClipPart { .. } => T::ClipPart,
             Message::ClipPartEnd { .. } => T::ClipPartEnd,
             Message::Audio { .. } => T::Audio,
+            Message::MicControl(_) => T::MicControl,
+            Message::MicAudio { .. } => T::MicAudio,
         }
     }
 
@@ -654,7 +664,9 @@ impl Message {
             | Message::Power(_)
             | Message::Gamepad(_)
             | Message::Arrangement { .. }
-            | Message::Audio { .. } => return None,
+            | Message::Audio { .. }
+            | Message::MicControl(_)
+            | Message::MicAudio { .. } => return None,
             m => m,
         })
     }
@@ -770,7 +782,13 @@ impl Message {
             }
             Message::PointerHere(here) => w.u8(*here as u8),
             Message::Power(a) => w.u8(*a as u8),
+            Message::MicControl(on) => w.u8(*on as u8),
             Message::Audio {
+                rate,
+                channels,
+                pcm,
+            }
+            | Message::MicAudio {
                 rate,
                 channels,
                 pcm,
@@ -1072,19 +1090,28 @@ impl Message {
                 3 => PowerAction::ShutDown,
                 _ => return Err(ProtocolError::InvalidField("power action")),
             }),
-            MessageType::Audio => {
+            MessageType::Audio | MessageType::MicAudio => {
                 let rate = r.u32()?;
                 let channels = r.u8()?;
                 if !(8000..=192_000).contains(&rate) || channels == 0 || channels > 8 {
                     return Err(ProtocolError::InvalidField("audio format"));
                 }
                 let pcm = r.bytes32(crate::MAX_AUDIO_BYTES)?.to_vec();
-                Message::Audio {
-                    rate,
-                    channels,
-                    pcm,
+                if ty == MessageType::Audio {
+                    Message::Audio {
+                        rate,
+                        channels,
+                        pcm,
+                    }
+                } else {
+                    Message::MicAudio {
+                        rate,
+                        channels,
+                        pcm,
+                    }
                 }
             }
+            MessageType::MicControl => Message::MicControl(r.u8()? != 0),
             MessageType::Arrangement => {
                 let n = r.u8()? as usize;
                 if n > MAX_MONITORS {

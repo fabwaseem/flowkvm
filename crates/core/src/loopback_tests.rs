@@ -777,3 +777,29 @@ async fn clipboard_history_remembers_where_text_was_copied() {
     assert_eq!(h.client.hub.clip_history.lock().len(), 2);
     assert_eq!(h.client.hub.clip_history.lock()[0].text, "second");
 }
+
+/// Microphone sharing: the PC that wants it asks, the other records and streams it, and it is
+/// played into the first PC's virtual cable; asking to stop stops it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pcs_microphone_plays_on_the_pc_that_asked() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    let laptop = h.client_store.machine_id;
+    h.host.transfers.use_mic_from(Some(laptop));
+    wait_until("the laptop's microphone plays here", T, || {
+        h.host_fake.mic_played.load(Relaxed) > 4800
+    })
+    .await
+    .unwrap();
+    // Not asked: nothing goes the other way.
+    assert_eq!(h.client_fake.mic_played.load(Relaxed), 0);
+    h.host.transfers.use_mic_from(None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let after = h.host_fake.mic_played.load(Relaxed);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        h.host_fake.mic_played.load(Relaxed) - after < 1000,
+        "stopped"
+    );
+}

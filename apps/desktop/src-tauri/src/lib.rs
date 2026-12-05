@@ -351,6 +351,28 @@ fn switch_to(s: State<'_, AppState>, machine_id: String) -> Res<()> {
     s.engine.switch_to(&machine_id)
 }
 
+/// Open a download page in the browser (only the few pages the app links to).
+#[tauri::command]
+fn open_url(url: String) -> Res<()> {
+    const ALLOWED: [&str; 2] = ["https://vb-audio.com/", "https://obsproject.com/"];
+    if !ALLOWED.iter().any(|a| url.starts_with(a)) {
+        return Err("not a page FlowKVM opens".into());
+    }
+    #[cfg(windows)]
+    let r = {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer")
+            .arg(&url)
+            .creation_flags(0x0800_0000)
+            .spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(target_os = "linux")]
+    let r = std::process::Command::new("xdg-open").arg(&url).spawn();
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[derive(serde::Serialize)]
 struct ClipView {
     text: String,
@@ -1191,6 +1213,7 @@ pub fn run() {
             wake_pc,
             power_all,
             secure_desktop_status,
+            open_url,
             clipboard_history,
             copy_from_history,
             clear_clipboard_history,
