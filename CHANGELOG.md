@@ -29,9 +29,11 @@ All notable changes are documented here. The format follows
     phone joins the PC's screen arrangement: move the pointer past the edge onto it, click to
     tap, drag to swipe, scroll, and type into the focused field (Esc is Back, the Windows key
     is Home, right click is Back). iPhones don't allow apps to control them.
-  - **A home screen in the app and the phone's browser**, like the desktop app's: the PC's
-    settings, where the pointer is, sound / microphone / camera, clipboard and files, with the
-    trackpad one tap away.
+  - **A home screen in the app and the phone's browser**, like the desktop app's: an animated
+    picture of your PCs and phone, a big Trackpad and keyboard button, quick actions (keyboard,
+    send files, clipboard, lock, sleep), your devices as cards (tap one to move the pointer
+    there), sound / microphone / camera / phone control as tiles, clipboard, files, and the PC's
+    settings.
 - **Use another PC's camera** (Devices → a PC → Use its camera on this PC): the laptop's or
   Mac's webcam shows up here as "OBS Virtual Camera" in Zoom, Teams and other apps. Needs OBS
   Studio on this PC (OBS itself doesn't have to run). Both PCs need FlowKVM 0.9.3.
