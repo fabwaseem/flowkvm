@@ -298,6 +298,74 @@ fn phone_info(s: State<'_, AppState>) -> (Vec<String>, Vec<phone::Phone>) {
     (urls, phone::phones(&dir))
 }
 
+/// Phones under Devices: every allowed phone, and whether it is connected.
+#[tauri::command]
+fn phone_devices(s: State<'_, AppState>) -> Vec<phone::PhoneView> {
+    phone::phone_views(std::path::Path::new(&s.engine.status().config_dir))
+}
+
+/// Send files to a connected phone: pick them, then the phone downloads them.
+#[tauri::command]
+async fn send_files_to_phone(id: String) -> Res<usize> {
+    let picked = tauri::async_runtime::spawn_blocking(pick_files_blocking)
+        .await
+        .map_err(|e| e.to_string())?;
+    if picked.is_empty() {
+        return Ok(0);
+    }
+    match phone::send_files(&id, &picked) {
+        0 => Err("The phone isn't connected. Open FlowKVM Remote on it.".into()),
+        n => Ok(n),
+    }
+}
+
+fn pick_files_blocking() -> Vec<std::path::PathBuf> {
+    let out = if cfg!(windows) {
+        let ps = "Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.OpenFileDialog;$d.Multiselect=$true;$d.Title='Send files to the phone';if($d.ShowDialog() -eq 'OK'){$d.FileNames -join \"`n\"}";
+        let mut c = std::process::Command::new("powershell");
+        c.args(["-NoProfile", "-STA", "-Command", ps]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
+        c.output().ok()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("osascript")
+            .args([
+                "-e",
+                "set fs to choose file with prompt \"Send files to the phone\" with multiple selections allowed",
+                "-e",
+                "set out to \"\"",
+                "-e",
+                "repeat with f in fs",
+                "-e",
+                "set out to out & POSIX path of f & linefeed",
+                "-e",
+                "end repeat",
+                "-e",
+                "out",
+            ])
+            .output()
+            .ok()
+    } else {
+        std::process::Command::new("zenity")
+            .args(["--file-selection", "--multiple", "--separator=\n"])
+            .output()
+            .ok()
+    };
+    out.filter(|o| o.status.success())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(std::path::PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Accept or decline a phone that asks to connect.
 #[tauri::command]
 fn phone_decide(id: String, accept: bool) {
@@ -1214,6 +1282,8 @@ pub fn run() {
             power_all,
             secure_desktop_status,
             open_url,
+            phone_devices,
+            send_files_to_phone,
             clipboard_history,
             copy_from_history,
             clear_clipboard_history,

@@ -11,6 +11,19 @@ All notable changes are documented here. The format follows
   or Mac's microphone streams to this PC and shows up in Zoom, Teams and other apps as a
   microphone. Needs the free VB-CABLE driver on this PC (the setting links to it). Both PCs need
   FlowKVM 0.9.3.
+- **The phone is a connected device** (FlowKVM Remote app, and partly the phone's browser):
+  - **Phones under Devices** on the PC, with whether each is connected, **Send files…** and
+    Forget.
+  - **This PC's settings on the phone** (share keyboard and mouse, stay, clipboard, two-way,
+    sound, dim, find my pointer, edge labels, lock together, type on all PCs), plus Lock and
+    Sleep all PCs.
+  - **Clipboard both ways:** text copied on the PC lands on the phone; what you copy on the
+    phone goes to the PC when you open the remote.
+  - **Files both ways:** the PC sends files to the phone's Downloads; the phone sends photos and
+    files to the PC.
+  - **The phone as the PC's microphone and camera** (app): into VB-CABLE and OBS Virtual Camera,
+    like another PC's.
+  - **The PC's sound on the phone:** what the PC plays comes out of the phone.
 - **Use another PC's camera** (Devices → a PC → Use its camera on this PC): the laptop's or
   Mac's webcam shows up here as "OBS Virtual Camera" in Zoom, Teams and other apps. Needs OBS
   Studio on this PC (OBS itself doesn't have to run). Both PCs need FlowKVM 0.9.3.
