@@ -2025,11 +2025,14 @@ impl Inner {
         // Options that work across PCs are set on the PC that shares: it passes them on.
         let host = matches!(&*self.service.lock(), Some(Service::Host { .. }));
         let changed: Vec<(&str, bool)> = if host {
+            // Shared options, and the ones each PC has but starts from this PC's values.
             crate::config::SHARED_SETTINGS
                 .iter()
-                .filter_map(|(name, _)| {
+                .map(|(name, _)| *name)
+                .chain(crate::config::SYNCED_SETTINGS)
+                .filter_map(|name| {
                     let v = new.shared_setting(name)?;
-                    (old.shared_setting(name) != Some(v)).then_some((*name, v))
+                    (old.shared_setting(name) != Some(v)).then_some((name, v))
                 })
                 .collect()
         } else {

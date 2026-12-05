@@ -7,6 +7,10 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Settings follow the sharing PC**: a connected PC starts from the sharing PC's pointer,
+  clipboard and app options (highlight and find the pointer, dim other screens, clipboard
+  images and files, update checks, tray…) when it connects and whenever they change there. It
+  can still change them itself; Settings on that PC says so.
 - **Use another PC's microphone** (Devices → a PC → Use its microphone on this PC): the laptop's
   or Mac's microphone streams to this PC and shows up in Zoom, Teams and other apps as a
   microphone. Needs the free VB-CABLE driver on this PC (the setting links to it). Both PCs need
