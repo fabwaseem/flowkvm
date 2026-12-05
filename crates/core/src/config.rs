@@ -133,6 +133,10 @@ pub struct InputConfig {
     /// Other PCs may put this one to sleep, restart or shut it down ("power actions for all
     /// PCs").
     pub accept_power_actions: bool,
+    /// Use this paired PC's microphone here (machine id; empty: off). Needs a virtual cable.
+    pub mic_from: String,
+    /// Use this paired PC's camera here (machine id; empty: off). Needs a virtual camera.
+    pub cam_from: String,
     /// Near a screen edge that leads to another PC, show that PC's name there.
     pub edge_hint: bool,
     /// What it takes to cross an edge onto another PC (unless a PC has its own rule).
@@ -272,6 +276,8 @@ impl Default for InputConfig {
             stay_apps: Vec::new(),
             hot_corners: HotCorners::default(),
             accept_power_actions: true,
+            mic_from: String::new(),
+            cam_from: String::new(),
             edge_hint: true,
             edge: EdgeConfig::default(),
             per_pc: Vec::new(),
@@ -758,8 +764,22 @@ pub const SHARED_SETTINGS: [(&str, &str); 5] = [
     ("rich_text", "Keep text formatting"),
 ];
 
+/// Options that matter across PCs (dimming the other screens, the clipboard between them…)
+/// that stay the same on every connected PC: change one on any PC and the others follow. A PC
+/// that connects starts from the sharing PC's values. Options that only affect one PC (updates,
+/// the tray, power actions…) aren't here.
+pub const SYNCED_SETTINGS: [&str; 7] = [
+    "highlight_pointer",
+    "dim_other_screens",
+    "find_pointer",
+    "edge_hint",
+    "clipboard",
+    "clipboard_images",
+    "clipboard_files",
+];
+
 impl Config {
-    /// A shared option's value (see [`SHARED_SETTINGS`]).
+    /// A shared or synced option's value (see [`SHARED_SETTINGS`], [`SYNCED_SETTINGS`]).
     pub fn shared_setting(&self, name: &str) -> Option<bool> {
         Some(match name {
             "two_way" => self.input.two_way,
@@ -767,6 +787,13 @@ impl Config {
             "lock_together" => self.input.lock_together,
             "keep_awake_together" => self.input.keep_awake_together,
             "rich_text" => self.clipboard.rich_text,
+            "highlight_pointer" => self.input.highlight_pointer,
+            "dim_other_screens" => self.input.dim_other_screens,
+            "find_pointer" => self.input.find_pointer,
+            "edge_hint" => self.input.edge_hint,
+            "clipboard" => self.clipboard.enabled,
+            "clipboard_images" => self.clipboard.images,
+            "clipboard_files" => self.clipboard.files,
             _ => return None,
         })
     }
@@ -779,6 +806,13 @@ impl Config {
             "lock_together" => &mut self.input.lock_together,
             "keep_awake_together" => &mut self.input.keep_awake_together,
             "rich_text" => &mut self.clipboard.rich_text,
+            "highlight_pointer" => &mut self.input.highlight_pointer,
+            "dim_other_screens" => &mut self.input.dim_other_screens,
+            "find_pointer" => &mut self.input.find_pointer,
+            "edge_hint" => &mut self.input.edge_hint,
+            "clipboard" => &mut self.clipboard.enabled,
+            "clipboard_images" => &mut self.clipboard.images,
+            "clipboard_files" => &mut self.clipboard.files,
             _ => return false,
         };
         *slot = on;

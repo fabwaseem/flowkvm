@@ -180,6 +180,10 @@ export interface StatusSnapshot {
   stay: boolean;
   /** "Type on all PCs" is on. */
   broadcast: boolean;
+  /** Microphone sharing: the microphone apps here choose (null: no virtual cable installed). */
+  virtual_mic: string | null;
+  /** Camera sharing: the camera apps here choose (null: no virtual camera installed). */
+  virtual_cam: string | null;
   /** A full-screen app keeps the pointer on this PC right now. */
   auto_stay: boolean;
   /** PCs in hotkey order (1, 2, …): ids, "" for this PC. Only on the PC that shares. */
@@ -291,6 +295,10 @@ export interface Config {
     broadcast_hotkey: string;
     hot_corners: { top_left: string; top_right: string; bottom_left: string; bottom_right: string };
     accept_power_actions: boolean;
+    /** Use this paired PC's microphone here (machine id; empty: off). */
+    mic_from: string;
+    /** Use this paired PC's camera here (machine id; empty: off). */
+    cam_from: string;
     edge_hint: boolean;
     switch_modifiers: string;
     stay_hotkey: string;
@@ -475,6 +483,7 @@ export const api = {
   clipboardHistory: () => invoke<ClipEntry[]>("clipboard_history"),
   copyFromHistory: (index: number) => invoke<boolean>("copy_from_history", { index }),
   clearClipboardHistory: () => invoke<void>("clear_clipboard_history"),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
   secureDesktopStatus: () => invoke<[boolean, boolean]>("secure_desktop_status"),
   setSecureDesktop: (on: boolean) => invoke<[boolean, boolean]>("set_secure_desktop", { on }),
   pickFolder: () => invoke<string | null>("pick_folder"),
@@ -485,6 +494,8 @@ export const api = {
   phoneInfo: () => invoke<[string[], { id: string; name: string }[]]>("phone_info"),
   phoneDecide: (id: string, accept: boolean) => invoke<void>("phone_decide", { id, accept }),
   phoneForget: (id: string) => invoke<void>("phone_forget", { id }),
+  phoneDevices: () => invoke<PhoneDevice[]>("phone_devices"),
+  sendFilesToPhone: (id: string) => invoke<number>("send_files_to_phone", { id }),
   qrSvg: (text: string) => invoke<string>("qr_svg", { text }),
   gamepadInfo: () => invoke<[boolean, number]>("gamepad_info"),
   setupGamepads: () => invoke<void>("setup_gamepads"),
@@ -501,4 +512,11 @@ export interface ClipEntry {
   /** The PC it was copied on. */
   from: string;
   secs_ago: number;
+}
+
+/** A phone allowed to connect, under Devices. */
+export interface PhoneDevice {
+  id: string;
+  name: string;
+  connected: boolean;
 }

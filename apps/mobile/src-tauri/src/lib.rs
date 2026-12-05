@@ -17,10 +17,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
+/// A WebSocket frame for the PC: (opcode, payload).
+type Frame = (u8, Vec<u8>);
+
 #[derive(Default)]
 struct Remote {
     /// Messages for the connected PC.
-    tx: Mutex<Option<mpsc::Sender<String>>>,
+    tx: Mutex<Option<mpsc::Sender<Frame>>>,
     /// Bumped by every connect/disconnect: an older connection stops.
     generation: AtomicU64,
 }
@@ -210,7 +213,8 @@ async fn connect(
     let generation = remote.generation.fetch_add(1, Relaxed) + 1;
     emit_state(&app, "connecting", &hp);
     pair(&app, &hp, &id, &name).await?;
-    let (tx, mut rx) = mpsc::channel::<String>(256);
+    // (WebSocket opcode, payload): 1 = JSON text, 2 = binary (microphone, camera).
+    let (tx, mut rx) = mpsc::channel::<(u8, Vec<u8>)>(256);
     *remote.tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
     let current = move |app: &AppHandle| {
         app.try_state::<Remote>()
@@ -231,13 +235,27 @@ async fn connect(
             emit_state(&app, "connected", &hp);
             let (mut r, mut w) = s.into_split();
             let app2 = app.clone();
+            // The PC's mouse and keyboard for this phone go to the control service (Android).
+            let control = std::net::UdpSocket::bind("127.0.0.1:0").ok();
             let reader = async move {
                 while let Ok(Some((op, data))) = read_frame(&mut r).await {
                     match op {
                         1 => {
                             if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data) {
+                                if v.get("ctl").is_some() {
+                                    if let Some(c) = &control {
+                                        let _ = c.send_to(&data, ("127.0.0.1", CONTROL_PORT));
+                                    }
+                                    continue;
+                                }
                                 let _ = app2.emit("remote-status", v);
                             }
+                        }
+                        // The PC's sound (to play here), as base64 for the page.
+                        2 => {
+                            use base64::Engine as _;
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
+                            let _ = app2.emit("remote-bin", b64);
                         }
                         8 => break,
                         _ => {}
@@ -249,8 +267,8 @@ async fn connect(
                 loop {
                     tokio::select! {
                         m = rx.recv() => match m {
-                            Some(m) => {
-                                if w.write_all(&client_frame(1, m.as_bytes())).await.is_err() {
+                            Some((op, m)) => {
+                                if w.write_all(&client_frame(op, &m)).await.is_err() {
                                     break;
                                 }
                             }
@@ -283,8 +301,132 @@ async fn connect(
 #[tauri::command]
 fn send(remote: State<'_, Remote>, msg: serde_json::Value) {
     if let Some(tx) = remote.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        let _ = tx.try_send(msg.to_string());
+        let _ = tx.try_send((1, msg.to_string().into_bytes()));
     }
+}
+
+/// The control service's port (android/ControlService.kt).
+const CONTROL_PORT: u16 = 47819;
+
+/// Is the control service on (Settings → Accessibility → FlowKVM Remote)? Returns the screen
+/// size in pixels, which the PC places in its arrangement.
+#[tauri::command]
+fn control_ready() -> Result<(u32, u32), String> {
+    let s = std::net::UdpSocket::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(Duration::from_millis(400)))
+        .map_err(|e| e.to_string())?;
+    s.send_to(b"ping", ("127.0.0.1", CONTROL_PORT))
+        .map_err(|e| e.to_string())?;
+    let mut buf = [0u8; 64];
+    let n = s.recv(&mut buf).map_err(|_| "off".to_string())?;
+    let text = String::from_utf8_lossy(&buf[..n]);
+    let mut it = text
+        .split_whitespace()
+        .skip(1)
+        .map(|v| v.parse::<u32>().ok());
+    match (it.next().flatten(), it.next().flatten()) {
+        (Some(w), Some(h)) => Ok((w, h)),
+        _ => Err("off".into()),
+    }
+}
+
+/// Send binary data to the PC (the phone's microphone or camera): the request body.
+#[tauri::command]
+fn send_bin(remote: State<'_, Remote>, request: tauri::ipc::Request<'_>) {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return;
+    };
+    if let Some(tx) = remote.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        // Dropped when the connection is busy (a newer frame follows soon).
+        let _ = tx.try_send((2, data.clone()));
+    }
+}
+
+/// Download a file the PC offered (sent from the PC's Devices page) into this phone's
+/// Downloads folder. Returns where it went.
+#[tauri::command]
+async fn download(
+    app: AppHandle,
+    addr: String,
+    id: String,
+    token: String,
+    name: String,
+) -> Result<String, String> {
+    if !id_ok(&id) || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("bad request".into());
+    }
+    let hp = host_port(&addr);
+    let mut s = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&hp))
+        .await
+        .map_err(|_| "The PC didn't answer.".to_string())?
+        .map_err(|e| e.to_string())?;
+    s.write_all(
+        format!(
+            "GET /download?id={id}&t={token} HTTP/1.1\r\nHost: {hp}\r\nConnection: close\r\n\r\n"
+        )
+        .as_bytes(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut data = Vec::new();
+    tokio::time::timeout(Duration::from_secs(600), s.read_to_end(&mut data))
+        .await
+        .map_err(|_| "The download took too long.".to_string())?
+        .map_err(|e| e.to_string())?;
+    let split = data
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("The PC sent nothing.")?;
+    let head = String::from_utf8_lossy(&data[..split]).to_string();
+    if !head.starts_with("HTTP/1.1 200") {
+        return Err(format!(
+            "The PC answered {}.",
+            head.split_whitespace().nth(1).unwrap_or("?")
+        ));
+    }
+    let body = &data[split + 4..];
+    let dir = downloads_dir(&app).ok_or("No Downloads folder on this phone.")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let clean: String = name
+        .chars()
+        .filter(|c| {
+            !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()
+        })
+        .collect();
+    let clean = if clean.trim().is_empty() {
+        "file".to_string()
+    } else {
+        clean
+    };
+    let (stem, ext) = match clean.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (clean.clone(), String::new()),
+    };
+    let mut path = dir.join(&clean);
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    std::fs::write(&path, body).map_err(|e| e.to_string())?;
+    Ok(if cfg!(target_os = "android") {
+        "Downloads".into()
+    } else {
+        dir.display().to_string()
+    })
+}
+
+/// Where downloaded files go: the phone's Downloads folder (Android), the app's Documents
+/// (iPhone: visible in the Files app).
+fn downloads_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    if cfg!(target_os = "android") {
+        return Some(std::path::PathBuf::from("/storage/emulated/0/Download"));
+    }
+    if cfg!(target_os = "ios") {
+        return app.path().document_dir().ok();
+    }
+    app.path().download_dir().ok()
 }
 
 #[tauri::command]
@@ -381,8 +523,16 @@ fn magic_packet(mac: [u8; 6]) -> Vec<u8> {
 pub fn run() {
     tauri::Builder::default()
         .manage(Remote::default())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            connect, send, disconnect, upload, wake
+            connect,
+            send,
+            send_bin,
+            disconnect,
+            upload,
+            wake,
+            download,
+            control_ready
         ])
         .run(tauri::generate_context!())
         .expect("error while running FlowKVM Remote");

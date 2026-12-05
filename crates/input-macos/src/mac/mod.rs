@@ -7,6 +7,7 @@ pub(crate) mod ffi;
 mod gamepad;
 mod inject;
 mod system;
+mod tap;
 
 pub use audio::*;
 pub use capture::*;

@@ -129,7 +129,7 @@ What works where (0.7):
 | Both keyboards work both ways (two-way) | Yes | Yes | X11 and Wayland |
 | Control other PCs | Yes | Yes | X11; Wayland through the portal (beta) |
 | Game controllers follow the pointer | Share and receive (ViGEmBus, set up in one click) | Share | Share and receive |
-| Sound follows the pointer | Yes | Plays; sends with a loopback device (BlackHole) | Yes (PulseAudio or PipeWire) |
+| Sound follows the pointer | Yes | Yes on macOS 14.2+; older: sends with a loopback device (BlackHole) | Yes (PulseAudio or PipeWire) |
 | Phone remote (browser or the FlowKVM Remote app) | Yes | Yes | Yes |
 
 On a Mac, FlowKVM asks for **Accessibility** (to be controlled) and **Input Monitoring** (to control

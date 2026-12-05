@@ -3,5 +3,9 @@
   "identifier": "default",
   "description": "The remote's own commands and events",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "clipboard-manager:allow-read-text",
+    "clipboard-manager:allow-write-text"
+  ]
 }

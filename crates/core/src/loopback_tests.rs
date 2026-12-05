@@ -777,3 +777,120 @@ async fn clipboard_history_remembers_where_text_was_copied() {
     assert_eq!(h.client.hub.clip_history.lock().len(), 2);
     assert_eq!(h.client.hub.clip_history.lock()[0].text, "second");
 }
+
+/// Microphone sharing: the PC that wants it asks, the other records and streams it, and it is
+/// played into the first PC's virtual cable; asking to stop stops it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pcs_microphone_plays_on_the_pc_that_asked() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    let laptop = h.client_store.machine_id;
+    h.host.transfers.use_mic_from(Some(laptop));
+    wait_until("the laptop's microphone plays here", T, || {
+        h.host_fake.mic_played.load(Relaxed) > 4800
+    })
+    .await
+    .unwrap();
+    // Not asked: nothing goes the other way.
+    assert_eq!(h.client_fake.mic_played.load(Relaxed), 0);
+    h.host.transfers.use_mic_from(None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let after = h.host_fake.mic_played.load(Relaxed);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        h.host_fake.mic_played.load(Relaxed) - after < 1000,
+        "stopped"
+    );
+}
+
+/// Camera sharing: frames of the PC that was asked show on the PC that asked, until it stops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pcs_camera_shows_on_the_pc_that_asked() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    h.host
+        .transfers
+        .use_cam_from(Some(h.client_store.machine_id));
+    wait_until("the laptop's camera shows here", T, || {
+        h.host_fake.cam_shown.load(Relaxed) > 5
+    })
+    .await
+    .unwrap();
+    assert_eq!(h.client_fake.cam_shown.load(Relaxed), 0);
+    h.host.transfers.use_cam_from(None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let after = h.host_fake.cam_shown.load(Relaxed);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(h.host_fake.cam_shown.load(Relaxed) - after < 3, "stopped");
+}
+
+/// When a PC connects, the sharing PC sends it the options kept the same on every PC (it starts
+/// from the sharing PC's values), not only the shared ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connecting_pc_gets_the_sharing_pcs_settings() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    let mut events = h.client.hub.events.subscribe();
+    // Connected already: drop the link so the reconnect is watched from the start.
+    h.kill_connections();
+    let mut seen = std::collections::HashSet::new();
+    let _ = tokio::time::timeout(T * 2, async {
+        while let Ok(e) = events.recv().await {
+            if let crate::status::EngineEvent::PeerSetting { name, .. } = e {
+                seen.insert(name);
+                if crate::config::SYNCED_SETTINGS
+                    .iter()
+                    .all(|n| seen.contains(*n))
+                {
+                    break;
+                }
+            }
+        }
+    })
+    .await;
+    for name in crate::config::SYNCED_SETTINGS {
+        assert!(seen.contains(name), "{name} wasn't sent");
+    }
+    assert!(seen.contains("two_way"), "shared ones still are");
+    // Every synced name maps to a real option both ways.
+    let mut c = crate::config::Config::default();
+    for name in crate::config::SYNCED_SETTINGS {
+        let v = c.shared_setting(name).unwrap();
+        assert!(c.set_shared_setting(name, !v));
+        assert_eq!(c.shared_setting(name), Some(!v));
+    }
+}
+
+/// An option kept the same on every PC, changed on the controlled PC, reaches the sharing PC.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_synced_setting_changed_on_the_controlled_pc_reaches_the_sharing_pc() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    let mut events = h.host.hub.events.subscribe();
+    wait_until("peer info exchanged", T, || {
+        h.client
+            .hub
+            .sessions
+            .read()
+            .first()
+            .is_some_and(|s| s.peer_can(flowkvm_protocol::caps::SETTINGS_SYNC))
+    })
+    .await
+    .unwrap();
+    h.client
+        .send_control(Control::Setting("dim_other_screens".into(), false));
+    let got = tokio::time::timeout(T, async {
+        loop {
+            if let Ok(crate::status::EngineEvent::PeerSetting { name, on, .. }) =
+                events.recv().await
+            {
+                if name == "dim_other_screens" {
+                    return on;
+                }
+            }
+        }
+    })
+    .await
+    .expect("the sharing PC heard about it");
+    assert!(!got);
+}

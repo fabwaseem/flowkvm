@@ -33,6 +33,105 @@ static PENDING: Mutex<Option<HashMap<String, (Answer, Instant)>>> = Mutex::new(N
 /// Addresses whose request was just declined (they can't ask again for a minute).
 static DECLINED: Mutex<Option<HashMap<IpAddr, Instant>>> = Mutex::new(None);
 
+/// Phones connected right now: their id, name, and a way to send them a message.
+static LIVE: Mutex<Vec<LivePhone>> = Mutex::new(Vec::new());
+
+struct LivePhone {
+    id: String,
+    session: u64,
+    tx: tokio::sync::mpsc::UnboundedSender<Out>,
+}
+
+/// Something for a phone: a JSON message, or binary data (sound).
+enum Out {
+    Json(Value),
+    Bin(Vec<u8>),
+}
+
+/// Binary frames between this PC and a phone: the first byte says what follows.
+const BIN_MIC: u8 = 1; // phone → PC: rate u32 LE, channels u8, 16-bit LE samples
+const BIN_CAM: u8 = 2; // phone → PC: one camera frame, JPEG
+const BIN_SOUND: u8 = 3; // PC → phone: rate u32 LE, channels u8, 16-bit LE samples
+
+/// A phone as the app lists it under Devices.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct PhoneView {
+    pub id: String,
+    pub name: String,
+    pub connected: bool,
+}
+
+/// Every allowed phone, and whether it is connected now.
+pub(crate) fn phone_views(dir: &Path) -> Vec<PhoneView> {
+    let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    phones(dir)
+        .into_iter()
+        .map(|p| PhoneView {
+            connected: live.iter().any(|l| l.id == p.id),
+            id: p.id,
+            name: p.name,
+        })
+        .collect()
+}
+
+/// Files offered to a phone, by download token: (the phone, the file).
+static OFFERS: Mutex<Option<HashMap<String, (String, std::path::PathBuf)>>> = Mutex::new(None);
+
+/// Offer files to a connected phone: it downloads each one (GET /download). Returns how many
+/// were offered (0 when the phone isn't connected).
+pub(crate) fn send_files(id: &str, paths: &[std::path::PathBuf]) -> usize {
+    let mut n = 0;
+    for p in paths.iter().filter(|p| p.is_file()) {
+        let token = {
+            let mut b = [0u8; 16];
+            let _ = getrandom_fill(&mut b);
+            b.iter().map(|x| format!("{x:02x}")).collect::<String>()
+        };
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        OFFERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(token.clone(), (id.to_string(), p.clone()));
+        let msg = json!({ "file_offer": { "name": name, "size": size, "token": token } });
+        if send_to_phone(id, msg) {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Random bytes for download tokens (they only need to be unguessable).
+fn getrandom_fill(b: &mut [u8]) -> std::io::Result<()> {
+    use std::hash::{BuildHasher, Hasher};
+    for chunk in b.chunks_mut(8) {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+        );
+        let v = h.finish().to_le_bytes();
+        chunk.copy_from_slice(&v[..chunk.len()]);
+    }
+    Ok(())
+}
+
+/// Send a message to a connected phone; false when it isn't connected.
+pub(crate) fn send_to_phone(id: &str, msg: Value) -> bool {
+    LIVE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|l| l.id == id)
+        .any(|l| l.tx.send(Out::Json(msg.clone())).is_ok())
+}
+
 /// A phone allowed to control this PC.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Phone {
@@ -287,6 +386,38 @@ async fn handle(
                 }
             }
         }
+        // A file this PC offered to the phone ("Send files" under Devices).
+        "/download" => {
+            let id = param(query, "id");
+            let token = param(query, "t");
+            let file = OFFERS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(HashMap::new)
+                .get(&token)
+                .filter(|(phone, _)| *phone == id && trusted(dir, &id))
+                .map(|(_, p)| p.clone());
+            let Some(path) = file else {
+                return s.write_all(reply("404 Not Found").as_bytes()).await;
+            };
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file")
+                .replace('"', "");
+            let mut f = tokio::fs::File::open(&path).await?;
+            let len = f.metadata().await?.len();
+            s.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {len}\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await?;
+            tokio::io::copy(&mut f, &mut s).await?;
+            tracing::info!(%ip, file = %name, "phone remote: file sent to the phone");
+            Ok(())
+        }
         // A photo or file from the phone, saved where received files go.
         "/upload" => {
             // A refused upload: answer, then read what is still coming for a moment, so the
@@ -378,7 +509,13 @@ async fn handle(
             )
             .await?;
             tracing::info!(%ip, "phone remote connected");
-            session(s, app, gen).await
+            let id = param(query, "id");
+            let name = phones(dir)
+                .into_iter()
+                .find(|p| p.id == id)
+                .map(|p| p.name)
+                .unwrap_or_else(|| "Phone".into());
+            session(s, app, gen, id, name).await
         }
         _ => {
             s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -430,14 +567,65 @@ fn head_complete(buf: &[u8]) -> bool {
 }
 
 /// Exchange messages with a connected phone until it closes.
-async fn session(s: TcpStream, app: &AppHandle, gen: u64) -> std::io::Result<()> {
+async fn session(
+    s: TcpStream,
+    app: &AppHandle,
+    gen: u64,
+    phone_id: String,
+    phone_name: String,
+) -> std::io::Result<()> {
+    static SESSIONS: AtomicU64 = AtomicU64::new(1);
     let (mut r, w) = s.into_split();
     let w = std::sync::Arc::new(tokio::sync::Mutex::new(w));
+    // Messages for the phone from anywhere (sending it files, this PC's clipboard…).
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
+    // This PC's sound, playing on the phone while it asks for it.
+    let mut sound: Option<Box<dyn Send>> = None;
+    // This PC's mouse and keyboard controlling the phone (Android): its place in the
+    // arrangement and the task forwarding input to it.
+    let mut control: Option<(u64, tauri::async_runtime::JoinHandle<()>)> = None;
+    let mut control_size: Option<(u32, u32)> = None;
+    // The phone's id (32 hex digits) is its machine id in the arrangement.
+    let phone_mid: Option<[u8; 16]> = (phone_id.len() == 32)
+        .then(|| {
+            let mut m = [0u8; 16];
+            for (i, b) in m.iter_mut().enumerate() {
+                *b = u8::from_str_radix(&phone_id[i * 2..i * 2 + 2], 16).ok()?;
+            }
+            Some(m)
+        })
+        .flatten();
+    let session_no = SESSIONS.fetch_add(1, Relaxed);
+    tracing::info!(phone = %phone_name, "phone connected");
+    LIVE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(LivePhone {
+            id: phone_id.clone(),
+            session: session_no,
+            tx: out_tx.clone(),
+        });
+    let _ = app.emit("phones-changed", ());
+    let w_out = w.clone();
+    let pusher = tauri::async_runtime::spawn(async move {
+        while let Some(m) = out_rx.recv().await {
+            let frame = match m {
+                Out::Json(v) => ws_frame(1, v.to_string().as_bytes()),
+                Out::Bin(b) => ws_frame(2, &b),
+            };
+            if w_out.lock().await.write_all(&frame).await.is_err() {
+                break;
+            }
+        }
+    });
     let w2 = w.clone();
     let app2 = app.clone();
     // Status to the phone: who has the pointer and the PCs it can switch to.
     let status = tauri::async_runtime::spawn(async move {
         let w = w2;
+        // This PC's clipboard goes to the phone when it changes (not what was there before).
+        let mut last_clip = app2
+            .try_state::<AppState>()
+            .and_then(|a| a.engine.clipboard_history().first().map(|c| c.0.clone()));
         loop {
             if GENERATION.load(Relaxed) != gen {
                 break;
@@ -445,21 +633,43 @@ async fn session(s: TcpStream, app: &AppHandle, gen: u64) -> std::io::Result<()>
             let Some(st) = app2.try_state::<AppState>().map(|a| a.engine.status()) else {
                 break;
             };
-            let names: HashMap<&str, &str> = st
+            let mut names: HashMap<String, String> = st
                 .sessions
                 .iter()
-                .map(|x| (x.machine_id.as_str(), x.name.as_str()))
+                .map(|x| (x.machine_id.clone(), x.name.clone()))
                 .collect();
+            // Phones in the arrangement (their id is their machine id).
+            for p in phones(std::path::Path::new(&st.config_dir)) {
+                names.entry(p.id).or_insert(p.name);
+            }
             let msg = json!({
                 "pc": st.machine_name,
                 "pointer_on": if st.control_is_local { st.machine_name.clone() } else { st.control_owner.clone() },
                 "pcs": st.switch_order.iter().map(|id| json!({
                     "id": id,
-                    "name": if id.is_empty() { st.machine_name.as_str() } else { names.get(id.as_str()).copied().unwrap_or("PC") },
+                    "name": if id.is_empty() { st.machine_name.as_str() } else { names.get(id.as_str()).map(String::as_str).unwrap_or("PC") },
                 })).collect::<Vec<_>>(),
                 // To wake this PC from the phone app (Wake-on-LAN).
                 "macs": st.local_device.macs.iter().map(|m| m.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")).collect::<Vec<_>>(),
+                // Settings the phone can change.
+                "settings": settings_view(&app2),
+                // What the phone's microphone and camera become here (None: nothing to show
+                // them in: install VB-CABLE / OBS Studio).
+                "virtual_mic": st.virtual_mic,
+                "virtual_cam": st.virtual_cam,
             });
+            let clip = app2
+                .try_state::<AppState>()
+                .and_then(|a| a.engine.clipboard_history().first().map(|c| c.0.clone()));
+            if clip.is_some() && clip != last_clip {
+                last_clip = clip.clone();
+                let push = json!({ "clip_push": clip });
+                let _ = w
+                    .lock()
+                    .await
+                    .write_all(&ws_frame(1, push.to_string().as_bytes()))
+                    .await;
+            }
             if w.lock()
                 .await
                 .write_all(&ws_frame(1, msg.to_string().as_bytes()))
@@ -479,6 +689,76 @@ async fn session(s: TcpStream, app: &AppHandle, gen: u64) -> std::io::Result<()>
             match op {
                 1 => {
                     if let Ok(v) = serde_json::from_slice::<Value>(&data) {
+                        // The phone can be controlled from here (its control service is on):
+                        // join the arrangement, or leave it.
+                        if v.get("t").and_then(Value::as_str) == Some("screen") {
+                            let on = v.get("control").and_then(Value::as_bool).unwrap_or(false);
+                            let w = v.get("w").and_then(Value::as_u64).unwrap_or(0) as u32;
+                            let h = v.get("h").and_then(Value::as_u64).unwrap_or(0) as u32;
+                            // Offered again (the app reconnected its page): keep what is there,
+                            // so the pointer isn't pulled back from the phone.
+                            if on && control_size == Some((w, h)) && control.is_some() {
+                                continue;
+                            }
+                            control_size = on.then_some((w, h));
+                            if let (Some((g, task)), Some(mid)) = (control.take(), phone_mid) {
+                                task.abort();
+                                if let Some(a) = app.try_state::<AppState>() {
+                                    a.engine.detach_phone(mid, g);
+                                }
+                            }
+                            if on && w > 0 && h > 0 {
+                                if let (Some(a), Some(mid)) =
+                                    (app.try_state::<AppState>(), phone_mid)
+                                {
+                                    if let Some((g, mut rx)) =
+                                        a.engine.attach_phone(mid, &phone_name, w, h)
+                                    {
+                                        let tx = out_tx.clone();
+                                        let task = tauri::async_runtime::spawn(async move {
+                                            while let Some(o) = rx.recv().await {
+                                                if let Some(m) = control_message(&o.msg) {
+                                                    if tx.send(Out::Json(m)).is_err() {
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        });
+                                        control = Some((g, task));
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        // This PC's sound to the phone, on or off.
+                        if v.get("t").and_then(Value::as_str) == Some("sound") {
+                            let on = v.get("on").and_then(Value::as_bool).unwrap_or(false);
+                            sound = None;
+                            if on {
+                                let tx = out_tx.clone();
+                                sound = app.try_state::<AppState>().and_then(|a| {
+                                    a.engine.start_sound_capture(Box::new(move |rate, ch, s| {
+                                        // Quiet is not sent.
+                                        if s.iter().all(|&x| x.unsigned_abs() < 8) {
+                                            return;
+                                        }
+                                        let mut b = Vec::with_capacity(6 + s.len() * 2);
+                                        b.push(BIN_SOUND);
+                                        b.extend_from_slice(&rate.to_le_bytes());
+                                        b.push(ch.min(8) as u8);
+                                        for x in s {
+                                            b.extend_from_slice(&x.to_le_bytes());
+                                        }
+                                        let _ = tx.send(Out::Bin(b));
+                                    }))
+                                });
+                                tracing::info!(
+                                    on = sound.is_some(),
+                                    "this PC's sound to the phone"
+                                );
+                            }
+                            continue;
+                        }
                         if let Some(reply) = on_message(app, &v) {
                             w.lock()
                                 .await
@@ -487,6 +767,7 @@ async fn session(s: TcpStream, app: &AppHandle, gen: u64) -> std::io::Result<()>
                         }
                     }
                 }
+                2 => on_binary(app, &data),
                 8 => break,
                 _ => {}
             }
@@ -498,7 +779,141 @@ async fn session(s: TcpStream, app: &AppHandle, gen: u64) -> std::io::Result<()>
     }
     .await;
     status.abort();
+    pusher.abort();
+    if let (Some((g, task)), Some(mid)) = (control.take(), phone_mid) {
+        task.abort();
+        if let Some(a) = app.try_state::<AppState>() {
+            a.engine.detach_phone(mid, g);
+        }
+    }
+    LIVE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|l| l.session != session_no);
+    let _ = app.emit("phones-changed", ());
+    let _ = out_tx;
     result
+}
+
+/// Input for a controlled phone, as its control service understands it.
+fn control_message(m: &flowkvm_core::router::OutMsg) -> Option<Value> {
+    use flowkvm_core::router::OutMsg;
+    Some(match m {
+        OutMsg::Input(InputEvent::Move(mv)) => {
+            if mv.mode == MoveMode::Absolute {
+                json!({ "ctl": "m", "x": mv.x, "y": mv.y })
+            } else {
+                json!({ "ctl": "r", "x": mv.x, "y": mv.y })
+            }
+        }
+        OutMsg::Input(InputEvent::Button(b)) => json!({
+            "ctl": "b",
+            "b": match b.button {
+                MouseButton::Left => "left",
+                MouseButton::Right => "right",
+                MouseButton::Middle => "middle",
+                MouseButton::X1 => "back",
+                MouseButton::X2 => "forward",
+            },
+            "d": b.down,
+        }),
+        OutMsg::Input(InputEvent::Wheel(w)) => json!({
+            "ctl": "w",
+            "v": w.axis == WheelAxis::Vertical,
+            "d": w.delta,
+        }),
+        OutMsg::Input(InputEvent::Key(k)) => json!({
+            "ctl": "k",
+            "p": k.code.page,
+            "u": k.code.usage,
+            "up": k.up,
+        }),
+        // The pointer went to another PC: the phone hides its pointer and lets go.
+        OutMsg::ReleaseAll | OutMsg::Snapshot(_) => json!({ "ctl": "away" }),
+        OutMsg::LockState(_) => return None,
+    })
+}
+
+/// Binary data from the phone: its microphone or camera.
+fn on_binary(app: &AppHandle, data: &[u8]) {
+    let Some(s) = app.try_state::<AppState>() else {
+        return;
+    };
+    match data.first() {
+        Some(&BIN_MIC) if data.len() > 6 => {
+            let rate = u32::from_le_bytes([data[1], data[2], data[3], data[4]]);
+            let ch = data[5].max(1) as u16;
+            if !(8000..=192_000).contains(&rate) {
+                return;
+            }
+            let pcm: Vec<i16> = data[6..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| i16::from_le_bytes(*b))
+                .collect();
+            s.engine.play_mic(rate, ch, pcm);
+        }
+        Some(&BIN_CAM) if data.len() > 4 => s.engine.show_cam_frame(&data[1..]),
+        _ => {}
+    }
+}
+
+/// The settings the phone shows and can change, with their values now.
+fn settings_view(app: &AppHandle) -> Value {
+    let Some(s) = app.try_state::<AppState>() else {
+        return json!({});
+    };
+    let st = s.engine.status();
+    let c = s.engine.config();
+    json!({
+        "sharing": st.sharing_enabled,
+        "stay": st.stay,
+        "broadcast": st.broadcast,
+        "clipboard": c.clipboard.enabled,
+        "two_way": c.input.two_way,
+        "audio": c.input.audio_follows_pointer,
+        "dim": c.input.dim_other_screens,
+        "find_pointer": c.input.find_pointer,
+        "edge_hint": c.input.edge_hint,
+        "lock_together": c.input.lock_together,
+    })
+}
+
+/// Change a setting from the phone.
+fn set_setting(app: &AppHandle, key: &str, on: bool) {
+    let Some(s) = app.try_state::<AppState>() else {
+        return;
+    };
+    let e = &s.engine;
+    let r = match key {
+        "sharing" => e.set_sharing(on),
+        "stay" => {
+            e.set_stay(on);
+            Ok(())
+        }
+        "broadcast" => e.set_broadcast(on),
+        _ => {
+            let mut c = e.config();
+            match key {
+                "clipboard" => c.clipboard.enabled = on,
+                "two_way" => c.input.two_way = on,
+                "audio" => c.input.audio_follows_pointer = on,
+                "dim" => c.input.dim_other_screens = on,
+                "find_pointer" => c.input.find_pointer = on,
+                "edge_hint" => c.input.edge_hint = on,
+                "lock_together" => c.input.lock_together = on,
+                _ => return,
+            }
+            e.update_config(c)
+        }
+    };
+    match r {
+        Ok(()) => {
+            tracing::info!(key, on, "setting changed from the phone");
+            let _ = app.emit("config-changed", ());
+        }
+        Err(err) => tracing::warn!(key, error = %err, "phone couldn't change a setting"),
+    }
 }
 
 /// One message from the phone; some get an answer.
@@ -573,6 +988,23 @@ fn on_message(app: &AppHandle, v: &Value) -> Option<Value> {
         "sw" => {
             let id = v.get("id").and_then(Value::as_str).unwrap_or("");
             let _ = s.engine.switch_to(id);
+        }
+        // A setting changed on the phone.
+        "set" => {
+            let key = v.get("k").and_then(Value::as_str).unwrap_or("");
+            let on = v.get("v").and_then(Value::as_bool).unwrap_or(false);
+            set_setting(app, key, on);
+        }
+        // Actions from the phone: lock, or sleep / restart / shut down all PCs.
+        "act" => {
+            use flowkvm_protocol::PowerAction;
+            match v.get("k").and_then(Value::as_str).unwrap_or("") {
+                "lock" => s.engine.lock_screen(),
+                "sleep_all" => s.engine.power_all(PowerAction::Sleep),
+                "restart_all" => s.engine.power_all(PowerAction::Restart),
+                "shutdown_all" => s.engine.power_all(PowerAction::ShutDown),
+                _ => {}
+            }
         }
         // The laser pointer: a ring where the pointer is, on whichever PC has it.
         "f" => s.engine.find_pointer(),
@@ -812,7 +1244,8 @@ async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> std::io::Result<Optio
         r.read_exact(&mut b).await?;
         len = u64::from_be_bytes(b);
     }
-    if len > 64 * 1024 || !masked {
+    // Text messages are small; binary ones carry camera frames.
+    if len > 1024 * 1024 || !masked {
         return Err(std::io::Error::other("bad frame"));
     }
     let mut mask = [0u8; 4];

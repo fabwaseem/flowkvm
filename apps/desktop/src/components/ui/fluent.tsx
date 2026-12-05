@@ -39,6 +39,15 @@ export function BothPcsTag() {
   );
 }
 
+/** "Synced": the option stays the same on every connected PC; change it on any of them. */
+export function SyncedTag() {
+  return (
+    <Tag tone="accent" className="ml-2 align-middle">
+      <span title={tn("Stays the same on every connected PC: change it on any of them and the others follow.")}>{tn("Synced")}</span>
+    </Tag>
+  );
+}
+
 export function Ico({ icon, size = 16, className, strokeWidth = 1.7 }: { icon: Icon; size?: number; className?: string; strokeWidth?: number }) {
   return <HugeiconsIcon icon={icon} size={size} strokeWidth={strokeWidth} className={cn("shrink-0", className)} />;
 }
@@ -226,6 +235,7 @@ export function SettingsCard({
   disabled,
   keywords,
   both,
+  synced,
 }: {
   icon?: Icon | React.ReactNode;
   title: React.ReactNode;
@@ -238,9 +248,11 @@ export function SettingsCard({
   keywords?: string;
   /** Works across PCs (shows the "Both PCs" tag). */
   both?: boolean;
+  /** Kept the same on every connected PC (shows the "Synced" tag). */
+  synced?: boolean;
 }) {
   const query = React.useContext(SearchContext);
-  if (!matchesSearch(query, words(title, description, keywords, both ? "all pcs both" : ""))) return null;
+  if (!matchesSearch(query, words(title, description, keywords, both ? "all pcs both" : "", synced ? "synced sync all pcs" : ""))) return null;
   const Comp = onClick ? "button" : "div";
   return (
     <Comp
@@ -258,6 +270,7 @@ export function SettingsCard({
         <div className="text-body text-fg">
           {tn(title)}
           {both && <BothPcsTag />}
+          {synced && <SyncedTag />}
         </div>
         {description && <div className="mt-0.5 text-caption text-fg-2">{tn(description)}</div>}
       </div>
@@ -280,6 +293,7 @@ export function Expander({
   defaultOpen = false,
   keywords,
   both,
+  synced,
 }: {
   icon?: Icon;
   title: React.ReactNode;
@@ -291,10 +305,12 @@ export function Expander({
   keywords?: string;
   /** Works across PCs (shows the "Both PCs" tag). */
   both?: boolean;
+  /** Kept the same on every connected PC (shows the "Synced" tag). */
+  synced?: boolean;
 }) {
   const [userOpen, setOpen] = React.useState(defaultOpen);
   const query = React.useContext(SearchContext);
-  const hay = words(title, description, keywords, both ? "all pcs both" : "");
+  const hay = words(title, description, keywords, both ? "all pcs both" : "", synced ? "synced sync all pcs" : "");
   // Searching opens what matches inside (not the title itself).
   const open = userOpen || (!!query.trim() && !matchesSearch(query, words(title, description)) && matchesSearch(query, hay));
   if (!matchesSearch(query, hay)) return null;
@@ -318,6 +334,7 @@ export function Expander({
           <div className="text-body">
             {tn(title)}
             {both && <BothPcsTag />}
+            {synced && <SyncedTag />}
           </div>
           {description && <div className="mt-0.5 text-caption text-fg-2">{tn(description)}</div>}
         </div>

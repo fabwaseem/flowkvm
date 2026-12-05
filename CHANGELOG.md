@@ -6,6 +6,55 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-05
+
+### Added
+- **Synced settings**: options that matter across PCs stay the same on every connected PC.
+  Change one on any PC and the others follow: highlight the pointer, show where the pointer
+  will go, find my pointer, dim the other screens, and the shared clipboard (pictures, files).
+  A PC that connects starts from the sharing PC's values. Settings marks them "Synced".
+- **Use another PC's microphone** (Devices → a PC → Use its microphone on this PC): the laptop's
+  or Mac's microphone streams to this PC and shows up in Zoom, Teams and other apps as a
+  microphone. Needs the free VB-CABLE driver on this PC (the setting links to it). Both PCs need
+  FlowKVM 0.9.3.
+- **The phone is a connected device** (FlowKVM Remote app, and partly the phone's browser):
+  - **Phones under Devices** on the PC, with whether each is connected, **Send files…** and
+    Forget.
+  - **This PC's settings on the phone** (share keyboard and mouse, stay, clipboard, two-way,
+    sound, dim, find my pointer, edge labels, lock together, type on all PCs), plus Lock and
+    Sleep all PCs.
+  - **Clipboard both ways:** text copied on the PC lands on the phone; what you copy on the
+    phone goes to the PC when you open the remote.
+  - **Files both ways:** the PC sends files to the phone's Downloads; the phone sends photos and
+    files to the PC.
+  - **The phone as the PC's microphone and camera** (app): into VB-CABLE and OBS Virtual Camera,
+    like another PC's.
+  - **The PC's sound on the phone:** what the PC plays comes out of the phone.
+  - **The PC's mouse and keyboard on an Android phone:** with FlowKVM Remote's control service
+    on (Settings → Accessibility → FlowKVM Remote) and *Let the PC control this phone*, the
+    phone joins the PC's screen arrangement: move the pointer past the edge onto it, click to
+    tap, drag to swipe, scroll, and type into the focused field (Esc is Back, the Windows key
+    is Home, right click is Back). iPhones don't allow apps to control them.
+  - **A home screen in the app and the phone's browser**, like the desktop app's: an animated
+    picture of your PCs and phone, a big Trackpad and keyboard button, quick actions (keyboard,
+    send files, clipboard, lock, sleep), your devices as cards (tap one to move the pointer
+    there), sound / microphone / camera / phone control as tiles, clipboard, files, and the PC's
+    settings.
+- **Use another PC's camera** (Devices → a PC → Use its camera on this PC): the laptop's or
+  Mac's webcam shows up here as "OBS Virtual Camera" in Zoom, Teams and other apps. Needs OBS
+  Studio on this PC (OBS itself doesn't have to run). Both PCs need FlowKVM 0.9.3.
+
+### Fixed
+- **A Mac's sound now reaches the other PC** without installing anything (macOS 14.2 and later):
+  FlowKVM records what the Mac plays with a system audio tap (macOS asks once). Before, it
+  needed a loopback device like BlackHole with the Mac's output routed through it, or nothing
+  was sent.
+
+### Changed
+- **Find my pointer** is now a spotlight: every screen dims and a ring follows the pointer for
+  a moment. It takes a hard, fast shake of the mouse (ordinary moving no longer sets it off),
+  and tapping Ctrl no longer does it.
+
 ## [0.9.2] - 2026-12-01
 
 ### Added
