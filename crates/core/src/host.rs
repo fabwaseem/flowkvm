@@ -972,7 +972,11 @@ async fn run_session<R, W>(
                     // Options that work across PCs are set here; the controlled PC follows.
                     if info.caps & flowkvm_protocol::caps::SETTINGS_SYNC != 0 {
                         let c = rctx.cfg.read().clone();
-                        for (name, _) in crate::config::SHARED_SETTINGS {
+                        let names = crate::config::SHARED_SETTINGS
+                            .iter()
+                            .map(|(name, _)| *name)
+                            .chain(crate::config::SYNCED_SETTINGS);
+                        for name in names {
                             if let Some(on) = c.shared_setting(name) {
                                 let _ = rctl.try_send(Control::Setting(name.to_string(), on));
                             }

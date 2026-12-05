@@ -764,8 +764,28 @@ pub const SHARED_SETTINGS: [(&str, &str); 5] = [
     ("rich_text", "Keep text formatting"),
 ];
 
+/// Options each PC has for itself that a connected PC starts from the sharing PC's values:
+/// sent when it connects and whenever they change there. Unlike [`SHARED_SETTINGS`], the
+/// connected PC can still change them afterwards (until the sharing PC changes them again).
+/// Network options aren't here: changing them restarts the connection.
+pub const SYNCED_SETTINGS: [&str; 13] = [
+    "lock_while_button_held",
+    "highlight_pointer",
+    "dim_other_screens",
+    "find_pointer",
+    "edge_hint",
+    "stay_in_fullscreen",
+    "accept_power_actions",
+    "share_gamepads",
+    "clipboard",
+    "clipboard_images",
+    "clipboard_files",
+    "auto_check_updates",
+    "minimize_to_tray",
+];
+
 impl Config {
-    /// A shared option's value (see [`SHARED_SETTINGS`]).
+    /// A shared or synced option's value (see [`SHARED_SETTINGS`], [`SYNCED_SETTINGS`]).
     pub fn shared_setting(&self, name: &str) -> Option<bool> {
         Some(match name {
             "two_way" => self.input.two_way,
@@ -773,6 +793,19 @@ impl Config {
             "lock_together" => self.input.lock_together,
             "keep_awake_together" => self.input.keep_awake_together,
             "rich_text" => self.clipboard.rich_text,
+            "lock_while_button_held" => self.input.lock_while_button_held,
+            "highlight_pointer" => self.input.highlight_pointer,
+            "dim_other_screens" => self.input.dim_other_screens,
+            "find_pointer" => self.input.find_pointer,
+            "edge_hint" => self.input.edge_hint,
+            "stay_in_fullscreen" => self.input.stay_in_fullscreen,
+            "accept_power_actions" => self.input.accept_power_actions,
+            "share_gamepads" => self.input.share_gamepads,
+            "clipboard" => self.clipboard.enabled,
+            "clipboard_images" => self.clipboard.images,
+            "clipboard_files" => self.clipboard.files,
+            "auto_check_updates" => self.app.auto_check_updates,
+            "minimize_to_tray" => self.app.minimize_to_tray,
             _ => return None,
         })
     }
@@ -785,6 +818,19 @@ impl Config {
             "lock_together" => &mut self.input.lock_together,
             "keep_awake_together" => &mut self.input.keep_awake_together,
             "rich_text" => &mut self.clipboard.rich_text,
+            "lock_while_button_held" => &mut self.input.lock_while_button_held,
+            "highlight_pointer" => &mut self.input.highlight_pointer,
+            "dim_other_screens" => &mut self.input.dim_other_screens,
+            "find_pointer" => &mut self.input.find_pointer,
+            "edge_hint" => &mut self.input.edge_hint,
+            "stay_in_fullscreen" => &mut self.input.stay_in_fullscreen,
+            "accept_power_actions" => &mut self.input.accept_power_actions,
+            "share_gamepads" => &mut self.input.share_gamepads,
+            "clipboard" => &mut self.clipboard.enabled,
+            "clipboard_images" => &mut self.clipboard.images,
+            "clipboard_files" => &mut self.clipboard.files,
+            "auto_check_updates" => &mut self.app.auto_check_updates,
+            "minimize_to_tray" => &mut self.app.minimize_to_tray,
             _ => return false,
         };
         *slot = on;
