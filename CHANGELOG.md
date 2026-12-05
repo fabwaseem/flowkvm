@@ -24,6 +24,14 @@ All notable changes are documented here. The format follows
   - **The phone as the PC's microphone and camera** (app): into VB-CABLE and OBS Virtual Camera,
     like another PC's.
   - **The PC's sound on the phone:** what the PC plays comes out of the phone.
+  - **The PC's mouse and keyboard on an Android phone:** with FlowKVM Remote's control service
+    on (Settings → Accessibility → FlowKVM Remote) and *Let the PC control this phone*, the
+    phone joins the PC's screen arrangement: move the pointer past the edge onto it, click to
+    tap, drag to swipe, scroll, and type into the focused field (Esc is Back, the Windows key
+    is Home, right click is Back). iPhones don't allow apps to control them.
+  - **A home screen in the app and the phone's browser**, like the desktop app's: the PC's
+    settings, where the pointer is, sound / microphone / camera, clipboard and files, with the
+    trackpad one tap away.
 - **Use another PC's camera** (Devices → a PC → Use its camera on this PC): the laptop's or
   Mac's webcam shows up here as "OBS Virtual Camera" in Zoom, Teams and other apps. Needs OBS
   Studio on this PC (OBS itself doesn't have to run). Both PCs need FlowKVM 0.9.3.

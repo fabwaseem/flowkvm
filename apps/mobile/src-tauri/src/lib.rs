@@ -235,11 +235,19 @@ async fn connect(
             emit_state(&app, "connected", &hp);
             let (mut r, mut w) = s.into_split();
             let app2 = app.clone();
+            // The PC's mouse and keyboard for this phone go to the control service (Android).
+            let control = std::net::UdpSocket::bind("127.0.0.1:0").ok();
             let reader = async move {
                 while let Ok(Some((op, data))) = read_frame(&mut r).await {
                     match op {
                         1 => {
                             if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data) {
+                                if v.get("ctl").is_some() {
+                                    if let Some(c) = &control {
+                                        let _ = c.send_to(&data, ("127.0.0.1", CONTROL_PORT));
+                                    }
+                                    continue;
+                                }
                                 let _ = app2.emit("remote-status", v);
                             }
                         }
@@ -294,6 +302,31 @@ async fn connect(
 fn send(remote: State<'_, Remote>, msg: serde_json::Value) {
     if let Some(tx) = remote.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         let _ = tx.try_send((1, msg.to_string().into_bytes()));
+    }
+}
+
+/// The control service's port (android/ControlService.kt).
+const CONTROL_PORT: u16 = 47819;
+
+/// Is the control service on (Settings → Accessibility → FlowKVM Remote)? Returns the screen
+/// size in pixels, which the PC places in its arrangement.
+#[tauri::command]
+fn control_ready() -> Result<(u32, u32), String> {
+    let s = std::net::UdpSocket::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(Duration::from_millis(400)))
+        .map_err(|e| e.to_string())?;
+    s.send_to(b"ping", ("127.0.0.1", CONTROL_PORT))
+        .map_err(|e| e.to_string())?;
+    let mut buf = [0u8; 64];
+    let n = s.recv(&mut buf).map_err(|_| "off".to_string())?;
+    let text = String::from_utf8_lossy(&buf[..n]);
+    let mut it = text
+        .split_whitespace()
+        .skip(1)
+        .map(|v| v.parse::<u32>().ok());
+    match (it.next().flatten(), it.next().flatten()) {
+        (Some(w), Some(h)) => Ok((w, h)),
+        _ => Err("off".into()),
     }
 }
 
@@ -492,7 +525,14 @@ pub fn run() {
         .manage(Remote::default())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            connect, send, send_bin, disconnect, upload, wake, download
+            connect,
+            send,
+            send_bin,
+            disconnect,
+            upload,
+            wake,
+            download,
+            control_ready
         ])
         .run(tauri::generate_context!())
         .expect("error while running FlowKVM Remote");
