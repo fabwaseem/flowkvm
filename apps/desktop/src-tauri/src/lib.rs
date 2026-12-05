@@ -25,6 +25,7 @@ mod phone;
 mod popup;
 mod send_to;
 mod share;
+mod spotlight;
 mod tray_icon;
 mod updates;
 
@@ -1005,8 +1006,8 @@ pub fn run() {
                         hint::show(&handle, name.as_deref(), side, *x, *y);
                         continue;
                     }
-                    if let EngineEvent::FindPointer { x, y } = ev {
-                        halo::flash(&handle, x, y);
+                    if let EngineEvent::FindPointer { .. } = ev {
+                        spotlight::show(&handle);
                         continue;
                     }
                     if let EngineEvent::DragAtEdge {
@@ -1101,6 +1102,18 @@ pub fn run() {
             }
             if app.state::<AppState>().engine.config().input.edge_hint {
                 hint::create(app.handle());
+            }
+            if app.state::<AppState>().engine.config().input.find_pointer {
+                spotlight::create(app.handle());
+            }
+            // Development aid: FLOWKVM_SPOT_TEST=1 shows the spotlight every 4 s.
+            #[cfg(debug_assertions)]
+            if std::env::var_os("FLOWKVM_SPOT_TEST").is_some() {
+                let h = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    spotlight::show(&h);
+                });
             }
             // Development aid: FLOWKVM_HALO_TEST=x,y flashes the pointer highlight there every 2 s.
             #[cfg(debug_assertions)]

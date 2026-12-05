@@ -6,6 +6,11 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **Find my pointer** is now a spotlight: every screen dims and a ring follows the pointer for
+  a moment. It takes a hard, fast shake of the mouse (ordinary moving no longer sets it off),
+  and tapping Ctrl no longer does it.
+
 ## [0.9.2] - 2026-12-01
 
 ### Added
