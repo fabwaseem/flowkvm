@@ -581,6 +581,20 @@ async fn session(
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
     // This PC's sound, playing on the phone while it asks for it.
     let mut sound: Option<Box<dyn Send>> = None;
+    // This PC's mouse and keyboard controlling the phone (Android): its place in the
+    // arrangement and the task forwarding input to it.
+    let mut control: Option<(u64, tauri::async_runtime::JoinHandle<()>)> = None;
+    let mut control_size: Option<(u32, u32)> = None;
+    // The phone's id (32 hex digits) is its machine id in the arrangement.
+    let phone_mid: Option<[u8; 16]> = (phone_id.len() == 32)
+        .then(|| {
+            let mut m = [0u8; 16];
+            for (i, b) in m.iter_mut().enumerate() {
+                *b = u8::from_str_radix(&phone_id[i * 2..i * 2 + 2], 16).ok()?;
+            }
+            Some(m)
+        })
+        .flatten();
     let session_no = SESSIONS.fetch_add(1, Relaxed);
     tracing::info!(phone = %phone_name, "phone connected");
     LIVE.lock()
@@ -619,17 +633,21 @@ async fn session(
             let Some(st) = app2.try_state::<AppState>().map(|a| a.engine.status()) else {
                 break;
             };
-            let names: HashMap<&str, &str> = st
+            let mut names: HashMap<String, String> = st
                 .sessions
                 .iter()
-                .map(|x| (x.machine_id.as_str(), x.name.as_str()))
+                .map(|x| (x.machine_id.clone(), x.name.clone()))
                 .collect();
+            // Phones in the arrangement (their id is their machine id).
+            for p in phones(std::path::Path::new(&st.config_dir)) {
+                names.entry(p.id).or_insert(p.name);
+            }
             let msg = json!({
                 "pc": st.machine_name,
                 "pointer_on": if st.control_is_local { st.machine_name.clone() } else { st.control_owner.clone() },
                 "pcs": st.switch_order.iter().map(|id| json!({
                     "id": id,
-                    "name": if id.is_empty() { st.machine_name.as_str() } else { names.get(id.as_str()).copied().unwrap_or("PC") },
+                    "name": if id.is_empty() { st.machine_name.as_str() } else { names.get(id.as_str()).map(String::as_str).unwrap_or("PC") },
                 })).collect::<Vec<_>>(),
                 // To wake this PC from the phone app (Wake-on-LAN).
                 "macs": st.local_device.macs.iter().map(|m| m.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")).collect::<Vec<_>>(),
@@ -671,6 +689,47 @@ async fn session(
             match op {
                 1 => {
                     if let Ok(v) = serde_json::from_slice::<Value>(&data) {
+                        // The phone can be controlled from here (its control service is on):
+                        // join the arrangement, or leave it.
+                        if v.get("t").and_then(Value::as_str) == Some("screen") {
+                            let on = v.get("control").and_then(Value::as_bool).unwrap_or(false);
+                            let w = v.get("w").and_then(Value::as_u64).unwrap_or(0) as u32;
+                            let h = v.get("h").and_then(Value::as_u64).unwrap_or(0) as u32;
+                            // Offered again (the app reconnected its page): keep what is there,
+                            // so the pointer isn't pulled back from the phone.
+                            if on && control_size == Some((w, h)) && control.is_some() {
+                                continue;
+                            }
+                            control_size = on.then_some((w, h));
+                            if let (Some((g, task)), Some(mid)) = (control.take(), phone_mid) {
+                                task.abort();
+                                if let Some(a) = app.try_state::<AppState>() {
+                                    a.engine.detach_phone(mid, g);
+                                }
+                            }
+                            if on && w > 0 && h > 0 {
+                                if let (Some(a), Some(mid)) =
+                                    (app.try_state::<AppState>(), phone_mid)
+                                {
+                                    if let Some((g, mut rx)) =
+                                        a.engine.attach_phone(mid, &phone_name, w, h)
+                                    {
+                                        let tx = out_tx.clone();
+                                        let task = tauri::async_runtime::spawn(async move {
+                                            while let Some(o) = rx.recv().await {
+                                                if let Some(m) = control_message(&o.msg) {
+                                                    if tx.send(Out::Json(m)).is_err() {
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        });
+                                        control = Some((g, task));
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                         // This PC's sound to the phone, on or off.
                         if v.get("t").and_then(Value::as_str) == Some("sound") {
                             let on = v.get("on").and_then(Value::as_bool).unwrap_or(false);
@@ -721,12 +780,57 @@ async fn session(
     .await;
     status.abort();
     pusher.abort();
+    if let (Some((g, task)), Some(mid)) = (control.take(), phone_mid) {
+        task.abort();
+        if let Some(a) = app.try_state::<AppState>() {
+            a.engine.detach_phone(mid, g);
+        }
+    }
     LIVE.lock()
         .unwrap_or_else(|e| e.into_inner())
         .retain(|l| l.session != session_no);
     let _ = app.emit("phones-changed", ());
     let _ = out_tx;
     result
+}
+
+/// Input for a controlled phone, as its control service understands it.
+fn control_message(m: &flowkvm_core::router::OutMsg) -> Option<Value> {
+    use flowkvm_core::router::OutMsg;
+    Some(match m {
+        OutMsg::Input(InputEvent::Move(mv)) => {
+            if mv.mode == MoveMode::Absolute {
+                json!({ "ctl": "m", "x": mv.x, "y": mv.y })
+            } else {
+                json!({ "ctl": "r", "x": mv.x, "y": mv.y })
+            }
+        }
+        OutMsg::Input(InputEvent::Button(b)) => json!({
+            "ctl": "b",
+            "b": match b.button {
+                MouseButton::Left => "left",
+                MouseButton::Right => "right",
+                MouseButton::Middle => "middle",
+                MouseButton::X1 => "back",
+                MouseButton::X2 => "forward",
+            },
+            "d": b.down,
+        }),
+        OutMsg::Input(InputEvent::Wheel(w)) => json!({
+            "ctl": "w",
+            "v": w.axis == WheelAxis::Vertical,
+            "d": w.delta,
+        }),
+        OutMsg::Input(InputEvent::Key(k)) => json!({
+            "ctl": "k",
+            "p": k.code.page,
+            "u": k.code.usage,
+            "up": k.up,
+        }),
+        // The pointer went to another PC: the phone hides its pointer and lets go.
+        OutMsg::ReleaseAll | OutMsg::Snapshot(_) => json!({ "ctl": "away" }),
+        OutMsg::LockState(_) => return None,
+    })
 }
 
 /// Binary data from the phone: its microphone or camera.

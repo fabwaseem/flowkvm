@@ -621,6 +621,64 @@
         opacity: 1;
         transform: translateX(-50%);
       }
+      .hero {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        width: 100%;
+        padding: 18px 16px;
+        text-align: left;
+        border: 1px solid var(--accent);
+        background: linear-gradient(135deg, var(--accent-soft), transparent 70%), var(--card);
+        flex: none;
+      }
+      .hero:active {
+        background: var(--card-press);
+      }
+      .hero-ic {
+        width: 52px;
+        height: 52px;
+        border-radius: 14px;
+        background: var(--accent);
+        color: var(--on-accent);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+      }
+      .hero-ic svg {
+        width: 26px;
+        height: 26px;
+      }
+      .hero-text {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .hero-text b {
+        font-size: 16.5px;
+      }
+      .hero-text small {
+        color: var(--fg-3);
+        font-size: 13px;
+      }
+      .hero-go {
+        color: var(--fg-3);
+      }
+      .home-card {
+        padding: 4px 14px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex: none;
+      }
+      .home-card .label:first-child {
+        margin-top: 10px;
+      }
+      .chips.wrap {
+        flex-wrap: wrap;
+      }
       #kb {
         position: fixed;
         left: -1000px;
@@ -764,6 +822,7 @@
         <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 00-2 2v3M21 8V5a2 2 0 00-2-2h-3M3 16v3a2 2 0 002 2h3M16 21h3a2 2 0 002-2v-3" /></symbol>
         <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></symbol>
         <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></symbol>
+        <symbol id="i-pad" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 15h18M12 15v5" /></symbol>
         <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></symbol>
         <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.3a8 8 0 1011.4 0" /></symbol>
       </defs>
@@ -809,10 +868,67 @@
       </div>
     </main>
 
-    <!-- The remote -->
+    <!-- Home: the connected PC, like the desktop app's home -->
+    <main id="home" class="screen scroll" hidden>
+      <header class="bar">
+        <button id="home-back" class="icon-btn" aria-label="Back to your PCs"><svg><use href="#i-back" /></svg></button>
+        <div class="who">
+          <div id="home-title" class="title">PC</div>
+          <div id="home-state" class="state off"><span class="dot"></span><span id="home-statetext">Connecting…</span></div>
+        </div>
+        <button id="home-settings" class="icon-btn" aria-label="Remote settings"><svg><use href="#i-gear" /></svg></button>
+      </header>
+
+      <button id="open-pad" class="card hero">
+        <span class="hero-ic"><svg><use href="#i-pad" /></svg></span>
+        <span class="hero-text"><b>Trackpad and keyboard</b><small>Move the pointer, type, shortcuts, media, presentations</small></span>
+        <svg class="hero-go"><use href="#i-chevron" /></svg>
+      </button>
+
+      <h2>Pointer</h2>
+      <div id="home-pcs" class="chips wrap" aria-label="Move the pointer to"></div>
+      <p id="home-pcs-note" class="note">Tap a PC to move the pointer there.</p>
+
+      <h2>This PC</h2>
+      <section class="card home-card">
+        <div id="pc-settings"><p class="note">Connecting…</p></div>
+        <div class="row" style="--cols: 2; margin-top: 10px">
+          <button class="btn" id="act-lock">Lock</button>
+          <button class="btn" id="act-sleep">Sleep all PCs</button>
+        </div>
+      </section>
+
+      <h2>Use with the PC</h2>
+      <section class="card home-card">
+        <label class="opt"><span><b>Play the PC's sound here</b><small>What the PC plays comes out of this phone</small></span><input type="checkbox" class="switch" id="m-sound" /></label>
+        <label class="opt"><span><b>Use as the PC's microphone</b><small id="m-mic-note">Apps on the PC pick it up through VB-CABLE</small></span><input type="checkbox" class="switch" id="m-mic" /></label>
+        <label class="opt"><span><b>Use as the PC's camera</b><small id="m-cam-note">Apps on the PC pick it up as OBS Virtual Camera</small></span><input type="checkbox" class="switch" id="m-cam" /></label>
+        <button id="m-flip" class="btn small" hidden>Switch front / back camera</button>
+        <label class="opt" id="m-ctl-row" hidden><span><b>Let the PC control this phone</b><small id="m-ctl-note">The PC's mouse and keyboard move onto this phone, past a screen edge</small></span><input type="checkbox" class="switch" id="m-ctl" /></label>
+        <video id="m-video" playsinline muted hidden></video>
+      </section>
+
+      <h2>Clipboard</h2>
+      <section class="card home-card">
+        <textarea id="clip" class="text" placeholder="Text to put on the PC's clipboard"></textarea>
+        <div class="row" style="--cols: 2">
+          <button id="clip-send" class="btn">Copy to PC</button>
+          <button id="clip-get" class="btn">Get from PC</button>
+        </div>
+      </section>
+
+      <h2>Photos and files</h2>
+      <section class="card home-card">
+        <button id="send-file" class="btn">Send photos or files to the PC</button>
+        <input id="file" type="file" multiple hidden />
+        <p id="file-note" class="note"></p>
+      </section>
+    </main>
+
+    <!-- The trackpad -->
     <main id="remote" class="screen" hidden>
       <header class="bar">
-        <button id="back" class="icon-btn" aria-label="Back to your PCs"><svg><use href="#i-back" /></svg></button>
+        <button id="back" class="icon-btn" aria-label="Back to home"><svg><use href="#i-back" /></svg></button>
         <div class="who">
           <div id="title" class="title">PC</div>
           <div id="state" class="state off"><span class="dot"></span><span id="statetext">Connecting…</span></div>
@@ -941,12 +1057,6 @@
       </section>
 
       <section id="panel-more" class="card panel" hidden>
-        <div class="label">Use with the PC</div>
-        <label class="opt"><span><b>Play the PC's sound here</b><small>What the PC plays comes out of this phone</small></span><input type="checkbox" class="switch" id="m-sound" /></label>
-        <label class="opt"><span><b>Use as the PC's microphone</b><small id="m-mic-note">Apps on the PC pick it up through VB-CABLE</small></span><input type="checkbox" class="switch" id="m-mic" /></label>
-        <label class="opt"><span><b>Use as the PC's camera</b><small id="m-cam-note">Apps on the PC pick it up as OBS Virtual Camera</small></span><input type="checkbox" class="switch" id="m-cam" /></label>
-        <button id="m-flip" class="btn small" hidden>Switch front / back camera</button>
-        <video id="m-video" playsinline muted hidden></video>
 
         <div class="label">Presentation</div>
         <div class="row big" style="--cols: 2">
@@ -965,17 +1075,7 @@
         <button id="air" class="btn">Hold and tilt the phone to move</button>
         <p id="air-note" class="note" hidden></p>
 
-        <div class="label">Clipboard</div>
-        <textarea id="clip" class="text" placeholder="Text to put on the PC's clipboard"></textarea>
-        <div class="row" style="--cols: 2">
-          <button id="clip-send" class="btn">Copy to PC</button>
-          <button id="clip-get" class="btn">Get from PC</button>
-        </div>
 
-        <div class="label">Photos and files</div>
-        <button id="send-file" class="btn">Send photos or files to the PC</button>
-        <input id="file" type="file" multiple hidden />
-        <p id="file-note" class="note"></p>
       </section>
 
       <nav id="dock" class="dock">
@@ -1025,12 +1125,6 @@
         <label class="opt"><span><b>Pinch to zoom</b></span><input type="checkbox" class="switch" data-pref="pinch" /></label>
         <label class="opt"><span><b>Three- and four-finger swipes</b><small>3: up Task View · down desktop · sideways switch app. 4: switch desktop</small></span><input type="checkbox" class="switch" data-pref="gestures" /></label>
 
-        <div class="group">This PC</div>
-        <div id="pc-settings"><p class="note">Connect to see this PC's settings.</p></div>
-        <div class="row" style="--cols: 2; margin-top: 10px">
-          <button class="btn" id="act-lock">Lock</button>
-          <button class="btn" id="act-sleep">Sleep all PCs</button>
-        </div>
 
         <div class="group">Phone</div>
         <label class="opt"><span><b>Share the clipboard</b><small>Text copied on the PC comes to this phone, and what you copy here goes to the PC when you open the remote</small></span><input type="checkbox" class="switch" data-pref="clipsync" /></label>
@@ -1289,7 +1383,7 @@
       /* ───────────── Screens ───────────── */
 
       function show(id) {
-        ["list", "hello", "remote"].forEach((s) => ($(s).hidden = s !== id));
+        ["list", "hello", "home", "remote"].forEach((s) => ($(s).hidden = s !== id));
         keepAwake();
       }
 
@@ -1297,16 +1391,25 @@
       let connected = false;
       onState = (state, detail) => {
         connected = state === "connected";
-        $("state").classList.toggle("off", !connected);
-        $("statetext").textContent =
+        if (connected) setTimeout(offerControl, 300);
+        const text =
           state === "connected" ? "Connected" : state === "waiting" ? "Accept this phone on the PC" : state === "connecting" ? "Connecting…" : detail || "Disconnected";
+        for (const [st, tx] of [
+          ["state", "statetext"],
+          ["home-state", "home-statetext"],
+        ]) {
+          $(st).classList.toggle("off", !connected);
+          $(tx).textContent = text;
+        }
+        const inside = !$("remote").hidden || !$("home").hidden;
         if (!APP) {
-          // Browser: the start screen covers the remote until the phone is in.
-          if (state === "connected") show("remote");
-          else if (state === "waiting" || state === "connecting") {
-            if ($("remote").hidden) helloWaiting(detail || "Connecting…");
+          // Browser: the start screen covers Home until the phone is in.
+          if (state === "connected") {
+            if (!inside) show("home");
+          } else if (state === "waiting" || state === "connecting") {
+            if (!inside) helloWaiting(detail || "Connecting…");
           } else if (state === "declined") helloAsk(detail);
-          else if (state === "error" && $("remote").hidden) helloWaiting(detail);
+          else if (state === "error" && !inside) helloWaiting(detail);
         } else if (state === "declined") {
           show("list");
           $("adderr").textContent = detail;
@@ -1326,7 +1429,11 @@
             pcsList().map((p) => (p.addr === current.addr ? { ...p, macs: s.macs } : p)),
           );
         }
-        if (s.pointer_on) $("statetext").textContent = `Pointer on ${s.pointer_on}`;
+        if (s.pointer_on) {
+          $("statetext").textContent = `Pointer on ${s.pointer_on}`;
+          $("home-statetext").textContent = `Pointer on ${s.pointer_on}`;
+        }
+        drawHomePcs(s);
         const box = $("pcs");
         box.innerHTML = "";
         if (!s.pcs || s.pcs.length < 2) return;
@@ -1362,6 +1469,7 @@
         store.set("name", phoneName);
         store.set("asked", true);
         $("title").textContent = location.hostname;
+        $("home-title").textContent = location.hostname;
         web.start();
       };
 
@@ -1415,15 +1523,39 @@
       function openRemote(pc) {
         current = pc;
         $("title").textContent = pc.name || pc.addr;
+        $("home-title").textContent = pc.name || pc.addr;
         $("pcs").innerHTML = "";
-        show("remote");
+        $("home-pcs").innerHTML = "";
+        show("home");
         app.start(pc);
       }
+      // The trackpad's back button: Home. Home's back button (app): your PCs.
       $("back").onclick = () => {
-        link.stop();
         closePanels();
+        show("home");
+      };
+      $("home-back").onclick = () => {
+        link.stop();
         show("list");
       };
+      $("open-pad").onclick = () => (buzz(), show("remote"));
+      $("home-settings").onclick = () => openSettings();
+
+      // Home's PC list: every PC (and phone) the pointer can go to.
+      function drawHomePcs(s) {
+        const box = $("home-pcs");
+        box.innerHTML = "";
+        const pcs = s.pcs || [];
+        $("home-pcs-note").textContent = pcs.length < 2 ? "Connect another PC to FlowKVM to move the pointer between them." : "Tap a PC to move the pointer there.";
+        for (const p of pcs) {
+          const b = document.createElement("button");
+          b.className = "chip" + (p.name === s.pointer_on ? " on" : "");
+          b.innerHTML = '<svg><use href="#i-monitor"/></svg><span></span>';
+          b.querySelector("span").textContent = p.name;
+          b.onclick = () => (buzz(), send({ t: "sw", id: p.id }));
+          box.append(b);
+        }
+      }
 
       $("fullscreen").onclick = () => {
         const d = document;
@@ -1742,6 +1874,32 @@
         } catch {}
       };
       pcMedia(null, null);
+
+      // The PC's mouse and keyboard on this phone (Android, with the control service on).
+      const ANDROID = APP && /Android/.test(navigator.userAgent);
+      $("m-ctl-row").hidden = !ANDROID;
+      async function offerControl() {
+        if (!ANDROID || !store.get("control", false) || !connected) return;
+        try {
+          const [w, h] = await window.__TAURI__.core.invoke("control_ready");
+          send({ t: "screen", w, h, control: true });
+          $("m-ctl-note").textContent = "On: move the PC's pointer past the edge where this phone is (Screen layout on the PC)";
+        } catch {
+          $("m-ctl").checked = false;
+          store.set("control", false);
+          $("m-ctl-note").textContent =
+            "Turn on the control service first: Settings → Accessibility → FlowKVM Remote, then switch this on again";
+        }
+      }
+      $("m-ctl").checked = !!store.get("control", false);
+      $("m-ctl").onchange = () => {
+        store.set("control", $("m-ctl").checked);
+        if ($("m-ctl").checked) offerControl();
+        else {
+          send({ t: "screen", control: false });
+          $("m-ctl-note").textContent = "The PC's mouse and keyboard move onto this phone, past a screen edge";
+        }
+      };
 
       /* ───────────── Toast ───────────── */
 
@@ -2336,9 +2494,10 @@
         drawList();
         show("list");
       } else {
-        $("back").hidden = true;
+        $("home-back").hidden = true;
         if (!document.documentElement.requestFullscreen) $("fullscreen").hidden = true;
         $("title").textContent = location.hostname;
+        $("home-title").textContent = location.hostname;
         if (store.get("asked", false)) web.start();
         else helloAsk("");
       }

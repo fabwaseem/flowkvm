@@ -545,7 +545,13 @@ impl Engine {
         } else {
             let id = flowkvm_security::unhex::<16>(machine_id_hex).ok_or("unknown PC")?;
             let idx = ctx.machines.lock().index_of(&id).ok_or("unknown PC")?;
-            let connected = ctx.controls.lock().contains_key(&id);
+            // A PC with a session, or a phone being controlled from here.
+            let connected = ctx.controls.lock().contains_key(&id)
+                || ctx
+                    .machines
+                    .lock()
+                    .entry_mut(idx)
+                    .is_some_and(|e| e.connected);
             if !connected {
                 return Err("That PC is not connected.".into());
             }
@@ -829,7 +835,7 @@ impl Engine {
                         if m == flowkvm_screen_layout::HOST {
                             switch_order.push(String::new());
                         } else if let Some(e) = t.entries.get(m as usize - 1) {
-                            if connected.contains_key(&e.machine_id) {
+                            if connected.contains_key(&e.machine_id) || e.connected {
                                 switch_order.push(hex(&e.machine_id));
                             }
                         }
@@ -1029,6 +1035,65 @@ Uptime: {} s
 
     /// Input from the phone remote: goes to the PC that has the pointer (this one, or the PC
     /// this one controls right now).
+    /// A phone that this PC's mouse and keyboard can control (Android, with FlowKVM Remote's
+    /// control service on): its screen joins the arrangement like another PC's, and the input
+    /// meant for it comes out of the returned channel. Only on the PC that shares its keyboard
+    /// and mouse. `width` and `height` are the phone's screen in pixels.
+    pub fn attach_phone(
+        &self,
+        id: [u8; 16],
+        name: &str,
+        width: u32,
+        height: u32,
+    ) -> Option<(u64, tokio::sync::mpsc::Receiver<crate::router::Outgoing>)> {
+        static GENERATIONS: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1 << 62);
+        let guard = self.inner.service.lock();
+        let Some(Service::Host { ctx, .. }) = &*guard else {
+            return None;
+        };
+        let idx = ctx.machines.lock().register(id, name);
+        if let Some(e) = ctx.machines.lock().entry_mut(idx) {
+            e.connected = true;
+            e.monitors = vec![flowkvm_protocol::MonitorInfo {
+                id: "phone".into(),
+                x: 0,
+                y: 0,
+                width: width.clamp(200, 10_000),
+                height: height.clamp(200, 10_000),
+                dpi: 96,
+                primary: true,
+            }];
+        }
+        let (tx, rx) = tokio::sync::mpsc::channel(crate::router::SESSION_QUEUE);
+        let generation = GENERATIONS.fetch_add(1, Relaxed);
+        ctx.router.send(RouterCommand::TargetUp {
+            idx,
+            generation,
+            tx,
+        });
+        ctx.rebuild_layout();
+        tracing::info!(%name, width, height, "phone joined the arrangement");
+        Some((generation, rx))
+    }
+
+    /// The phone isn't controlled any more (it disconnected or turned control off).
+    pub fn detach_phone(&self, id: [u8; 16], generation: u64) {
+        let guard = self.inner.service.lock();
+        let Some(Service::Host { ctx, .. }) = &*guard else {
+            return;
+        };
+        let Some(idx) = ctx.machines.lock().index_of(&id) else {
+            return;
+        };
+        ctx.router
+            .send(RouterCommand::TargetDown { idx, generation });
+        if let Some(e) = ctx.machines.lock().entry_mut(idx) {
+            e.connected = false;
+        }
+        ctx.rebuild_layout();
+    }
+
     /// A phone's microphone: play it into this PC's virtual cable (like another PC's).
     pub fn play_mic(&self, rate: u32, channels: u16, pcm: Vec<i16>) {
         self.inner.platform.play_mic(rate, channels, pcm);
