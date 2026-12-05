@@ -666,6 +666,355 @@
       .hero-go {
         color: var(--fg-3);
       }
+      .home {
+        gap: 12px;
+      }
+      .home h2 {
+        margin: 0;
+      }
+      .brandmark {
+        flex: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+      }
+      .logo.small {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        gap: 2px;
+        box-shadow: none;
+      }
+      .logo.small i {
+        width: 6px;
+        height: 8px;
+        border-radius: 2px;
+      }
+      .logo.small i + i {
+        width: 8px;
+        height: 6px;
+      }
+      .hero-card {
+        position: relative;
+        border-radius: 22px;
+        padding: 6px 16px 18px;
+        overflow: hidden;
+        background:
+          radial-gradient(circle at 85% -10%, var(--accent-soft), transparent 55%),
+          linear-gradient(160deg, var(--layer), var(--card));
+        border: 1px solid var(--stroke);
+        box-shadow: var(--shadow);
+        flex: none;
+      }
+      .hero-art {
+        display: block;
+        width: 100%;
+        height: auto;
+        max-height: 170px;
+      }
+      .flow-line {
+        animation: dash 1.6s linear infinite;
+      }
+      @keyframes dash {
+        to {
+          stroke-dashoffset: -24;
+        }
+      }
+      .dev {
+        animation: float 5s ease-in-out infinite;
+      }
+      .d2 {
+        animation-delay: -1.6s;
+      }
+      .d3 {
+        animation-delay: -3.2s;
+      }
+      @keyframes float {
+        50% {
+          transform: translateY(-3px);
+        }
+      }
+      .spark {
+        filter: drop-shadow(0 0 6px var(--accent));
+      }
+      .hero-info {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        text-align: center;
+      }
+      .eyebrow {
+        font-size: 11.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--fg-3);
+      }
+      .hero-title {
+        font-size: 26px;
+        font-weight: 700;
+        line-height: 1.1;
+      }
+      .state.pill {
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: var(--control);
+        border: 1px solid var(--stroke);
+        font-size: 12.5px;
+      }
+      .pad-cta {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        width: 100%;
+        padding: 16px;
+        text-align: left;
+        border-radius: 18px;
+        border: none;
+        background: var(--accent);
+        color: var(--on-accent);
+        box-shadow: 0 10px 28px color-mix(in srgb, var(--accent) 35%, transparent);
+        flex: none;
+      }
+      .pad-cta .hero-ic {
+        background: var(--on-accent);
+        color: var(--accent);
+      }
+      .pad-cta small {
+        color: color-mix(in srgb, var(--on-accent) 70%, transparent) !important;
+      }
+      .pad-cta .hero-go {
+        color: var(--on-accent);
+      }
+      .pad-cta.soft {
+        background: var(--card);
+        color: var(--fg);
+        border: 1px solid var(--stroke);
+        box-shadow: none;
+      }
+      .pad-cta.soft .hero-ic {
+        background: var(--accent-soft);
+        color: var(--accent-text);
+      }
+      .pad-cta.soft small {
+        color: var(--fg-3) !important;
+      }
+      .pad-cta.soft .hero-go {
+        color: var(--fg-3);
+      }
+      .pad-cta:active {
+        transform: scale(0.985);
+      }
+      .actions {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 8px;
+        flex: none;
+      }
+      .action {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 0;
+        border: none;
+        background: none;
+        font-size: 11.5px;
+        color: var(--fg-2);
+      }
+      .action span {
+        width: 52px;
+        height: 52px;
+        border-radius: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--card);
+        border: 1px solid var(--stroke);
+        color: var(--fg);
+      }
+      .action:active span {
+        background: var(--accent-soft);
+        color: var(--accent-text);
+      }
+      .sec-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 8px 2px -2px;
+      }
+      .sec-head .sub {
+        font-size: 12px;
+        color: var(--fg-3);
+      }
+      .devices {
+        display: flex;
+        gap: 10px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding: 2px 2px 6px;
+        flex: none;
+      }
+      .devices::-webkit-scrollbar {
+        display: none;
+      }
+      .device {
+        flex: none;
+        width: 126px;
+        padding: 14px 12px 12px;
+        border-radius: 18px;
+        border: 1px solid var(--stroke);
+        background: var(--card);
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+        text-align: left;
+        position: relative;
+      }
+      .device .d-ic {
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--control);
+        color: var(--fg-2);
+      }
+      .device b {
+        font-size: 14px;
+        width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .device small {
+        font-size: 11.5px;
+        color: var(--fg-3);
+      }
+      .device.on {
+        border-color: var(--accent);
+        background: linear-gradient(160deg, var(--accent-soft), var(--card));
+      }
+      .device.on .d-ic {
+        background: var(--accent);
+        color: var(--on-accent);
+      }
+      .device.on small {
+        color: var(--accent-text);
+        font-weight: 600;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        flex: none;
+      }
+      .tile {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 14px;
+        border-radius: 18px;
+        border: 1px solid var(--stroke);
+        background: var(--card);
+        min-height: 112px;
+        transition:
+          background 0.15s,
+          border-color 0.15s;
+      }
+      .tile input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .tile .tile-ic {
+        width: 38px;
+        height: 38px;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--control);
+        color: var(--fg-2);
+        margin-bottom: 6px;
+      }
+      .tile b {
+        font-size: 14px;
+      }
+      .tile small {
+        font-size: 11.5px;
+        color: var(--fg-3);
+        line-height: 1.3;
+      }
+      .tile::after {
+        content: "";
+        position: absolute;
+        top: 14px;
+        right: 14px;
+        width: 34px;
+        height: 20px;
+        border-radius: 10px;
+        border: 1.5px solid var(--fg-4);
+        background:
+          radial-gradient(circle at 10px 50%, var(--fg-3) 0 5px, transparent 5.5px);
+        transition: all 0.15s;
+      }
+      .tile:has(input:checked) {
+        border-color: var(--accent);
+        background: linear-gradient(160deg, var(--accent-soft), var(--card));
+      }
+      .tile:has(input:checked) .tile-ic {
+        background: var(--accent);
+        color: var(--on-accent);
+      }
+      .tile:has(input:checked)::after {
+        border-color: var(--accent);
+        background:
+          radial-gradient(circle at 23px 50%, var(--on-accent) 0 5px, transparent 5.5px),
+          var(--accent);
+      }
+      .tile:has(input:disabled) {
+        opacity: 0.55;
+      }
+      .btn.accent-soft {
+        background: var(--accent-soft);
+        border-color: var(--accent);
+        color: var(--accent-text);
+        font-weight: 600;
+      }
+      .pc-settings summary {
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 0 8px;
+        cursor: pointer;
+      }
+      .pc-settings summary::-webkit-details-marker {
+        display: none;
+      }
+      .pc-settings summary span {
+        display: flex;
+        flex-direction: column;
+      }
+      .pc-settings summary small {
+        color: var(--fg-3);
+        font-size: 12.5px;
+      }
+      .pc-settings summary svg {
+        color: var(--fg-3);
+        transition: transform 0.15s;
+      }
+      .pc-settings[open] summary svg {
+        transform: rotate(90deg);
+      }
       .home-card {
         padding: 4px 14px 14px;
         display: flex;
@@ -822,6 +1171,14 @@
         <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 00-2 2v3M21 8V5a2 2 0 00-2-2h-3M3 16v3a2 2 0 002 2h3M16 21h3a2 2 0 002-2v-3" /></symbol>
         <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></symbol>
         <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></symbol>
+        <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3" /></symbol>
+        <symbol id="i-clip" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2" /><path d="M9 4h6v3H9zM9 12h6M9 16h4" /></symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" /></symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 119.5 4a6.5 6.5 0 0010.5 10.5z" /></symbol>
+        <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 010 6M19 6a8 8 0 010 12" /></symbol>
+        <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></symbol>
+        <symbol id="i-camera" viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="11" rx="2" /><path d="M16 11l5-3v9l-5-3" /></symbol>
+        <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M11 18.5h2" /></symbol>
         <symbol id="i-pad" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 15h18M12 15v5" /></symbol>
         <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></symbol>
         <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.3a8 8 0 1011.4 0" /></symbol>
@@ -869,60 +1226,108 @@
     </main>
 
     <!-- Home: the connected PC, like the desktop app's home -->
-    <main id="home" class="screen scroll" hidden>
+    <main id="home" class="screen scroll home" hidden>
       <header class="bar">
         <button id="home-back" class="icon-btn" aria-label="Back to your PCs"><svg><use href="#i-back" /></svg></button>
-        <div class="who">
-          <div id="home-title" class="title">PC</div>
-          <div id="home-state" class="state off"><span class="dot"></span><span id="home-statetext">Connecting…</span></div>
-        </div>
+        <span class="brandmark"><span class="logo small" aria-hidden="true"><i></i><i></i></span>FlowKVM</span>
         <button id="home-settings" class="icon-btn" aria-label="Remote settings"><svg><use href="#i-gear" /></svg></button>
       </header>
 
-      <button id="open-pad" class="card hero">
-        <span class="hero-ic"><svg><use href="#i-pad" /></svg></span>
-        <span class="hero-text"><b>Trackpad and keyboard</b><small>Move the pointer, type, shortcuts, media, presentations</small></span>
-        <svg class="hero-go"><use href="#i-chevron" /></svg>
-      </button>
-
-      <h2>Pointer</h2>
-      <div id="home-pcs" class="chips wrap" aria-label="Move the pointer to"></div>
-      <p id="home-pcs-note" class="note">Tap a PC to move the pointer there.</p>
-
-      <h2>This PC</h2>
-      <section class="card home-card">
-        <div id="pc-settings"><p class="note">Connecting…</p></div>
-        <div class="row" style="--cols: 2; margin-top: 10px">
-          <button class="btn" id="act-lock">Lock</button>
-          <button class="btn" id="act-sleep">Sleep all PCs</button>
+      <!-- Hero: your PCs and this phone, one pointer flowing between them -->
+      <section class="hero-card">
+        <svg class="hero-art" viewBox="0 0 340 150" aria-hidden="true">
+          <defs>
+            <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="var(--accent)" />
+              <stop offset="1" stop-color="#7fd400" />
+            </linearGradient>
+          </defs>
+          <!-- the pointer's path from the laptop, over the monitor, to the phone -->
+          <path id="flow" d="M58 92 C 95 30, 135 30, 170 52 S 250 105, 288 72" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-dasharray="5 7" stroke-linecap="round" class="flow-line" />
+          <!-- laptop -->
+          <g class="dev d1">
+            <rect x="22" y="78" width="72" height="46" rx="5" fill="var(--layer)" stroke="var(--fg-3)" stroke-width="2" />
+            <rect x="28" y="84" width="60" height="34" rx="2" fill="var(--accent-soft)" />
+            <path d="M14 126h88l-6 7H20z" fill="var(--fg-3)" />
+          </g>
+          <!-- monitor -->
+          <g class="dev d2">
+            <rect x="122" y="20" width="96" height="64" rx="7" fill="var(--layer)" stroke="var(--fg-2)" stroke-width="2.2" />
+            <rect x="129" y="27" width="82" height="50" rx="3" fill="url(#screen)" />
+            <path d="M162 84h16l4 14h-24z" fill="var(--fg-3)" />
+            <rect x="148" y="98" width="44" height="5" rx="2.5" fill="var(--fg-3)" />
+            <path d="M160 40l0 22 6-6 5 10 4-2-5-10 8 0z" fill="var(--on-accent)" />
+          </g>
+          <!-- phone -->
+          <g class="dev d3">
+            <rect x="270" y="46" width="44" height="80" rx="9" fill="var(--layer)" stroke="var(--fg-3)" stroke-width="2" />
+            <rect x="275" y="54" width="34" height="62" rx="4" fill="var(--accent-soft)" />
+            <rect x="284" y="120" width="16" height="3" rx="1.5" fill="var(--fg-4)" />
+          </g>
+          <!-- the pointer travelling along the path -->
+          <circle r="5" fill="var(--accent)" class="spark">
+            <animateMotion dur="3.6s" repeatCount="indefinite" keyPoints="0;1;0" keyTimes="0;0.5;1" calcMode="spline" keySplines="0.4 0 0.2 1;0.4 0 0.2 1">
+              <mpath href="#flow" />
+            </animateMotion>
+          </circle>
+        </svg>
+        <div class="hero-info">
+          <div class="eyebrow">Connected to</div>
+          <div id="home-title" class="hero-title">PC</div>
+          <div id="home-state" class="state pill off"><span class="dot"></span><span id="home-statetext">Connecting…</span></div>
         </div>
       </section>
 
-      <h2>Use with the PC</h2>
-      <section class="card home-card">
-        <label class="opt"><span><b>Play the PC's sound here</b><small>What the PC plays comes out of this phone</small></span><input type="checkbox" class="switch" id="m-sound" /></label>
-        <label class="opt"><span><b>Use as the PC's microphone</b><small id="m-mic-note">Apps on the PC pick it up through VB-CABLE</small></span><input type="checkbox" class="switch" id="m-mic" /></label>
-        <label class="opt"><span><b>Use as the PC's camera</b><small id="m-cam-note">Apps on the PC pick it up as OBS Virtual Camera</small></span><input type="checkbox" class="switch" id="m-cam" /></label>
-        <button id="m-flip" class="btn small" hidden>Switch front / back camera</button>
-        <label class="opt" id="m-ctl-row" hidden><span><b>Let the PC control this phone</b><small id="m-ctl-note">The PC's mouse and keyboard move onto this phone, past a screen edge</small></span><input type="checkbox" class="switch" id="m-ctl" /></label>
-        <video id="m-video" playsinline muted hidden></video>
-      </section>
+      <button id="open-pad" class="pad-cta">
+        <span class="hero-ic"><svg><use href="#i-pad" /></svg></span>
+        <span class="hero-text"><b>Trackpad and keyboard</b><small>Move the pointer, type, shortcuts, media</small></span>
+        <svg class="hero-go"><use href="#i-chevron" /></svg>
+      </button>
 
-      <h2>Clipboard</h2>
+      <div class="actions">
+        <button class="action" id="qa-keyboard"><span><svg><use href="#i-keyboard" /></svg></span>Keyboard</button>
+        <button class="action" id="qa-files"><span><svg><use href="#i-upload" /></svg></span>Send files</button>
+        <button class="action" id="qa-clip"><span><svg><use href="#i-clip" /></svg></span>Clipboard</button>
+        <button class="action" id="act-lock"><span><svg><use href="#i-lock" /></svg></span>Lock</button>
+        <button class="action" id="act-sleep"><span><svg><use href="#i-moon" /></svg></span>Sleep all</button>
+      </div>
+
+      <div class="sec-head"><h2>Your devices</h2><span class="sub">Tap to move the pointer there</span></div>
+      <div id="home-pcs" class="devices" aria-label="Move the pointer to"></div>
+      <p id="home-pcs-note" class="note"></p>
+
+      <div class="sec-head"><h2>Use with the PC</h2></div>
+      <div class="tiles">
+        <label class="tile"><input type="checkbox" id="m-sound" /><span class="tile-ic"><svg><use href="#i-speaker" /></svg></span><b>PC sound here</b><small>Hear what the PC plays</small></label>
+        <label class="tile"><input type="checkbox" id="m-mic" /><span class="tile-ic"><svg><use href="#i-mic" /></svg></span><b>Microphone</b><small id="m-mic-note">For the PC's apps</small></label>
+        <label class="tile"><input type="checkbox" id="m-cam" /><span class="tile-ic"><svg><use href="#i-camera" /></svg></span><b>Camera</b><small id="m-cam-note">For the PC's apps</small></label>
+        <label class="tile" id="m-ctl-row" hidden><input type="checkbox" id="m-ctl" /><span class="tile-ic"><svg><use href="#i-phone" /></svg></span><b>PC controls phone</b><small id="m-ctl-note">Its mouse moves onto this phone</small></label>
+      </div>
+      <button id="m-flip" class="btn small" hidden>Switch front / back camera</button>
+      <video id="m-video" playsinline muted hidden></video>
+
+      <div class="sec-head" id="clip-head"><h2>Clipboard</h2></div>
       <section class="card home-card">
-        <textarea id="clip" class="text" placeholder="Text to put on the PC's clipboard"></textarea>
+        <textarea id="clip" class="text" placeholder="Type or paste text for the PC's clipboard"></textarea>
         <div class="row" style="--cols: 2">
-          <button id="clip-send" class="btn">Copy to PC</button>
+          <button id="clip-send" class="btn accent-soft">Copy to PC</button>
           <button id="clip-get" class="btn">Get from PC</button>
         </div>
       </section>
 
-      <h2>Photos and files</h2>
-      <section class="card home-card">
-        <button id="send-file" class="btn">Send photos or files to the PC</button>
-        <input id="file" type="file" multiple hidden />
-        <p id="file-note" class="note"></p>
-      </section>
+      <div class="sec-head"><h2>Photos and files</h2></div>
+      <button id="send-file" class="pad-cta soft">
+        <span class="hero-ic"><svg><use href="#i-upload" /></svg></span>
+        <span class="hero-text"><b>Send photos or files</b><small>They land in the PC's received files folder</small></span>
+        <svg class="hero-go"><use href="#i-chevron" /></svg>
+      </button>
+      <input id="file" type="file" multiple hidden />
+      <p id="file-note" class="note"></p>
+
+      <details class="card home-card pc-settings">
+        <summary><span><b>PC settings</b><small>Sharing, clipboard, sound, pointer</small></span><svg><use href="#i-chevron" /></svg></summary>
+        <div id="pc-settings"><p class="note">Connecting…</p></div>
+      </details>
     </main>
 
     <!-- The trackpad -->
@@ -1539,19 +1944,36 @@
         show("list");
       };
       $("open-pad").onclick = () => (buzz(), show("remote"));
+      $("qa-keyboard").onclick = () => {
+        buzz();
+        show("remote");
+        openKeyboard();
+      };
+      $("qa-files").onclick = () => (buzz(), $("file").click());
+      $("qa-clip").onclick = () => {
+        buzz();
+        $("clip-head").scrollIntoView({ behavior: "smooth", block: "start" });
+        setTimeout(() => $("clip").focus(), 350);
+      };
       $("home-settings").onclick = () => openSettings();
 
       // Home's PC list: every PC (and phone) the pointer can go to.
       function drawHomePcs(s) {
         const box = $("home-pcs");
+        const pcs = s.pcs && s.pcs.length ? s.pcs : [{ id: "", name: s.pc || "This PC" }];
+        const key = JSON.stringify([pcs, s.pointer_on]);
+        if (box.dataset.key === key) return;
+        box.dataset.key = key;
         box.innerHTML = "";
-        const pcs = s.pcs || [];
-        $("home-pcs-note").textContent = pcs.length < 2 ? "Connect another PC to FlowKVM to move the pointer between them." : "Tap a PC to move the pointer there.";
+        $("home-pcs-note").textContent = pcs.length < 2 ? "Connect another PC (or this phone, under Use with the PC) to move the pointer between them." : "";
         for (const p of pcs) {
+          const here = p.name === s.pointer_on;
+          const phone = /phone|android|iphone|ipad/i.test(p.name);
           const b = document.createElement("button");
-          b.className = "chip" + (p.name === s.pointer_on ? " on" : "");
-          b.innerHTML = '<svg><use href="#i-monitor"/></svg><span></span>';
-          b.querySelector("span").textContent = p.name;
+          b.className = "device" + (here ? " on" : "");
+          b.innerHTML = `<span class="d-ic"><svg><use href="#i-${phone ? "phone" : "monitor"}"/></svg></span><b></b><small></small>`;
+          b.querySelector("b").textContent = p.name;
+          b.querySelector("small").textContent = here ? "Pointer here" : "Move pointer here";
           b.onclick = () => (buzz(), send({ t: "sw", id: p.id }));
           box.append(b);
         }
