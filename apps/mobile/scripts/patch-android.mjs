@@ -18,6 +18,13 @@ if (!m.includes("ACCESS_LOCAL_NETWORK")) {
   );
   writeFileSync(manifest, m);
 }
+// "Use as the PC's microphone / camera": the web page asks for them (Android asks the user).
+for (const perm of ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "CAMERA"]) {
+  if (!m.includes(`android.permission.${perm}"`)) {
+    m = m.replace(/(<manifest[^>]*>)/, `$1\n    <uses-permission android:name="android.permission.${perm}" />`);
+  }
+}
+writeFileSync(manifest, m);
 
 // MainActivity.kt lives under java/<package path>/.
 const find = (dir) => {
@@ -47,4 +54,4 @@ if (!a.includes("ACCESS_LOCAL_NETWORK")) {
   if (!a.includes("ACCESS_LOCAL_NETWORK")) throw new Error("couldn't patch MainActivity.kt");
   writeFileSync(activity, a);
 }
-console.log("Android project patched: local network access");
+console.log("Android project patched: local network access, microphone and camera");

@@ -598,6 +598,29 @@
         padding: 6px 10px;
         min-height: 32px;
       }
+      .toast {
+        position: fixed;
+        left: 50%;
+        bottom: calc(env(safe-area-inset-bottom) + 90px);
+        transform: translateX(-50%) translateY(20px);
+        max-width: calc(100% - 40px);
+        padding: 10px 16px;
+        border-radius: 999px;
+        background: var(--layer);
+        border: 1px solid var(--stroke);
+        box-shadow: var(--shadow);
+        font-size: 14px;
+        opacity: 0;
+        pointer-events: none;
+        transition:
+          opacity 0.2s,
+          transform 0.2s;
+        z-index: 20;
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translateX(-50%);
+      }
       #kb {
         position: fixed;
         left: -1000px;
@@ -918,6 +941,13 @@
       </section>
 
       <section id="panel-more" class="card panel" hidden>
+        <div class="label">Use with the PC</div>
+        <label class="opt"><span><b>Play the PC's sound here</b><small>What the PC plays comes out of this phone</small></span><input type="checkbox" class="switch" id="m-sound" /></label>
+        <label class="opt"><span><b>Use as the PC's microphone</b><small id="m-mic-note">Apps on the PC pick it up through VB-CABLE</small></span><input type="checkbox" class="switch" id="m-mic" /></label>
+        <label class="opt"><span><b>Use as the PC's camera</b><small id="m-cam-note">Apps on the PC pick it up as OBS Virtual Camera</small></span><input type="checkbox" class="switch" id="m-cam" /></label>
+        <button id="m-flip" class="btn small" hidden>Switch front / back camera</button>
+        <video id="m-video" playsinline muted hidden></video>
+
         <div class="label">Presentation</div>
         <div class="row big" style="--cols: 2">
           <button class="btn" data-x="left">◀ Back</button>
@@ -995,7 +1025,15 @@
         <label class="opt"><span><b>Pinch to zoom</b></span><input type="checkbox" class="switch" data-pref="pinch" /></label>
         <label class="opt"><span><b>Three- and four-finger swipes</b><small>3: up Task View · down desktop · sideways switch app. 4: switch desktop</small></span><input type="checkbox" class="switch" data-pref="gestures" /></label>
 
+        <div class="group">This PC</div>
+        <div id="pc-settings"><p class="note">Connect to see this PC's settings.</p></div>
+        <div class="row" style="--cols: 2; margin-top: 10px">
+          <button class="btn" id="act-lock">Lock</button>
+          <button class="btn" id="act-sleep">Sleep all PCs</button>
+        </div>
+
         <div class="group">Phone</div>
+        <label class="opt"><span><b>Share the clipboard</b><small>Text copied on the PC comes to this phone, and what you copy here goes to the PC when you open the remote</small></span><input type="checkbox" class="switch" data-pref="clipsync" /></label>
         <label class="opt"><span><b>Vibrate on click</b><small>Android</small></span><input type="checkbox" class="switch" data-pref="haptics" /></label>
         <label class="opt"><span><b>Keep the screen on</b><small>While the remote is open, where the phone allows it</small></span><input type="checkbox" class="switch" data-pref="awake" /></label>
 
@@ -1005,6 +1043,7 @@
         </div>
       </div>
     </div>
+    <div id="toast" class="toast" role="status"></div>
 
     <script>
       "use strict";
@@ -1046,6 +1085,7 @@
         gestures: true,
         haptics: true,
         awake: true,
+        clipsync: true,
       };
       const prefs = Object.assign({}, DEFAULTS, store.get("prefs", {}));
       const savePrefs = () => store.set("prefs", prefs);
@@ -1180,8 +1220,10 @@
           return new Promise((done) => {
             let opened = false;
             ws = new WebSocket(`ws://${location.host}/ws?id=${phoneId}`);
+            ws.binaryType = "arraybuffer";
             ws.onopen = () => ((opened = true), onState("connected", ""));
             ws.onmessage = (e) => {
+              if (typeof e.data !== "string") return onBinary(new Uint8Array(e.data));
               try {
                 onStatus(JSON.parse(e.data));
               } catch {}
@@ -1199,6 +1241,10 @@
           send(m) {
             ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
           },
+          sendBin(bytes) {
+            // Skip when the connection is backed up (a newer frame follows soon).
+            if (ws && ws.readyState === 1 && ws.bufferedAmount < 512 * 1024) ws.send(bytes);
+          },
         };
       })();
 
@@ -1209,6 +1255,12 @@
         const { listen } = window.__TAURI__.event;
         listen("remote-state", ({ payload }) => onState(payload.state, payload.detail));
         listen("remote-status", ({ payload }) => onStatus(payload));
+        listen("remote-bin", ({ payload }) => {
+          const raw = atob(payload);
+          const b = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) b[i] = raw.charCodeAt(i);
+          onBinary(b);
+        });
         return {
           async start(pc) {
             onState("connecting", "");
@@ -1224,10 +1276,14 @@
           send(m) {
             invoke("send", { msg: m }).catch(() => {});
           },
+          sendBin(bytes) {
+            invoke("send_bin", bytes).catch(() => {});
+          },
         };
       })();
       const link = APP ? app : web;
       const send = (m) => link.send(m);
+      const sendBin = (b) => link.sendBin(b);
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
       /* ───────────── Screens ───────────── */
@@ -1258,6 +1314,10 @@
       };
       onStatus = (s) => {
         if (s.clip !== undefined) return gotClip(s.clip);
+        if (s.clip_push !== undefined) return pcCopied(s.clip_push);
+        if (s.file_offer) return fileOffered(s.file_offer);
+        if (s.settings) drawPcSettings(s.settings);
+        if ("virtual_mic" in s) pcMedia(s.virtual_mic, s.virtual_cam);
         // Remember this PC's network addresses, to wake it later from the list.
         if (APP && current && s.macs && s.macs.length && JSON.stringify(current.macs) !== JSON.stringify(s.macs)) {
           current.macs = s.macs;
@@ -1515,6 +1575,294 @@
           pressKey(e.key);
         }
       });
+
+      /* ───────────── Sound, microphone and camera ───────────── */
+
+      const BIN_MIC = 1,
+        BIN_CAM = 2,
+        BIN_SOUND = 3;
+      // Mic and camera need the app: browsers only allow them on secure (https) pages.
+      const MEDIA_OK = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
+      function pcMedia(mic, cam) {
+        $("m-mic-note").textContent = !MEDIA_OK
+          ? "Needs the FlowKVM Remote app"
+          : mic
+            ? `On the PC, choose “${mic}” as the microphone`
+            : "Install VB-CABLE on the PC first";
+        $("m-cam-note").textContent = !MEDIA_OK
+          ? "Needs the FlowKVM Remote app"
+          : cam
+            ? `On the PC, choose “${cam}” as the camera`
+            : "Install OBS Studio on the PC first";
+        $("m-mic").disabled = !MEDIA_OK || !mic;
+        $("m-cam").disabled = !MEDIA_OK || !cam;
+      }
+
+      // The PC's sound: short chunks played back to back, at most 0.3 s behind.
+      let soundCtx = null,
+        soundAt = 0;
+      function onBinary(b) {
+        if (b[0] !== BIN_SOUND || b.length < 8 || !$("m-sound").checked) return;
+        const rate = b[1] | (b[2] << 8) | (b[3] << 16) | (b[4] << 24);
+        const ch = Math.max(1, b[5]);
+        const samples = new Int16Array(b.buffer.slice(b.byteOffset + 6, b.byteOffset + b.length - ((b.length - 6) % 2)));
+        const frames = Math.floor(samples.length / ch);
+        if (!frames) return;
+        soundCtx = soundCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const buf = soundCtx.createBuffer(ch, frames, rate);
+        for (let c = 0; c < ch; c++) {
+          const out = buf.getChannelData(c);
+          for (let i = 0; i < frames; i++) out[i] = samples[i * ch + c] / 32768;
+        }
+        const now = soundCtx.currentTime;
+        if (soundAt < now + 0.03 || soundAt > now + 0.3) soundAt = now + 0.06;
+        const src = soundCtx.createBufferSource();
+        src.buffer = buf;
+        src.connect(soundCtx.destination);
+        src.start(soundAt);
+        soundAt += buf.duration;
+      }
+      $("m-sound").onchange = () => {
+        const on = $("m-sound").checked;
+        if (on) {
+          soundCtx = soundCtx || new (window.AudioContext || window.webkitAudioContext)();
+          soundCtx.resume();
+        }
+        send({ t: "sound", on });
+        toast(on ? "The PC's sound plays here" : "The PC's sound plays on the PC");
+      };
+
+      // This phone's microphone → the PC.
+      let mic = null;
+      async function startMic() {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const node = ctx.createScriptProcessor(2048, 1, 1);
+        node.onaudioprocess = (e) => {
+          const f = e.inputBuffer.getChannelData(0);
+          const b = new Uint8Array(6 + f.length * 2);
+          const v = new DataView(b.buffer);
+          b[0] = BIN_MIC;
+          v.setUint32(1, ctx.sampleRate, true);
+          b[5] = 1;
+          for (let i = 0; i < f.length; i++) v.setInt16(6 + i * 2, Math.max(-1, Math.min(1, f[i])) * 32767, true);
+          sendBin(b);
+        };
+        const src = ctx.createMediaStreamSource(stream);
+        src.connect(node);
+        node.connect(ctx.destination); // (silent: the node outputs nothing)
+        mic = { stream, ctx, node };
+      }
+      function stopMic() {
+        if (!mic) return;
+        mic.stream.getTracks().forEach((t) => t.stop());
+        mic.node.disconnect();
+        mic.ctx.close();
+        mic = null;
+      }
+      $("m-mic").onchange = async () => {
+        if ($("m-mic").checked) {
+          try {
+            await startMic();
+            toast("The PC hears this phone");
+          } catch (e) {
+            $("m-mic").checked = false;
+            toast(`Microphone: ${e.message || e}`);
+          }
+        } else {
+          stopMic();
+        }
+      };
+
+      // This phone's camera → the PC, about 15 frames a second.
+      let cam = null,
+        facing = "user";
+      async function startCam() {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+        const video = $("m-video");
+        video.srcObject = stream;
+        await video.play();
+        const canvas = document.createElement("canvas");
+        let busy = false;
+        const timer = setInterval(() => {
+          if (busy || !video.videoWidth) return;
+          busy = true;
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          canvas.getContext("2d").drawImage(video, 0, 0);
+          canvas.toBlob(
+            async (blob) => {
+              if (blob) {
+                const jpeg = new Uint8Array(await blob.arrayBuffer());
+                const b = new Uint8Array(1 + jpeg.length);
+                b[0] = BIN_CAM;
+                b.set(jpeg, 1);
+                sendBin(b);
+              }
+              busy = false;
+            },
+            "image/jpeg",
+            0.6,
+          );
+        }, 66);
+        cam = { stream, timer };
+        $("m-flip").hidden = false;
+      }
+      function stopCam() {
+        if (!cam) return;
+        clearInterval(cam.timer);
+        cam.stream.getTracks().forEach((t) => t.stop());
+        $("m-video").srcObject = null;
+        cam = null;
+        $("m-flip").hidden = true;
+      }
+      $("m-cam").onchange = async () => {
+        if ($("m-cam").checked) {
+          try {
+            await startCam();
+            toast("The PC sees this phone's camera");
+          } catch (e) {
+            $("m-cam").checked = false;
+            toast(`Camera: ${e.message || e}`);
+          }
+        } else {
+          stopCam();
+        }
+      };
+      $("m-flip").onclick = async () => {
+        facing = facing === "user" ? "environment" : "user";
+        stopCam();
+        try {
+          await startCam();
+        } catch {}
+      };
+      pcMedia(null, null);
+
+      /* ───────────── Toast ───────────── */
+
+      let toastTimer = 0;
+      function toast(text) {
+        const t = $("toast");
+        t.textContent = text;
+        t.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+      }
+
+      /* ───────────── This PC's settings ───────────── */
+
+      const PC_SETTINGS = [
+        ["sharing", "Share keyboard and mouse"],
+        ["stay", "Stay on this PC"],
+        ["clipboard", "Shared clipboard"],
+        ["two_way", "Both keyboards and mice work both ways"],
+        ["audio", "Sound follows the pointer"],
+        ["dim", "Dim the other screens"],
+        ["find_pointer", "Find my pointer (shake the mouse)"],
+        ["edge_hint", "Show where the pointer will go"],
+        ["lock_together", "Lock together"],
+        ["broadcast", "Type on all PCs"],
+      ];
+      let pcSettingsKey = "";
+      function drawPcSettings(values) {
+        const key = JSON.stringify(values);
+        if (key === pcSettingsKey) return;
+        pcSettingsKey = key;
+        const box = $("pc-settings");
+        box.innerHTML = "";
+        for (const [k, label] of PC_SETTINGS) {
+          if (!(k in values)) continue;
+          const row = document.createElement("label");
+          row.className = "opt";
+          row.innerHTML = '<span><b></b></span><input type="checkbox" class="switch" />';
+          row.querySelector("b").textContent = label;
+          const input = row.querySelector("input");
+          input.checked = !!values[k];
+          input.addEventListener("change", () => {
+            buzz();
+            send({ t: "set", k, v: input.checked });
+          });
+          box.append(row);
+        }
+      }
+      $("act-lock").onclick = () => (buzz(), send({ t: "act", k: "lock" }), toast("Locking the PC"));
+      $("act-sleep").onclick = () => {
+        if (!confirm("Put all PCs to sleep?")) return;
+        send({ t: "act", k: "sleep_all" });
+        toast("Putting the PCs to sleep");
+      };
+
+      /* ───────────── Clipboard, both ways ───────────── */
+
+      // Reading and writing the phone's clipboard: the app's clipboard (any time it is open),
+      // or the browser's where it allows it.
+      async function readClip() {
+        try {
+          if (APP) return await window.__TAURI__.core.invoke("plugin:clipboard-manager|read_text");
+          return await navigator.clipboard.readText();
+        } catch {
+          return null;
+        }
+      }
+      async function writeClip(text) {
+        try {
+          if (APP) return await window.__TAURI__.core.invoke("plugin:clipboard-manager|write_text", { text });
+          return await navigator.clipboard.writeText(text);
+        } catch {}
+      }
+      let clipSeen = null; // the last text either side had (not sent back and forth)
+      async function pcCopied(text) {
+        if (!prefs.clipsync || text === null || text === clipSeen) return;
+        clipSeen = text;
+        await writeClip(text);
+        toast("Copied from the PC");
+      }
+      async function sendPhoneClip() {
+        if (!prefs.clipsync || !connected) return;
+        const text = await readClip();
+        if (text && text !== clipSeen) {
+          clipSeen = text;
+          send({ t: "cs", c: text.slice(0, 60000) });
+          toast("Your clipboard is on the PC");
+        }
+      }
+      document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && setTimeout(sendPhoneClip, 400));
+      window.addEventListener("focus", () => setTimeout(sendPhoneClip, 400));
+
+      /* ───────────── Files from the PC ───────────── */
+
+      async function fileOffered(f) {
+        toast(`Receiving ${f.name}…`);
+        try {
+          if (APP) {
+            const where = await window.__TAURI__.core.invoke("download", {
+              addr: current.addr,
+              id: phoneId,
+              token: f.token,
+              name: f.name,
+            });
+            toast(`Saved ${f.name} in ${where}`);
+          } else {
+            const r = await fetch(`/download?id=${phoneId}&t=${f.token}`, { cache: "no-store" });
+            if (!r.ok) throw new Error(`the PC answered ${r.status}`);
+            const blob = await r.blob();
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = f.name;
+            document.body.append(a);
+            a.click();
+            setTimeout(() => (URL.revokeObjectURL(a.href), a.remove()), 4000);
+            toast(`Downloaded ${f.name}`);
+          }
+        } catch (e) {
+          toast(`${f.name}: ${e.message || e}`);
+        }
+      }
 
       /* ───────────── My buttons ───────────── */
 

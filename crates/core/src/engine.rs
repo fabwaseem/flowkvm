@@ -1029,6 +1029,29 @@ Uptime: {} s
 
     /// Input from the phone remote: goes to the PC that has the pointer (this one, or the PC
     /// this one controls right now).
+    /// A phone's microphone: play it into this PC's virtual cable (like another PC's).
+    pub fn play_mic(&self, rate: u32, channels: u16, pcm: Vec<i16>) {
+        self.inner.platform.play_mic(rate, channels, pcm);
+    }
+
+    /// A phone's camera: show the frame (JPEG) in this PC's virtual camera.
+    pub fn show_cam_frame(&self, jpeg: &[u8]) {
+        self.inner.platform.show_cam_frame(jpeg);
+    }
+
+    /// Record what this PC plays (for a phone that plays it); dropping the result stops it.
+    pub fn start_sound_capture(&self, cb: crate::platform::AudioSink) -> Option<Box<dyn Send>> {
+        self.inner.platform.start_audio_capture(cb)
+    }
+
+    /// Lock this PC (the others follow with "Lock together").
+    pub fn lock_screen(&self) {
+        let p = self.inner.platform.clone();
+        std::thread::spawn(move || {
+            p.lock_screen();
+        });
+    }
+
     /// Show where the pointer is now, on whichever PC has it (the phone's laser pointer).
     pub fn find_pointer(&self) {
         match &*self.inner.service.lock() {

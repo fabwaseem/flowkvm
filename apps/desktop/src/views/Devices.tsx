@@ -13,6 +13,7 @@ import { useState } from "react";
 import { CommitText, EdgeRule } from "@/views/Settings";
 import { DeviceGlyph } from "@/components/DeviceGlyph";
 import { NearbyList } from "@/components/NearbyList";
+import { Phones } from "@/components/Phones";
 import { PowerAllMenu } from "@/components/PowerAll";
 import {
   Button,
@@ -61,6 +62,8 @@ export function Devices({ status, refresh, push }: { status: StatusSnapshot; ref
           ))}
         </Stack>
       )}
+
+      <Phones push={push} />
 
       <SectionTitle>Available on your network</SectionTitle>
       <NearbyList status={status} devices={availableDevices(status)} emptyHint />

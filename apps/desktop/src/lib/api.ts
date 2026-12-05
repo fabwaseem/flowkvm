@@ -494,6 +494,8 @@ export const api = {
   phoneInfo: () => invoke<[string[], { id: string; name: string }[]]>("phone_info"),
   phoneDecide: (id: string, accept: boolean) => invoke<void>("phone_decide", { id, accept }),
   phoneForget: (id: string) => invoke<void>("phone_forget", { id }),
+  phoneDevices: () => invoke<PhoneDevice[]>("phone_devices"),
+  sendFilesToPhone: (id: string) => invoke<number>("send_files_to_phone", { id }),
   qrSvg: (text: string) => invoke<string>("qr_svg", { text }),
   gamepadInfo: () => invoke<[boolean, number]>("gamepad_info"),
   setupGamepads: () => invoke<void>("setup_gamepads"),
@@ -510,4 +512,11 @@ export interface ClipEntry {
   /** The PC it was copied on. */
   from: string;
   secs_ago: number;
+}
+
+/** A phone allowed to connect, under Devices. */
+export interface PhoneDevice {
+  id: string;
+  name: string;
+  connected: boolean;
 }
