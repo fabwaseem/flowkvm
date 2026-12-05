@@ -826,8 +826,8 @@ async fn a_pcs_camera_shows_on_the_pc_that_asked() {
     assert!(h.host_fake.cam_shown.load(Relaxed) - after < 3, "stopped");
 }
 
-/// When a PC connects, the sharing PC sends it the options each PC has for itself too (it
-/// starts from the sharing PC's values), not only the shared ones.
+/// When a PC connects, the sharing PC sends it the options kept the same on every PC (it starts
+/// from the sharing PC's values), not only the shared ones.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_connecting_pc_gets_the_sharing_pcs_settings() {
     let h = Harness::start(HarnessOptions::default()).await.unwrap();
@@ -860,4 +860,37 @@ async fn a_connecting_pc_gets_the_sharing_pcs_settings() {
         assert!(c.set_shared_setting(name, !v));
         assert_eq!(c.shared_setting(name), Some(!v));
     }
+}
+
+/// An option kept the same on every PC, changed on the controlled PC, reaches the sharing PC.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_synced_setting_changed_on_the_controlled_pc_reaches_the_sharing_pc() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    let mut events = h.host.hub.events.subscribe();
+    wait_until("peer info exchanged", T, || {
+        h.client
+            .hub
+            .sessions
+            .read()
+            .first()
+            .is_some_and(|s| s.peer_can(flowkvm_protocol::caps::SETTINGS_SYNC))
+    })
+    .await
+    .unwrap();
+    h.client
+        .send_control(Control::Setting("dim_other_screens".into(), false));
+    let got = tokio::time::timeout(T, async {
+        loop {
+            if let Ok(crate::status::EngineEvent::PeerSetting { name, on, .. }) =
+                events.recv().await
+            {
+                if name == "dim_other_screens" {
+                    return on;
+                }
+            }
+        }
+    })
+    .await
+    .expect("the sharing PC heard about it");
+    assert!(!got);
 }

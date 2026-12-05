@@ -2022,41 +2022,52 @@ impl Inner {
     fn update_config(self: &Arc<Self>, new: Config) -> Result<(), String> {
         let new = self.policy.apply(&new);
         let old = self.cfg.read().clone();
-        // Options that work across PCs are set on the PC that shares: it passes them on.
+        // Options that work across PCs are set on the PC that shares: it passes them on. The
+        // ones kept the same on every PC (dimming, the clipboard…) go out from any PC.
         let host = matches!(&*self.service.lock(), Some(Service::Host { .. }));
-        let changed: Vec<(&str, bool)> = if host {
-            // Shared options, and the ones each PC has but starts from this PC's values.
-            crate::config::SHARED_SETTINGS
-                .iter()
-                .map(|(name, _)| *name)
-                .chain(crate::config::SYNCED_SETTINGS)
-                .filter_map(|name| {
-                    let v = new.shared_setting(name)?;
-                    (old.shared_setting(name) != Some(v)).then_some((name, v))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let shared = crate::config::SHARED_SETTINGS
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|_| host);
+        let changed: Vec<(&str, bool)> = shared
+            .chain(crate::config::SYNCED_SETTINGS)
+            .filter_map(|name| {
+                let v = new.shared_setting(name)?;
+                (old.shared_setting(name) != Some(v)).then_some((name, v))
+            })
+            .collect();
         for (name, on) in &changed {
             self.send_to_peers(crate::sync::Control::Setting(name.to_string(), *on));
         }
         self.apply_config(new)
     }
 
-    /// The PC that shares set an option that works across PCs: follow it here (this PC is
-    /// controlled by it). Quietly: the option is shown as set on that PC.
+    /// A connected PC set an option that works across PCs: follow it here. Shared options come
+    /// only from the PC that shares; the ones kept the same on every PC come from any PC, and
+    /// the sharing PC passes them on to the others. Quietly: no message, Settings just updates.
     fn apply_peer_setting(self: &Arc<Self>, name: &str, on: bool, peer: &str) {
-        if !matches!(&*self.service.lock(), Some(Service::Client { .. })) {
+        let host = match &*self.service.lock() {
+            Some(Service::Host { .. }) => true,
+            Some(Service::Client { .. }) => false,
+            None => return,
+        };
+        let synced = crate::config::SYNCED_SETTINGS.contains(&name);
+        if host && !synced {
             return; // only the PC that shares decides
         }
         let mut c = self.cfg.read().clone();
         if c.shared_setting(name) == Some(on) || !c.set_shared_setting(name, on) {
-            return;
+            return; // already so: also what stops a change going round in circles
         }
-        tracing::info!(name, on, from = peer, "following the sharing PC's setting");
+        tracing::info!(name, on, from = peer, "following a connected PC's setting");
         match self.apply_config(c) {
-            Ok(()) => self.hub.emit(EngineEvent::ConfigChanged),
+            Ok(()) => {
+                self.hub.emit(EngineEvent::ConfigChanged);
+                if host {
+                    // The other PCs this one controls follow too (the sender has it already).
+                    self.send_to_peers(crate::sync::Control::Setting(name.to_string(), on));
+                }
+            }
             Err(e) => tracing::warn!(error = %e, name, "couldn't follow a shared setting"),
         }
     }
