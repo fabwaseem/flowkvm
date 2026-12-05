@@ -803,3 +803,25 @@ async fn a_pcs_microphone_plays_on_the_pc_that_asked() {
         "stopped"
     );
 }
+
+/// Camera sharing: frames of the PC that was asked show on the PC that asked, until it stops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pcs_camera_shows_on_the_pc_that_asked() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_links(&h).await;
+    h.host
+        .transfers
+        .use_cam_from(Some(h.client_store.machine_id));
+    wait_until("the laptop's camera shows here", T, || {
+        h.host_fake.cam_shown.load(Relaxed) > 5
+    })
+    .await
+    .unwrap();
+    assert_eq!(h.client_fake.cam_shown.load(Relaxed), 0);
+    h.host.transfers.use_cam_from(None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let after = h.host_fake.cam_shown.load(Relaxed);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(h.host_fake.cam_shown.load(Relaxed) - after < 3, "stopped");
+}

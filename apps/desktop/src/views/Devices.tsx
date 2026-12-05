@@ -265,6 +265,28 @@ function PcTuning({ id, status, refresh, push }: { id: string; status: StatusSna
           />
         </div>
       </SubRow>
+      <SubRow
+        title="Use its camera on this PC"
+        description={
+          status.virtual_cam
+            ? `In Zoom, Teams and other apps here, choose “${status.virtual_cam}” as the camera (while OBS's own virtual camera is off)`
+            : "Needs OBS Studio on this PC: its virtual camera shows the other PC's camera"
+        }
+      >
+        <div className="flex items-center gap-2">
+          {!status.virtual_cam && (
+            <Button size="compact" variant="subtle" onClick={() => api.openUrl("https://obsproject.com/").catch(() => {})}>
+              Get OBS Studio
+            </Button>
+          )}
+          <Toggle
+            disabled={!status.virtual_cam}
+            checked={cfg.input.cam_from === id}
+            onChange={(v) => update((c) => (c.input.cam_from = v ? id : c.input.cam_from === id ? "" : c.input.cam_from))}
+            label="Use its camera on this PC"
+          />
+        </div>
+      </SubRow>
       <SubRow title="Key mappings" description="Keys that type as other keys on this PC, for example CapsLock=Ctrl, RightAlt=Win">
         <CommitText
           value={(pc.key_map ?? []).map((m) => `${m.from}=${m.to}`).join(", ")}

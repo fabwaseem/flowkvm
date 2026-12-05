@@ -165,6 +165,8 @@ pub struct StatusSnapshot {
     pub broadcast: bool,
     /// Microphone sharing: the microphone apps here choose (None: no virtual cable installed).
     pub virtual_mic: Option<String>,
+    /// Camera sharing: the camera apps here choose (None: no virtual camera installed).
+    pub virtual_cam: Option<String>,
     /// A full-screen app keeps the pointer on this PC right now.
     pub auto_stay: bool,
     /// PCs in PC-switch hotkey order (1, 2, ...): hex ids, "" for this PC. Host only.
@@ -906,6 +908,7 @@ impl Engine {
             stay: i.router_shared.stay.load(Relaxed),
             broadcast: i.router_shared.broadcast.load(Relaxed),
             virtual_mic: i.hub.virtual_mic.read().clone(),
+            virtual_cam: i.hub.virtual_cam.read().clone(),
             auto_stay: i.router_shared.auto_stay.load(Relaxed),
             switch_order,
             wakeable: i
@@ -2292,24 +2295,37 @@ impl Inner {
             loop {
                 tick.tick().await;
                 let Some(i) = inner.upgrade() else { break };
-                let from = flowkvm_security::unhex::<16>(&i.cfg.read().input.mic_from);
+                let (from, cam_from) = {
+                    let c = i.cfg.read();
+                    (
+                        flowkvm_security::unhex::<16>(&c.input.mic_from),
+                        flowkvm_security::unhex::<16>(&c.input.cam_from),
+                    )
+                };
                 // Looking for the cable lists every sound device: not too often.
-                if n.is_multiple_of(5) || from.is_some() {
+                if n.is_multiple_of(5) || from.is_some() || cam_from.is_some() {
                     let platform = i.platform.clone();
-                    let cable = tokio::task::spawn_blocking(move || platform.virtual_mic())
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(|(_, mic)| mic);
-                    let changed = *i.hub.virtual_mic.read() != cable;
+                    let (cable, vcam) = tokio::task::spawn_blocking(move || {
+                        (
+                            platform.virtual_mic().map(|(_, mic)| mic),
+                            platform.virtual_cam(),
+                        )
+                    })
+                    .await
+                    .unwrap_or((None, None));
+                    let changed =
+                        *i.hub.virtual_mic.read() != cable || *i.hub.virtual_cam.read() != vcam;
                     if changed {
                         *i.hub.virtual_mic.write() = cable;
+                        *i.hub.virtual_cam.write() = vcam;
                         i.hub.emit(EngineEvent::Status);
                     }
                 }
                 n = n.wrapping_add(1);
                 let usable = i.hub.virtual_mic.read().is_some();
                 i.transfers.use_mic_from(from.filter(|_| usable));
+                let usable = i.hub.virtual_cam.read().is_some();
+                i.transfers.use_cam_from(cam_from.filter(|_| usable));
             }
         })
     }

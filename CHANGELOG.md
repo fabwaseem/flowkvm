@@ -11,6 +11,9 @@ All notable changes are documented here. The format follows
   or Mac's microphone streams to this PC and shows up in Zoom, Teams and other apps as a
   microphone. Needs the free VB-CABLE driver on this PC (the setting links to it). Both PCs need
   FlowKVM 0.9.3.
+- **Use another PC's camera** (Devices → a PC → Use its camera on this PC): the laptop's or
+  Mac's webcam shows up here as "OBS Virtual Camera" in Zoom, Teams and other apps. Needs OBS
+  Studio on this PC (OBS itself doesn't have to run). Both PCs need FlowKVM 0.9.3.
 
 ### Fixed
 - **A Mac's sound now reaches the other PC** without installing anything (macOS 14.2 and later):

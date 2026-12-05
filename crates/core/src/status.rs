@@ -259,6 +259,8 @@ pub struct StatusHub {
     /// The microphone apps here choose to use another PC's microphone (the virtual cable's
     /// recording end), when one is installed.
     pub virtual_mic: RwLock<Option<String>>,
+    /// The camera apps here choose to use another PC's camera, when one is installed.
+    pub virtual_cam: RwLock<Option<String>>,
     /// When another PC last asked this one to keep its screen on (that wake-up isn't someone
     /// using this PC, so it isn't passed back).
     pub woken_by_peer: parking_lot::Mutex<Option<Instant>>,
@@ -287,6 +289,7 @@ impl StatusHub {
             pointer_here: std::sync::atomic::AtomicBool::new(true),
             clip_history: Default::default(),
             virtual_mic: RwLock::new(None),
+            virtual_cam: RwLock::new(None),
             woken_by_peer: Default::default(),
         }
     }

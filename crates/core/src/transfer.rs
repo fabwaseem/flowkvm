@@ -158,6 +158,14 @@ enum LinkCmd {
         channels: u8,
         pcm: Vec<u8>,
     },
+    /// Ask the peer to send its camera, or to stop.
+    CamControl(bool),
+    /// One frame of this PC's camera, for the peer that asked for it.
+    CamFrame {
+        width: u16,
+        height: u16,
+        jpeg: Vec<u8>,
+    },
     /// The peer asked for an entry (or everything) of what we announced.
     Serve {
         id: u64,
@@ -181,6 +189,8 @@ struct Link {
     mic: bool,
     /// The peer asked for this PC's microphone.
     mic_wanted: bool,
+    /// The peer asked for this PC's camera.
+    cam_wanted: bool,
 }
 
 /// One pending fetch on the receiving side: data for the reader that asked for it.
@@ -216,6 +226,10 @@ pub struct Transfers {
     mic_capture: Mutex<Option<Box<dyn Send>>>,
     /// Peers this PC asked for their microphone.
     mic_asked: Mutex<HashSet<[u8; 16]>>,
+    /// This PC's camera, capturing while a peer wants it.
+    cam_capture: Mutex<Option<Box<dyn Send>>>,
+    /// Peers this PC asked for their camera.
+    cam_asked: Mutex<HashSet<[u8; 16]>>,
     /// The files last announced to lazy peers, kept to serve their fetches.
     announced: Mutex<Option<Arc<Outgoing>>>,
     /// Receiving: fetches in progress, by (peer, transfer id, entry index).
@@ -283,6 +297,8 @@ impl Transfers {
             announced: Mutex::new(None),
             mic_capture: Mutex::new(None),
             mic_asked: Mutex::new(HashSet::new()),
+            cam_capture: Mutex::new(None),
+            cam_asked: Mutex::new(HashSet::new()),
             parts: Mutex::new(HashMap::new()),
             offers: Mutex::new(HashMap::new()),
         });
@@ -412,6 +428,58 @@ impl Transfers {
                     asked.remove(&id);
                 }
             }
+        }
+    }
+
+    /// Use the camera of PC `from` here (None: none), like [`Self::use_mic_from`].
+    pub fn use_cam_from(&self, from: Option<[u8; 16]>) {
+        let links: Vec<([u8; 16], mpsc::Sender<LinkCmd>)> = self
+            .links
+            .lock()
+            .iter()
+            .filter(|(_, l)| l.mic)
+            .map(|(id, l)| (*id, l.tx.clone()))
+            .collect();
+        let mut asked = self.cam_asked.lock();
+        asked.retain(|id| links.iter().any(|(l, _)| l == id));
+        for (id, tx) in links {
+            let want = from == Some(id);
+            if want != asked.contains(&id) && tx.try_send(LinkCmd::CamControl(want)).is_ok() {
+                if want {
+                    asked.insert(id);
+                } else {
+                    asked.remove(&id);
+                }
+            }
+        }
+    }
+
+    /// Capture this PC's camera while some peer wants it.
+    fn update_cam_capture(self: &Arc<Self>) {
+        let wanted = self.links.lock().values().any(|l| l.cam_wanted);
+        let mut cap = self.cam_capture.lock();
+        if wanted && cap.is_none() {
+            let me = Arc::downgrade(self);
+            *cap = self.platform.start_cam_capture(Box::new(move |w, h, jpeg| {
+                if jpeg.len() > flowkvm_protocol::MAX_CAM_FRAME_BYTES {
+                    return; // a very detailed frame: skip it
+                }
+                if let Some(t) = me.upgrade() {
+                    for l in t.links.lock().values().filter(|l| l.cam_wanted) {
+                        let _ = l.tx.try_send(LinkCmd::CamFrame {
+                            width: w,
+                            height: h,
+                            jpeg: jpeg.clone(),
+                        });
+                    }
+                }
+            }));
+            if cap.is_none() {
+                tracing::warn!("couldn't capture the camera");
+            }
+        } else if !wanted && cap.is_some() {
+            *cap = None;
+            tracing::info!("stopped sharing the camera");
         }
     }
 
@@ -713,6 +781,7 @@ impl Transfers {
                 audio,
                 mic,
                 mic_wanted: false,
+                cam_wanted: false,
             },
         );
         tracing::info!(peer = %peer_name, "transfer link up");
@@ -724,6 +793,21 @@ impl Transfers {
                 Err(_) => break,
             };
             match frame.message {
+                Message::CamControl(on) => {
+                    if let Some(l) = self.links.lock().get_mut(&peer_id) {
+                        l.cam_wanted = on;
+                    }
+                    tracing::info!(peer = %peer_name, on, "camera asked for");
+                    let me = self.clone();
+                    // Opening a camera takes a moment: not on the link's reader.
+                    tokio::task::spawn_blocking(move || me.update_cam_capture());
+                }
+                Message::CamFrame { jpeg, .. } => {
+                    if self.cam_asked.lock().contains(&peer_id) {
+                        let p = self.platform.clone();
+                        tokio::task::spawn_blocking(move || p.show_cam_frame(&jpeg));
+                    }
+                }
                 Message::MicControl(on) => {
                     if let Some(l) = self.links.lock().get_mut(&peer_id) {
                         l.mic_wanted = on;
@@ -873,7 +957,9 @@ impl Transfers {
         }
         drop(links);
         self.mic_asked.lock().remove(&peer_id);
+        self.cam_asked.lock().remove(&peer_id);
         self.update_mic_capture();
+        self.update_cam_capture();
         tracing::info!(peer = %peer_name, "transfer link down");
     }
 
@@ -913,6 +999,19 @@ impl Transfers {
                     .await
                     .map(|_| ()),
                 LinkCmd::MicControl(on) => w.send(&Message::MicControl(on)).await.map(|_| ()),
+                LinkCmd::CamControl(on) => w.send(&Message::CamControl(on)).await.map(|_| ()),
+                LinkCmd::CamFrame {
+                    width,
+                    height,
+                    jpeg,
+                } => w
+                    .send(&Message::CamFrame {
+                        width,
+                        height,
+                        jpeg,
+                    })
+                    .await
+                    .map(|_| ()),
                 LinkCmd::MicAudio {
                     rate,
                     channels,
