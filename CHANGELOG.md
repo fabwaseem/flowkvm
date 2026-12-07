@@ -6,6 +6,12 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Screens off together** (Settings → All PCs): when the PC you're using starts its screen
+  saver or turns its screen off, the connected PCs turn theirs off too; with Keep awake
+  together that makes one screen timer for all your PCs. A PC someone is using keeps its
+  screen on.
+
 ## [0.9.3] - 2026-12-05
 
 ### Added

@@ -52,6 +52,9 @@ pub enum PowerAction {
     Sleep = 1,
     Restart = 2,
     ShutDown = 3,
+    /// Turn the screens off (the PC in use started its screensaver or turned its screen off),
+    /// for peers announcing [`crate::caps::SCREEN_OFF`].
+    ScreenOff = 4,
 }
 
 /// What a ClipOffer carries.
@@ -293,6 +296,8 @@ pub mod caps {
     pub const FIND_POINTER: u32 = 16384;
     /// Understands [`crate::Message::Power`].
     pub const POWER: u32 = 32768;
+    /// Understands [`crate::PowerAction::ScreenOff`].
+    pub const SCREEN_OFF: u32 = 65536;
 }
 
 /// A game controller in XInput terms (what Xbox controllers report on every OS).
@@ -1110,6 +1115,7 @@ impl Message {
                 1 => PowerAction::Sleep,
                 2 => PowerAction::Restart,
                 3 => PowerAction::ShutDown,
+                4 => PowerAction::ScreenOff,
                 _ => return Err(ProtocolError::InvalidField("power action")),
             }),
             MessageType::Audio | MessageType::MicAudio => {

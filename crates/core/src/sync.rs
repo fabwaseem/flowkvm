@@ -50,6 +50,10 @@ pub fn power_for_peer(
     action: flowkvm_protocol::PowerAction,
     from: &str,
 ) {
+    if action == flowkvm_protocol::PowerAction::ScreenOff {
+        screen_off_for_peer(hub, cfg, platform, from);
+        return;
+    }
     if !cfg.read().input.accept_power_actions {
         tracing::info!(
             ?action,
@@ -76,6 +80,33 @@ pub fn action_words(a: flowkvm_protocol::PowerAction) -> &'static str {
         flowkvm_protocol::PowerAction::Sleep => "sleep",
         flowkvm_protocol::PowerAction::Restart => "restart",
         flowkvm_protocol::PowerAction::ShutDown => "shut down",
+        flowkvm_protocol::PowerAction::ScreenOff => "turn its screen off",
+    }
+}
+
+/// Someone using this PC within this long keeps its screen on whatever the others do.
+pub const SCREEN_OFF_IDLE_MS: u64 = 30_000;
+
+/// The PC in use started its screensaver or turned its screen off ("Screens off together"):
+/// turn this one's off too, unless someone is using it.
+pub fn screen_off_for_peer(
+    hub: &crate::status::StatusHub,
+    cfg: &parking_lot::RwLock<crate::config::Config>,
+    platform: &std::sync::Arc<dyn Platform>,
+    from: &str,
+) {
+    if !cfg.read().input.screens_off_together {
+        return;
+    }
+    // Unknown idle time (Linux): assume nobody is using it.
+    if platform.idle_ms().unwrap_or(u64::MAX) < SCREEN_OFF_IDLE_MS {
+        tracing::debug!(from, "screen stays on: this PC is in use");
+        return;
+    }
+    tracing::info!(from, "screens off together");
+    *hub.screen_off_by_peer.lock() = Some(std::time::Instant::now());
+    if !platform.screen_off() {
+        tracing::warn!("couldn't turn the screen off");
     }
 }
 

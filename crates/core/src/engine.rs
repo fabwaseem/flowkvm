@@ -353,6 +353,7 @@ impl Engine {
         engine.inner.spawn_device_status();
         engine.inner.spawn_profiles_and_power();
         engine.inner.spawn_keep_awake();
+        engine.inner.spawn_screens_off();
         engine.inner.spawn_transfer_pacing();
         tracing::info!(
             version = crate::session::APP_VERSION,
@@ -2366,6 +2367,44 @@ impl Inner {
                 } else {
                     quiet_s = quiet_s.saturating_add(1);
                 }
+            }
+        });
+        self.discovery_tasks.lock().push(task);
+    }
+
+    /// "Screens off together": when this PC, in use until now, starts its screensaver or turns
+    /// its screen off by itself, the connected PCs turn theirs off too. Not passed on when
+    /// another PC turned this one's off (that PC already told the others).
+    fn spawn_screens_off(self: &Arc<Self>) {
+        let inner = Arc::downgrade(self);
+        let task = self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(3));
+            let mut was = true; // don't send for a screen that was already off at start
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                if !i.cfg.read().input.screens_off_together || i.hub.session_count() == 0 {
+                    was = true;
+                    continue;
+                }
+                let p = i.platform.clone();
+                let resting = tokio::task::spawn_blocking(move || p.screen_resting())
+                    .await
+                    .unwrap_or(false);
+                let by_peer = i
+                    .hub
+                    .screen_off_by_peer
+                    .lock()
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(60));
+                // Input sent to another PC means someone is using the PCs.
+                let idle = i.platform.idle_ms().unwrap_or(u64::MAX);
+                if resting && !was && !by_peer && idle >= crate::sync::SCREEN_OFF_IDLE_MS {
+                    tracing::info!("screen off here: turning the other PCs' screens off");
+                    i.send_to_peers(crate::sync::Control::Power(
+                        flowkvm_protocol::PowerAction::ScreenOff,
+                    ));
+                }
+                was = resting;
             }
         });
         self.discovery_tasks.lock().push(task);

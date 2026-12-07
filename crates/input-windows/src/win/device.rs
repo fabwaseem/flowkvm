@@ -326,6 +326,60 @@ fn is_desktop_class(hwnd: HWND) -> bool {
     matches!(class.as_str(), "WorkerW" | "Progman" | "Shell_TrayWnd")
 }
 
+/// The screensaver is running, or the screen has been idle past its turn-off time.
+pub fn screen_resting() -> bool {
+    use windows::Win32::System::Power::{
+        CallNtPowerInformation, SystemPowerPolicyCurrent, SYSTEM_POWER_POLICY,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETSCREENSAVERRUNNING, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut running = windows::Win32::Foundation::BOOL(0);
+    // SAFETY: SPI_GETSCREENSAVERRUNNING writes one BOOL to the pointer given.
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETSCREENSAVERRUNNING,
+            0,
+            Some(&mut running as *mut _ as *mut core::ffi::c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    if ok.is_ok() && running.as_bool() {
+        return true;
+    }
+    let mut policy = SYSTEM_POWER_POLICY::default();
+    // SAFETY: the output buffer is a SYSTEM_POWER_POLICY of the size given.
+    let status = unsafe {
+        CallNtPowerInformation(
+            SystemPowerPolicyCurrent,
+            None,
+            0,
+            Some(&mut policy as *mut _ as *mut core::ffi::c_void),
+            std::mem::size_of::<SYSTEM_POWER_POLICY>() as u32,
+        )
+    };
+    let timeout_ms = u64::from(policy.VideoTimeout) * 1000;
+    status.is_ok() && timeout_ms > 0 && idle_ms().is_some_and(|i| i >= timeout_ms)
+}
+
+/// Turn the screen off now (it comes back with the next input).
+pub fn screen_off() -> bool {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND,
+    };
+    // SAFETY: a posted message with plain values; 2 = power off.
+    unsafe {
+        PostMessageW(
+            HWND_BROADCAST,
+            WM_SYSCOMMAND,
+            WPARAM(SC_MONITORPOWER as usize),
+            LPARAM(2),
+        )
+    }
+    .is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
