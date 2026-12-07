@@ -307,6 +307,7 @@ export interface Config {
     per_pc: PcSettings[];
     lock_together: boolean;
     keep_awake_together: boolean;
+    screens_off_together: boolean;
     share_gamepads: boolean;
     audio_follows_pointer: boolean;
     two_way: boolean;

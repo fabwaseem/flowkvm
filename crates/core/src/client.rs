@@ -628,7 +628,7 @@ pub async fn run_session<R, W>(
                     w.push(&Message::DeviceStatus(d));
                 }
                 Control::Power(a) => {
-                    if !wlive.peer_can(flowkvm_protocol::caps::POWER) {
+                    if !wlive.peer_can(crate::host::power_cap(a)) {
                         continue;
                     }
                     w.push(&Message::Power(a));

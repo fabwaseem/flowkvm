@@ -803,7 +803,7 @@ async fn run_session<R, W>(
                         }
                     }
                     Control::Power(a) => {
-                        if wlive.peer_can(flowkvm_protocol::caps::POWER) {
+                        if wlive.peer_can(power_cap(a)) {
                             w.push(&Message::Power(a));
                             w.flush().await?;
                         }
@@ -946,7 +946,12 @@ async fn run_session<R, W>(
                 }
                 Message::Power(a) => {
                     // A connected PC asked for all PCs: the other connected PCs too.
-                    if rctx.cfg.read().input.accept_power_actions {
+                    let pass_on = if a == flowkvm_protocol::PowerAction::ScreenOff {
+                        rctx.cfg.read().input.screens_off_together
+                    } else {
+                        rctx.cfg.read().input.accept_power_actions
+                    };
+                    if pass_on {
                         for (id, (_, tx)) in rctx.controls.lock().iter() {
                             if *id != client_id {
                                 let _ = tx.try_send(Control::Power(a));
@@ -1133,8 +1138,18 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
             | flowkvm_protocol::caps::SETTINGS_SYNC
             | flowkvm_protocol::caps::POINTER_HERE
             | flowkvm_protocol::caps::FIND_POINTER
-            | flowkvm_protocol::caps::POWER,
+            | flowkvm_protocol::caps::POWER
+            | flowkvm_protocol::caps::SCREEN_OFF,
         detail,
+    }
+}
+
+/// What a peer must announce to be sent `a`.
+pub fn power_cap(a: flowkvm_protocol::PowerAction) -> u32 {
+    if a == flowkvm_protocol::PowerAction::ScreenOff {
+        flowkvm_protocol::caps::SCREEN_OFF
+    } else {
+        flowkvm_protocol::caps::POWER
     }
 }
 

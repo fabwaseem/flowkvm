@@ -264,6 +264,8 @@ pub struct StatusHub {
     /// When another PC last asked this one to keep its screen on (that wake-up isn't someone
     /// using this PC, so it isn't passed back).
     pub woken_by_peer: parking_lot::Mutex<Option<Instant>>,
+    /// When another PC last turned this one's screen off ("Screens off together").
+    pub screen_off_by_peer: parking_lot::Mutex<Option<Instant>>,
 }
 
 impl StatusHub {
@@ -291,6 +293,7 @@ impl StatusHub {
             virtual_mic: RwLock::new(None),
             virtual_cam: RwLock::new(None),
             woken_by_peer: Default::default(),
+            screen_off_by_peer: Default::default(),
         }
     }
 

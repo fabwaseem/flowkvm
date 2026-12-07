@@ -894,3 +894,35 @@ async fn a_synced_setting_changed_on_the_controlled_pc_reaches_the_sharing_pc() 
     .expect("the sharing PC heard about it");
     assert!(!got);
 }
+
+/// "Screens off together": the PC in use turned its screen off; the other one follows when the
+/// option is on, and not when it is off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn screens_turn_off_together() {
+    use flowkvm_protocol::PowerAction;
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    wait_until("peer info exchanged", T, || {
+        h.host
+            .hub
+            .sessions
+            .read()
+            .first()
+            .is_some_and(|s| s.peer_can(flowkvm_protocol::caps::SCREEN_OFF))
+    })
+    .await
+    .unwrap();
+    h.host.broadcast(Control::Power(PowerAction::ScreenOff));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        h.client.hub.screen_off_by_peer.lock().is_none(),
+        "off by default"
+    );
+
+    h.client.cfg.write().input.screens_off_together = true;
+    h.host.broadcast(Control::Power(PowerAction::ScreenOff));
+    wait_until("the laptop's screen went off", T, || {
+        h.client.hub.screen_off_by_peer.lock().is_some()
+    })
+    .await
+    .unwrap();
+}

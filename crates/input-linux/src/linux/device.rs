@@ -241,6 +241,56 @@ fn fullscreen_x11() -> Option<bool> {
     Some(found)
 }
 
+fn screensaver_call(method: &str, args: &[&str]) -> Option<String> {
+    for (dest, path) in [
+        (
+            "org.freedesktop.ScreenSaver",
+            "/org/freedesktop/ScreenSaver",
+        ),
+        ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
+    ] {
+        let out = std::process::Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "--dest",
+                dest,
+                "--object-path",
+                path,
+                "--method",
+                &format!("{dest}.{method}"),
+            ])
+            .args(args)
+            .stderr(std::process::Stdio::null())
+            .output();
+        if let Ok(o) = out {
+            if o.status.success() {
+                return Some(String::from_utf8_lossy(&o.stdout).into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// The desktop's screen saver (blank screen) is on.
+pub fn screen_resting() -> bool {
+    screensaver_call("GetActive", &[]).is_some_and(|s| s.contains("true"))
+}
+
+/// Turn the screen off now: X11 power saving, else the desktop's screen saver.
+pub fn screen_off() -> bool {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none()
+        && std::env::var_os("DISPLAY").is_some()
+        && std::process::Command::new("xset")
+            .args(["dpms", "force", "off"])
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        return true;
+    }
+    screensaver_call("SetActive", &["true"]).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

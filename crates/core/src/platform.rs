@@ -91,6 +91,14 @@ pub trait Platform: Send + Sync {
     }
     /// Turn the display on if it went to sleep (the pointer just arrived here).
     fn wake_display(&self) {}
+    /// The screensaver is running or the screen turned itself off.
+    fn screen_resting(&self) -> bool {
+        false
+    }
+    /// Turn the screen off now (another PC did). Returns whether it worked.
+    fn screen_off(&self) -> bool {
+        false
+    }
     /// How this PC captures and injects input (shown in Diagnostics).
     fn backend(&self) -> String {
         "test".into()
@@ -417,6 +425,12 @@ mod native {
         }
         fn wake_display(&self) {
             w::wake_display();
+        }
+        fn screen_resting(&self) -> bool {
+            w::screen_resting()
+        }
+        fn screen_off(&self) -> bool {
+            w::screen_off()
         }
         fn backend(&self) -> String {
             w::backend_name()

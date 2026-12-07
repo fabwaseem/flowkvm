@@ -291,6 +291,15 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         >
           <Toggle disabled={controlled} checked={cfg.input.keep_awake_together} onChange={(v) => update((c) => (c.input.keep_awake_together = v))} label="Keep awake together" />
         </SettingsCard>
+        <SettingsCard
+          icon={Sun01Icon}
+          both
+          title="Screens off together"
+          description={`When the PC you're using starts its screen saver or turns its screen off, the connected PCs turn theirs off too. A PC someone is using keeps its screen on.${bothNote}`}
+          keywords="screensaver screen saver display off sleep idle timer"
+        >
+          <Toggle disabled={controlled} checked={cfg.input.screens_off_together} onChange={(v) => update((c) => (c.input.screens_off_together = v))} label="Screens off together" />
+        </SettingsCard>
         {os === "windows" && <SecureDesktopCard push={push} />}
         <SettingsCard icon={LockIcon} title="Sleep and shut down with the other PCs" description="Other PCs may put this one to sleep, restart or shut it down (All PCs in the tray and on Devices)" keywords="power sleep restart shutdown shut down all">
           <Toggle checked={cfg.input.accept_power_actions} onChange={(v) => update((c) => (c.input.accept_power_actions = v))} label="Sleep and shut down with the other PCs" />
