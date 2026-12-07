@@ -56,7 +56,8 @@ connection without allocating.
 | 0x29 | SETTING_SYNC *(2)* | both | `name str16 (≤ 64), on u8`. An option that only works when connected PCs agree is set on the host (`two_way`, `audio_follows_pointer`, `lock_together`, `keep_awake_together`, `rich_text`). H→C, sent for every option after the client's PEER_INFO and whenever one changes; the client follows the host's value. Only to peers with caps bit `4096` |
 | 0x2A | POINTER_HERE *(2)* | H→C | `here u8`. Sent when the pointer arrives on this client (1) or leaves it (0), and once after PEER_INFO; used to dim the screens without the pointer. Only to peers with caps bit `8192` |
 | 0x2B | FIND_POINTER *(2)* | H→C | Empty. Ctrl was tapped on its own or the mouse shaken on the host while the pointer is on this client: show where the pointer is. Only to peers with caps bit `16384` |
-| 0x2C | POWER *(2)* | both | `action u8`: 1 sleep, 2 restart, 3 shut down. "Power actions for all PCs": the receiver does it unless it turned that off; a host passes a client's request on to its other clients. Only to peers with caps bit `32768` |
+| 0x2C | POWER *(2)* | both | `action u8`: 1 sleep, 2 restart, 3 shut down, 4 screen off. "Power actions for all PCs": the receiver does it unless it turned that off; a host passes a client's request on to its other clients. Only to peers with caps bit `32768`; 4 ("Screens off together": the PC in use started its screen saver or turned its screen off) only to peers with caps bit `65536`, and a receiver someone used in the last 30 s keeps its screen on |
+| 0x2D | NOTIFY *(2)* | both | `from str16 (≤256)`, `app str16 (≤64)`, `title str16 (≤256)`, `body str16 (≤1024)`: a notification shown on `from` (a PC, or a phone connected to it). The receiver shows it if the pointer is on it; a host passes a client's on to its other clients. Only to peers with caps bit `131072` |
 | 0x31 | CLIPBOARD_UPDATE | both | `format u8, data bytes32`. Format `1`: UTF-8 text. Format `2` (only to peers with caps bit `256`): `text_len u32, text, html` (UTF-8, HTML fragment) |
 | 0x40 | RELEASE_ALL | H→C | empty |
 | 0x41 | DISCONNECT | both | `reason u8` |
@@ -106,7 +107,7 @@ clipboard, `8` pictures and files, `16` lock-key sync, `32` understands SWAP_ROL
 LOCK_SCREEN, `256` understands formatted clipboard text (CLIPBOARD_UPDATE format 2), `512` can play game
 controller input, `1024` two-way control (the client also sends its own input to the host, as
 input messages on the same session), `2048` understands KEEP_AWAKE, `4096` understands
-SETTING_SYNC, `8192` understands POINTER_HERE, `16384` understands FIND_POINTER, `32768` understands POWER. A PEER_INFO may be sent again later when capabilities change (a controller
+SETTING_SYNC, `8192` understands POINTER_HERE, `16384` understands FIND_POINTER, `32768` understands POWER, `65536` understands POWER action 4 (screen off), `131072` understands NOTIFY. A PEER_INFO may be sent again later when capabilities change (a controller
 driver was installed). `detail` explains a missing capability for
 display on the other PC (for example a macOS permission that is off).
 

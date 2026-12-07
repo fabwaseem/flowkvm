@@ -307,6 +307,7 @@ export interface Config {
     per_pc: PcSettings[];
     lock_together: boolean;
     keep_awake_together: boolean;
+    screens_off_together: boolean;
     share_gamepads: boolean;
     audio_follows_pointer: boolean;
     two_way: boolean;
@@ -326,6 +327,7 @@ export interface Config {
     minimize_to_tray: boolean;
     log_level: string;
     auto_check_updates: boolean;
+    share_notifications: boolean;
     send_to_menu: boolean;
     language: string;
     phone_remote: boolean;
@@ -484,6 +486,8 @@ export const api = {
   copyFromHistory: (index: number) => invoke<boolean>("copy_from_history", { index }),
   clearClipboardHistory: () => invoke<void>("clear_clipboard_history"),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
+  fullscreenHelperState: () => invoke<[boolean, boolean, boolean]>("fullscreen_helper_state"),
+  setupFullscreenHelper: () => invoke<string>("setup_fullscreen_helper"),
   secureDesktopStatus: () => invoke<[boolean, boolean]>("secure_desktop_status"),
   setSecureDesktop: (on: boolean) => invoke<[boolean, boolean]>("set_secure_desktop", { on }),
   pickFolder: () => invoke<string | null>("pick_folder"),

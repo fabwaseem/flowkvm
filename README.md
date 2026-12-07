@@ -121,7 +121,7 @@ What works where (0.7):
 | Files copied only when pasted | Yes | Fetched at once | Fetched at once |
 | Formatted text (HTML) | Send and receive | Receive | Receive |
 | PC-switch shortcuts, Stay on this PC, edge rules | Yes | Yes | X11 |
-| Stay on this PC in full-screen apps | Yes | No | No |
+| Stay on this PC in full-screen apps | Yes | Yes | X11; Wayland on GNOME and KDE with a small helper (Settings → Stay on this PC → Set up) |
 | Battery and Wi-Fi shown on the other PC | Yes | Battery | Yes |
 | Lock together, wake the screen on arrival | Yes | Yes | Yes |
 | Explorer / Finder "Send to" | Yes | Command line | Command line |

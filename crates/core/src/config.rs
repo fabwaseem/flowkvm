@@ -147,6 +147,9 @@ pub struct InputConfig {
     pub lock_together: bool,
     /// While you use one PC, the connected PCs don't go to sleep or turn their screens off.
     pub keep_awake_together: bool,
+    /// When the PC in use starts its screensaver or turns its screen off, the connected PCs
+    /// turn theirs off too (unless someone is using them). Set on the PC that shares.
+    pub screens_off_together: bool,
     /// Game controllers on this PC work on the PC that has the pointer.
     pub share_gamepads: bool,
     /// Sound follows the pointer: while this PC controls another one, what that PC plays comes
@@ -283,6 +286,7 @@ impl Default for InputConfig {
             per_pc: Vec::new(),
             lock_together: false,
             keep_awake_together: false,
+            screens_off_together: false,
             share_gamepads: false,
             audio_follows_pointer: false,
             two_way: false,
@@ -340,6 +344,9 @@ pub struct AppConfig {
     /// Serve the phone remote (touchpad and keyboard in a phone's browser) on the network.
     pub phone_remote: bool,
     pub phone_port: u16,
+    /// Notifications shown on one PC (or a connected phone) also show on the PC that has the
+    /// pointer.
+    pub share_notifications: bool,
 }
 
 impl Default for AppConfig {
@@ -349,6 +356,7 @@ impl Default for AppConfig {
             minimize_to_tray: true,
             log_level: "info".into(),
             auto_check_updates: true,
+            share_notifications: true,
             send_to_menu: true,
             language: String::new(),
             phone_remote: false,
@@ -756,11 +764,12 @@ allow_new_pairings = false
 
 /// Options that work across PCs, with their names in Settings. They are set on the PC that
 /// shares its keyboard and mouse; the PCs it controls follow its values.
-pub const SHARED_SETTINGS: [(&str, &str); 5] = [
+pub const SHARED_SETTINGS: [(&str, &str); 6] = [
     ("two_way", "Both keyboards and mice work both ways"),
     ("audio_follows_pointer", "Sound follows the pointer"),
     ("lock_together", "Lock together"),
     ("keep_awake_together", "Keep awake together"),
+    ("screens_off_together", "Screens off together"),
     ("rich_text", "Keep text formatting"),
 ];
 
@@ -768,7 +777,7 @@ pub const SHARED_SETTINGS: [(&str, &str); 5] = [
 /// that stay the same on every connected PC: change one on any PC and the others follow. A PC
 /// that connects starts from the sharing PC's values. Options that only affect one PC (updates,
 /// the tray, power actions…) aren't here.
-pub const SYNCED_SETTINGS: [&str; 7] = [
+pub const SYNCED_SETTINGS: [&str; 8] = [
     "highlight_pointer",
     "dim_other_screens",
     "find_pointer",
@@ -776,6 +785,7 @@ pub const SYNCED_SETTINGS: [&str; 7] = [
     "clipboard",
     "clipboard_images",
     "clipboard_files",
+    "share_notifications",
 ];
 
 impl Config {
@@ -786,6 +796,7 @@ impl Config {
             "audio_follows_pointer" => self.input.audio_follows_pointer,
             "lock_together" => self.input.lock_together,
             "keep_awake_together" => self.input.keep_awake_together,
+            "screens_off_together" => self.input.screens_off_together,
             "rich_text" => self.clipboard.rich_text,
             "highlight_pointer" => self.input.highlight_pointer,
             "dim_other_screens" => self.input.dim_other_screens,
@@ -794,6 +805,7 @@ impl Config {
             "clipboard" => self.clipboard.enabled,
             "clipboard_images" => self.clipboard.images,
             "clipboard_files" => self.clipboard.files,
+            "share_notifications" => self.app.share_notifications,
             _ => return None,
         })
     }
@@ -805,6 +817,7 @@ impl Config {
             "audio_follows_pointer" => &mut self.input.audio_follows_pointer,
             "lock_together" => &mut self.input.lock_together,
             "keep_awake_together" => &mut self.input.keep_awake_together,
+            "screens_off_together" => &mut self.input.screens_off_together,
             "rich_text" => &mut self.clipboard.rich_text,
             "highlight_pointer" => &mut self.input.highlight_pointer,
             "dim_other_screens" => &mut self.input.dim_other_screens,
@@ -813,6 +826,7 @@ impl Config {
             "clipboard" => &mut self.clipboard.enabled,
             "clipboard_images" => &mut self.clipboard.images,
             "clipboard_files" => &mut self.clipboard.files,
+            "share_notifications" => &mut self.app.share_notifications,
             _ => return false,
         };
         *slot = on;

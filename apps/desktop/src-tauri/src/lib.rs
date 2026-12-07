@@ -481,6 +481,28 @@ fn secure_desktop_status() -> (bool, bool) {
     (false, false)
 }
 
+/// Full-screen detection under Wayland: (needed here, helper installed, heard from it).
+#[tauri::command]
+fn fullscreen_helper_state() -> (bool, bool, bool) {
+    #[cfg(target_os = "linux")]
+    return flowkvm_core::platform::backend::shell::helper_state();
+    #[cfg(not(target_os = "linux"))]
+    (false, false, false)
+}
+
+/// Install the GNOME extension or KWin script that reports full-screen windows under Wayland.
+#[tauri::command]
+async fn setup_fullscreen_helper() -> Res<String> {
+    #[cfg(target_os = "linux")]
+    return tauri::async_runtime::spawn_blocking(
+        flowkvm_core::platform::backend::shell::install_helper,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "linux"))]
+    Err("Only needed on Linux under Wayland".to_string())
+}
+
 /// Set up or remove the secure desktop helper (one administrator prompt).
 #[tauri::command]
 async fn set_secure_desktop(on: bool) -> Res<(bool, bool)> {
@@ -1100,6 +1122,42 @@ pub fn run() {
                         spotlight::show(&handle);
                         continue;
                     }
+                    if let EngineEvent::PeerNotification {
+                        from,
+                        app,
+                        title,
+                        body,
+                    } = &ev
+                    {
+                        // Shown on the PC you're using: the one with the pointer.
+                        let here = handle
+                            .try_state::<AppState>()
+                            .is_some_and(|s| s.engine.pointer_here());
+                        if here {
+                            use tauri_plugin_notification::NotificationExt;
+                            let source = if app.is_empty() {
+                                from.clone()
+                            } else {
+                                format!("{app} on {from}")
+                            };
+                            let title = if title.is_empty() { app } else { title };
+                            let body = if body.is_empty() {
+                                source
+                            } else {
+                                format!(
+                                    "{body}
+{source}"
+                                )
+                            };
+                            let _ = handle
+                                .notification()
+                                .builder()
+                                .title(title)
+                                .body(body)
+                                .show();
+                        }
+                        continue;
+                    }
                     if let EngineEvent::DragAtEdge {
                         machine_id,
                         name,
@@ -1281,6 +1339,8 @@ pub fn run() {
             wake_pc,
             power_all,
             secure_desktop_status,
+            fullscreen_helper_state,
+            setup_fullscreen_helper,
             open_url,
             phone_devices,
             send_files_to_phone,

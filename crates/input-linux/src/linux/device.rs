@@ -152,9 +152,12 @@ pub fn lock_screen() -> bool {
     run("loginctl", &["lock-session"]) || run("xdg-screensaver", &["lock"])
 }
 
-/// A full-screen window is in front (X11: the active window has _NET_WM_STATE_FULLSCREEN).
-/// Not detected under Wayland.
+/// A full-screen window is in front (X11: the active window has _NET_WM_STATE_FULLSCREEN;
+/// Wayland: as the desktop's helper reports it, see [`super::shell`]).
 pub fn foreground_is_fullscreen() -> bool {
+    if super::session() == super::Session::Wayland {
+        return super::shell::fullscreen();
+    }
     if super::session() != super::Session::X11 {
         return false;
     }
@@ -179,6 +182,9 @@ pub fn power_action(action: u8) -> bool {
 pub fn foreground_app() -> Option<String> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+    if super::session() == super::Session::Wayland {
+        return super::shell::app();
+    }
     if super::session() != super::Session::X11 {
         return None;
     }
@@ -239,6 +245,86 @@ fn fullscreen_x11() -> Option<bool> {
         .ok()?;
     let found = st.value32()?.any(|a| a == full);
     Some(found)
+}
+
+fn screensaver_call(method: &str, args: &[&str]) -> Option<String> {
+    for (dest, path) in [
+        (
+            "org.freedesktop.ScreenSaver",
+            "/org/freedesktop/ScreenSaver",
+        ),
+        ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
+    ] {
+        let out = std::process::Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "--dest",
+                dest,
+                "--object-path",
+                path,
+                "--method",
+                &format!("{dest}.{method}"),
+            ])
+            .args(args)
+            .stderr(std::process::Stdio::null())
+            .output();
+        if let Ok(o) = out {
+            if o.status.success() {
+                return Some(String::from_utf8_lossy(&o.stdout).into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// The desktop's screen saver (blank screen) is on.
+pub fn screen_resting() -> bool {
+    screensaver_call("GetActive", &[]).is_some_and(|s| s.contains("true"))
+}
+
+/// Turn the screen off now: X11 power saving, else the desktop's screen saver.
+pub fn screen_off() -> bool {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none()
+        && std::env::var_os("DISPLAY").is_some()
+        && std::process::Command::new("xset")
+            .args(["dpms", "force", "off"])
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        return true;
+    }
+    screensaver_call("SetActive", &["true"]).is_some()
+}
+
+/// The pixels of the desktop rectangle `(x, y, w, h)` as BGRA rows from the top (X11; under
+/// Wayland apps can't read the screen without asking each time).
+pub fn capture_rect(x: i32, y: i32, w: u32, h: u32) -> Option<Vec<u8>> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConnectionExt, ImageFormat};
+    if super::session() != super::Session::X11 || w == 0 || h == 0 || w > 16_384 || h > 16_384 {
+        return None;
+    }
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let s = conn.setup().roots.get(screen)?;
+    if s.root_depth != 24 && s.root_depth != 32 {
+        return None;
+    }
+    let img = conn
+        .get_image(
+            ImageFormat::Z_PIXMAP,
+            s.root,
+            i16::try_from(x).ok()?,
+            i16::try_from(y).ok()?,
+            u16::try_from(w).ok()?,
+            u16::try_from(h).ok()?,
+            !0,
+        )
+        .ok()?
+        .reply()
+        .ok()?;
+    // 24-bit depth is stored as 32 bits per pixel, blue first (little-endian servers).
+    (img.data.len() == w as usize * h as usize * 4).then_some(img.data)
 }
 
 #[cfg(test)]

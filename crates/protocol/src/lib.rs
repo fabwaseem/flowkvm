@@ -39,6 +39,10 @@ pub const MAX_CLIPBOARD_BYTES: usize = MAX_PAYLOAD as usize - 16;
 pub const MAX_MONITORS: usize = 32;
 /// Maximum length of names / short strings.
 pub const MAX_NAME_BYTES: usize = 256;
+/// Longest app name, title and text of a [`MessageType::Notify`] (bytes; longer is cut).
+pub const NOTIFY_APP_MAX: u32 = 64;
+pub const NOTIFY_TITLE_MAX: u32 = 256;
+pub const NOTIFY_BODY_MAX: u32 = 1024;
 /// Largest data block in one ClipChunk frame.
 pub const MAX_CHUNK_BYTES: usize = 256 * 1024;
 /// Most entries (files + folders) one ClipOffer may list.
@@ -130,6 +134,9 @@ pub enum MessageType {
     /// Sleep (1), restart (2) or shut down (3) with the sender: "power actions for all PCs"
     /// (peers announcing [`crate::caps::POWER`]).
     Power = 0x2C,
+    /// A notification shown on the sender, for the PC that has the pointer to show (peers
+    /// announcing [`crate::caps::NOTIFY`]).
+    Notify = 0x2D,
     ScreenTopology = 0x30,
     ClipboardUpdate = 0x31,
     ReleaseAll = 0x40,
@@ -178,7 +185,7 @@ pub enum LengthRule {
 }
 
 impl MessageType {
-    pub const ALL: [MessageType; 44] = [
+    pub const ALL: [MessageType; 45] = [
         MessageType::Hello,
         MessageType::PairRequest,
         MessageType::PairResponse,
@@ -205,6 +212,7 @@ impl MessageType {
         MessageType::PointerHere,
         MessageType::FindPointer,
         MessageType::Power,
+        MessageType::Notify,
         MessageType::ScreenTopology,
         MessageType::ClipboardUpdate,
         MessageType::ReleaseAll,
@@ -259,6 +267,13 @@ impl MessageType {
             PointerHere => LengthRule::Exact(1),
             FindPointer => LengthRule::Exact(0),
             Power => LengthRule::Exact(1),
+            Notify => LengthRule::Max(
+                4 * 2
+                    + MAX_NAME_BYTES as u32
+                    + crate::NOTIFY_APP_MAX
+                    + crate::NOTIFY_TITLE_MAX
+                    + crate::NOTIFY_BODY_MAX,
+            ),
             Gamepad => LengthRule::Exact(15),
             Arrangement => {
                 LengthRule::Max(2 + MAX_MONITORS as u32 * (2 + MAX_NAME_BYTES as u32 + 19 + 16))

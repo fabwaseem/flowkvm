@@ -213,6 +213,7 @@ async fn connect(
     let generation = remote.generation.fetch_add(1, Relaxed) + 1;
     emit_state(&app, "connecting", &hp);
     pair(&app, &hp, &id, &name).await?;
+    forward_notifications(&app);
     // (WebSocket opcode, payload): 1 = JSON text, 2 = binary (microphone, camera).
     let (tx, mut rx) = mpsc::channel::<(u8, Vec<u8>)>(256);
     *remote.tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
@@ -303,6 +304,38 @@ fn send(remote: State<'_, Remote>, msg: serde_json::Value) {
     if let Some(tx) = remote.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         let _ = tx.try_send((1, msg.to_string().into_bytes()));
     }
+}
+
+/// Where the control service sends the phone's notifications (to pass on to the PC).
+const NOTIFY_PORT: u16 = 47820;
+
+/// The phone's notifications, from the control service, go to the connected PC (which shows
+/// them on the PC you're using). Started once.
+fn forward_notifications(app: &AppHandle) {
+    static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    let app = app.clone();
+    STARTED.get_or_init(move || {
+        let Ok(sock) = std::net::UdpSocket::bind(("127.0.0.1", NOTIFY_PORT)) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 8192];
+            while let Ok(n) = sock.recv(&mut buf) {
+                let Ok(v) = serde_json::from_slice::<serde_json::Value>(&buf[..n]) else {
+                    continue;
+                };
+                if v.get("t").and_then(|t| t.as_str()) != Some("notify") {
+                    continue;
+                }
+                use tauri::Manager;
+                if let Some(r) = app.try_state::<Remote>() {
+                    if let Some(tx) = r.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                        let _ = tx.try_send((1, v.to_string().into_bytes()));
+                    }
+                }
+            }
+        });
+    });
 }
 
 /// The control service's port (android/ControlService.kt).

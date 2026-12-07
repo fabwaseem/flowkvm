@@ -52,7 +52,33 @@ class ControlService : AccessibilityService() {
         thread(name = "flowkvm-control", isDaemon = true) { listen() }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    // The phone's notifications go to the app (which passes them to the PC you're using).
+    private val notifier = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName) return
+        val n = event.parcelableData as? android.app.Notification ?: return
+        val title = n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() ?: ""
+        val text = n.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() ?: ""
+        if (title.isEmpty() && text.isEmpty()) return
+        val app = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) {
+            pkg
+        }
+        val m = JSONObject().put("t", "notify").put("app", app).put("title", title).put("body", text)
+        val bytes = m.toString().toByteArray(Charsets.UTF_8)
+        notifier.execute {
+            try {
+                DatagramSocket().use {
+                    it.send(DatagramPacket(bytes, bytes.size, InetAddress.getByName("127.0.0.1"), NOTIFY_PORT))
+                }
+            } catch (e: Exception) {
+            }
+        }
+    }
     override fun onInterrupt() {}
 
     override fun onDestroy() {
@@ -294,5 +320,6 @@ class ControlService : AccessibilityService() {
 
     companion object {
         const val PORT = 47819
+        const val NOTIFY_PORT = 47820
     }
 }
