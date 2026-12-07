@@ -645,6 +645,22 @@ pub async fn run_session<R, W>(
                     }
                     w.push(&Message::PeerInfo(info));
                 }
+                Control::Notify {
+                    from,
+                    app,
+                    title,
+                    body,
+                } => {
+                    if !wlive.peer_can(flowkvm_protocol::caps::NOTIFY) {
+                        continue;
+                    }
+                    w.push(&Message::Notify {
+                        from,
+                        app,
+                        title,
+                        body,
+                    });
+                }
                 Control::Setting(name, on) => {
                     if !wlive.peer_can(flowkvm_protocol::caps::SETTINGS_SYNC) {
                         continue;
@@ -839,6 +855,23 @@ pub async fn run_session<R, W>(
                         &rctx.platform,
                         a,
                         &host_name,
+                    );
+                    forward(
+                        &rctx,
+                        InjectCmd::Seen {
+                            session: sid,
+                            seq: f.seq,
+                        },
+                    )?;
+                }
+                Message::Notify {
+                    from,
+                    app,
+                    title,
+                    body,
+                } => {
+                    crate::sync::notification_for_peer(
+                        &rctx.hub, &rctx.cfg, from, app, title, body,
                     );
                     forward(
                         &rctx,

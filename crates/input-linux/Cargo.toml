@@ -23,6 +23,6 @@ tokio = { workspace = true, features = ["rt", "time", "macros", "net"] }
 futures-util = "0.3"
 # Wayland full-screen detection: the desktop's helper calls FlowKVM on the session bus (the
 # same zbus ashpd uses).
-zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "service", "proxy"] }
 arboard = { version = "3", features = ["wayland-data-control"] }
 png = "0.18"

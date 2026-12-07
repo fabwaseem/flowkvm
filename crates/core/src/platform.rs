@@ -20,6 +20,9 @@ pub type SysEventCallback = Box<dyn Fn(SysEvent) + Send + Sync>;
 /// Receives camera frames: (width, height, JPEG).
 pub type CamSink = Box<dyn FnMut(u16, u16, Vec<u8>) + Send>;
 
+/// See [`Platform::watch_notifications`]: (app, title, body).
+pub type NotificationCallback = Box<dyn Fn(String, String, String) + Send + Sync>;
+
 pub trait Platform: Send + Sync {
     fn monitors(&self) -> Vec<MonitorInfo>;
     fn machine_info(&self) -> MachineInfo;
@@ -91,6 +94,12 @@ pub trait Platform: Send + Sync {
     }
     /// Turn the display on if it went to sleep (the pointer just arrived here).
     fn wake_display(&self) {}
+    /// Call `cb(app, title, body)` for each notification shown on this PC, from now on.
+    /// Returns whether this PC can (Linux; Windows only lets packaged apps read them, and
+    /// macOS doesn't at all).
+    fn watch_notifications(&self, _cb: NotificationCallback) -> bool {
+        false
+    }
     /// The screensaver is running or the screen turned itself off.
     fn screen_resting(&self) -> bool {
         false
@@ -428,6 +437,10 @@ mod native {
         }
         fn screen_resting(&self) -> bool {
             w::screen_resting()
+        }
+        #[cfg(target_os = "linux")]
+        fn watch_notifications(&self, cb: NotificationCallback) -> bool {
+            w::shell::watch_notifications(cb)
         }
         fn screen_off(&self) -> bool {
             w::screen_off()

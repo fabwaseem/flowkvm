@@ -82,6 +82,13 @@ pub enum EngineEvent {
     /// Settings changed without the settings page (the sharing PC set a shared option):
     /// the page reloads them.
     ConfigChanged,
+    /// A notification from another PC or a phone: shown here if the pointer is on this PC.
+    PeerNotification {
+        from: String,
+        app: String,
+        title: String,
+        body: String,
+    },
     /// A connected PC changed an option that works across PCs (handled by the engine).
     PeerSetting {
         name: String,
@@ -265,6 +272,9 @@ pub struct StatusHub {
     /// using this PC, so it isn't passed back).
     pub woken_by_peer: parking_lot::Mutex<Option<Instant>>,
     /// When another PC last turned this one's screen off ("Screens off together").
+    /// The last notification shown from another PC (its title, and when): this PC's own
+    /// notification watcher doesn't send it back.
+    pub last_peer_notification: parking_lot::Mutex<Option<(String, Instant)>>,
     pub screen_off_by_peer: parking_lot::Mutex<Option<Instant>>,
 }
 
@@ -294,6 +304,7 @@ impl StatusHub {
             virtual_cam: RwLock::new(None),
             woken_by_peer: Default::default(),
             screen_off_by_peer: Default::default(),
+            last_peer_notification: Default::default(),
         }
     }
 

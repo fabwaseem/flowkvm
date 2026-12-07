@@ -759,6 +759,19 @@ async fn session(
                             }
                             continue;
                         }
+                        // A notification on the phone (FlowKVM Remote's control service).
+                        if v.get("t").and_then(Value::as_str) == Some("notify") {
+                            if let Some(a) = app.try_state::<AppState>() {
+                                let f = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("");
+                                a.engine.phone_notification(
+                                    &phone_name,
+                                    f("app"),
+                                    f("title"),
+                                    f("body"),
+                                );
+                            }
+                            continue;
+                        }
                         if let Some(reply) = on_message(app, &v) {
                             w.lock()
                                 .await

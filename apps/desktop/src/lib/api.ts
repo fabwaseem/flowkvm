@@ -327,6 +327,7 @@ export interface Config {
     minimize_to_tray: boolean;
     log_level: string;
     auto_check_updates: boolean;
+    share_notifications: boolean;
     send_to_menu: boolean;
     language: string;
     phone_remote: boolean;

@@ -926,3 +926,51 @@ async fn screens_turn_off_together() {
     .await
     .unwrap();
 }
+
+/// A notification from the controlled PC reaches the PC that shares (which shows it when the
+/// pointer is there), with the PC it came from.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn notifications_reach_the_other_pc() {
+    let h = Harness::start(HarnessOptions::default()).await.unwrap();
+    let mut events = h.host.hub.events.subscribe();
+    wait_until("peer info exchanged", T, || {
+        h.client
+            .hub
+            .sessions
+            .read()
+            .first()
+            .is_some_and(|s| s.peer_can(flowkvm_protocol::caps::NOTIFY))
+    })
+    .await
+    .unwrap();
+    h.client.send_control(Control::Notify {
+        from: "Laptop".into(),
+        app: "Mail".into(),
+        title: "New message".into(),
+        body: "Lunch at 1?".into(),
+    });
+    let got = tokio::time::timeout(T, async {
+        loop {
+            if let Ok(crate::status::EngineEvent::PeerNotification {
+                from,
+                app,
+                title,
+                body,
+            }) = events.recv().await
+            {
+                return (from, app, title, body);
+            }
+        }
+    })
+    .await
+    .expect("the desk PC got it");
+    assert_eq!(
+        got,
+        (
+            "Laptop".to_string(),
+            "Mail".to_string(),
+            "New message".to_string(),
+            "Lunch at 1?".to_string()
+        )
+    );
+}

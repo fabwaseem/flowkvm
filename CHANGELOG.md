@@ -15,6 +15,12 @@ All notable changes are documented here. The format follows
   full-screen app is in front" and "while one of these apps is in front" now work under
   Wayland. Settings → Stay on this PC → Set up installs a small GNOME Shell extension or KWin
   script that tells FlowKVM which app is in front (on GNOME, sign out and in once).
+- **Notifications from other PCs and your phone**: a notification on a Linux PC, or on the
+  Android phone running FlowKVM Remote (with "Let the PC control this phone" on), shows on the
+  PC you're using. Windows and macOS show them; they can't send their own (Windows only lets
+  Store-packaged apps read notifications, macOS doesn't at all). Settings → Notifications from
+  other PCs (synced).
+- **More languages**: Italian, Dutch, Polish, Japanese and Simplified Chinese.
 
 ## [0.9.3] - 2026-12-05
 
