@@ -4,6 +4,12 @@
  * (SettingsCard, Expander, SubRow, SectionTitle, Toggle) translate their texts themselves.
  */
 
+import it from "./locales/it";
+import ja from "./locales/ja";
+import nl from "./locales/nl";
+import pl from "./locales/pl";
+import zh from "./locales/zh";
+
 type Dict = Record<string, string>;
 
 const de: Dict = {
@@ -223,6 +229,13 @@ const de: Dict = {
   "Sleep and shut down with the other PCs":
     "Mit den anderen PCs schlafen und herunterfahren",
   "While one of these apps is in front": "Solange eine dieser Apps vorne ist",
+  "Screens off together": "Bildschirme gemeinsam aus",
+  "When the PC you're using starts its screen saver or turns its screen off, the connected PCs turn theirs off too. A PC someone is using keeps its screen on.": "Startet der PC, den du benutzt, seinen Bildschirmschoner oder schaltet den Bildschirm aus, schalten die verbundenen PCs ihre Bildschirme auch aus. Ein PC, an dem gerade jemand arbeitet, bleibt an.",
+  "Synced": "Synchronisiert",
+  "Stays the same on every connected PC: change it on any of them and the others follow.": "Auf allen verbundenen PCs gleich: Änderst du es auf einem, folgen die anderen.",
+  "Full-screen apps under Wayland": "Vollbild-Apps unter Wayland",
+  "Set up again": "Erneut einrichten",
+  "Notifications from other PCs": "Benachrichtigungen von anderen PCs",
 };
 
 const es: Dict = {
@@ -441,6 +454,13 @@ const es: Dict = {
     "Suspender y apagar con los otros PC",
   "While one of these apps is in front":
     "Mientras una de estas apps esté delante",
+  "Screens off together": "Apagar pantallas juntas",
+  "When the PC you're using starts its screen saver or turns its screen off, the connected PCs turn theirs off too. A PC someone is using keeps its screen on.": "Cuando el PC que usas inicia el protector de pantalla o apaga la pantalla, los PC conectados también apagan la suya. Un PC que alguien está usando mantiene la pantalla encendida.",
+  "Synced": "Sincronizado",
+  "Stays the same on every connected PC: change it on any of them and the others follow.": "Igual en todos los PC conectados: cámbialo en cualquiera y los demás lo siguen.",
+  "Full-screen apps under Wayland": "Apps a pantalla completa en Wayland",
+  "Set up again": "Configurar de nuevo",
+  "Notifications from other PCs": "Notificaciones de otros PC",
 };
 
 const fr: Dict = {
@@ -660,6 +680,13 @@ const fr: Dict = {
     "Mettre en veille et éteindre avec les autres PC",
   "While one of these apps is in front":
     "Pendant qu'une de ces applications est au premier plan",
+  "Screens off together": "Éteindre les écrans ensemble",
+  "When the PC you're using starts its screen saver or turns its screen off, the connected PCs turn theirs off too. A PC someone is using keeps its screen on.": "Quand le PC que vous utilisez lance son économiseur d'écran ou éteint son écran, les PC connectés éteignent aussi le leur. Un PC en cours d'utilisation garde son écran allumé.",
+  "Synced": "Synchronisé",
+  "Stays the same on every connected PC: change it on any of them and the others follow.": "Identique sur tous les PC connectés : modifiez-le sur l'un d'eux et les autres suivent.",
+  "Full-screen apps under Wayland": "Apps en plein écran sous Wayland",
+  "Set up again": "Reconfigurer",
+  "Notifications from other PCs": "Notifications des autres PC",
 };
 
 const pt: Dict = {
@@ -876,6 +903,13 @@ const pt: Dict = {
     "Suspender e desligar com os outros PCs",
   "While one of these apps is in front":
     "Enquanto um destes apps estiver à frente",
+  "Screens off together": "Desligar telas juntas",
+  "When the PC you're using starts its screen saver or turns its screen off, the connected PCs turn theirs off too. A PC someone is using keeps its screen on.": "Quando o PC que você está usando inicia o protetor de tela ou desliga a tela, os PCs conectados também desligam a deles. Um PC em uso mantém a tela ligada.",
+  "Synced": "Sincronizado",
+  "Stays the same on every connected PC: change it on any of them and the others follow.": "Igual em todos os PCs conectados: altere em qualquer um e os outros acompanham.",
+  "Full-screen apps under Wayland": "Apps em tela cheia no Wayland",
+  "Set up again": "Configurar de novo",
+  "Notifications from other PCs": "Notificações de outros PCs",
 };
 
 export const LANGUAGES: { value: string; label: string }[] = [
@@ -884,10 +918,15 @@ export const LANGUAGES: { value: string; label: string }[] = [
   { value: "de", label: "Deutsch" },
   { value: "es", label: "Español" },
   { value: "fr", label: "Français" },
+  { value: "it", label: "Italiano" },
+  { value: "nl", label: "Nederlands" },
+  { value: "pl", label: "Polski" },
   { value: "pt", label: "Português" },
+  { value: "ja", label: "日本語" },
+  { value: "zh", label: "简体中文" },
 ];
 
-const DICTS: Record<string, Dict> = { de, es, fr, pt };
+const DICTS: Record<string, Dict> = { de, es, fr, it, nl, pl, pt, ja, zh };
 
 let current: Dict | null = null;
 
