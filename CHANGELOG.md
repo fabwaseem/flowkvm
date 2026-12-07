@@ -6,6 +6,8 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-07
+
 ### Added
 - **Screens off together** (Settings → All PCs): when the PC you're using starts its screen
   saver or turns its screen off, the connected PCs turn theirs off too; with Keep awake
