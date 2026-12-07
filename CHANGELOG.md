@@ -20,6 +20,10 @@ All notable changes are documented here. The format follows
   PC you're using. Windows and macOS show them; they can't send their own (Windows only lets
   Store-packaged apps read notifications, macOS doesn't at all). Settings → Notifications from
   other PCs (synced).
+- **Phone or tablet as a screen** (phone page → Screen): see a PC's screen on the phone and
+  use it by touch: tap to click, drag, hold for a right click, two fingers to scroll. Pick which
+  screen to show. Works with Windows and Linux X11 PCs for now. For an extra screen instead of
+  a copy, install a virtual display driver on the PC and pick its screen.
 - **More languages**: Italian, Dutch, Polish, Japanese and Simplified Chinese.
 
 ## [0.9.3] - 2026-12-05

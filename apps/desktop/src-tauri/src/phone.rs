@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -52,6 +52,7 @@ enum Out {
 const BIN_MIC: u8 = 1; // phone → PC: rate u32 LE, channels u8, 16-bit LE samples
 const BIN_CAM: u8 = 2; // phone → PC: one camera frame, JPEG
 const BIN_SOUND: u8 = 3; // PC → phone: rate u32 LE, channels u8, 16-bit LE samples
+const BIN_SCREEN: u8 = 4; // PC → phone: one picture of the monitor shown on the phone, JPEG
 
 /// A phone as the app lists it under Devices.
 #[derive(Debug, Clone, Serialize)]
@@ -581,6 +582,10 @@ async fn session(
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
     // This PC's sound, playing on the phone while it asks for it.
     let mut sound: Option<Box<dyn Send>> = None;
+    // "Use as a screen": the task sending pictures of a monitor, and how many wait to be sent
+    // (a new one is only made when the phone keeps up).
+    let mut view: Option<tauri::async_runtime::JoinHandle<()>> = None;
+    let frames_queued = std::sync::Arc::new(AtomicU32::new(0));
     // This PC's mouse and keyboard controlling the phone (Android): its place in the
     // arrangement and the task forwarding input to it.
     let mut control: Option<(u64, tauri::async_runtime::JoinHandle<()>)> = None;
@@ -606,13 +611,19 @@ async fn session(
         });
     let _ = app.emit("phones-changed", ());
     let w_out = w.clone();
+    let queued = frames_queued.clone();
     let pusher = tauri::async_runtime::spawn(async move {
         while let Some(m) = out_rx.recv().await {
+            let screen = matches!(&m, Out::Bin(b) if b.first() == Some(&BIN_SCREEN));
             let frame = match m {
                 Out::Json(v) => ws_frame(1, v.to_string().as_bytes()),
                 Out::Bin(b) => ws_frame(2, &b),
             };
-            if w_out.lock().await.write_all(&frame).await.is_err() {
+            let sent = w_out.lock().await.write_all(&frame).await.is_ok();
+            if screen {
+                queued.fetch_sub(1, Relaxed);
+            }
+            if !sent {
                 break;
             }
         }
@@ -730,6 +741,66 @@ async fn session(
                             }
                             continue;
                         }
+                        // "Use as a screen": pictures of one of this PC's monitors, on or off.
+                        if v.get("t").and_then(Value::as_str) == Some("view") {
+                            if let Some(t) = view.take() {
+                                t.abort();
+                            }
+                            let on = v.get("on").and_then(Value::as_bool).unwrap_or(false);
+                            let id = v.get("m").and_then(Value::as_str).unwrap_or("").to_string();
+                            let dim = |k: &str| {
+                                (v.get(k).and_then(Value::as_f64).unwrap_or(1280.0) as u32)
+                                    .clamp(320, 2560)
+                            };
+                            let (mw, mh) = (dim("w"), dim("h"));
+                            if let (true, Some(a)) = (on, app.try_state::<AppState>()) {
+                                let engine = a.engine.clone();
+                                let tx = out_tx.clone();
+                                let q = frames_queued.clone();
+                                q.store(0, Relaxed);
+                                tracing::info!(monitor = %id, mw, mh, "showing a screen on the phone");
+                                view = Some(tauri::async_runtime::spawn(async move {
+                                    let mut tick = tokio::time::interval(
+                                        std::time::Duration::from_millis(70),
+                                    );
+                                    tick.set_missed_tick_behavior(
+                                        tokio::time::MissedTickBehavior::Skip,
+                                    );
+                                    let mut failed = 0u32;
+                                    loop {
+                                        tick.tick().await;
+                                        if q.load(Relaxed) >= 2 {
+                                            continue; // the phone hasn't caught up
+                                        }
+                                        let (e, id) = (engine.clone(), id.clone());
+                                        let pic = tauri::async_runtime::spawn_blocking(move || {
+                                            e.screen_frame(&id, mw, mh, 70)
+                                        })
+                                        .await
+                                        .ok()
+                                        .flatten();
+                                        let Some(jpeg) = pic else {
+                                            failed += 1;
+                                            if failed == 15 {
+                                                let _ = tx.send(Out::Json(json!({
+                                                    "view_error": "This PC's screen can't be read right now."
+                                                })));
+                                            }
+                                            continue;
+                                        };
+                                        failed = 0;
+                                        let mut b = Vec::with_capacity(jpeg.len() + 1);
+                                        b.push(BIN_SCREEN);
+                                        b.extend_from_slice(&jpeg);
+                                        q.fetch_add(1, Relaxed);
+                                        if tx.send(Out::Bin(b)).is_err() {
+                                            break;
+                                        }
+                                    }
+                                }));
+                            }
+                            continue;
+                        }
                         // This PC's sound to the phone, on or off.
                         if v.get("t").and_then(Value::as_str) == Some("sound") {
                             let on = v.get("on").and_then(Value::as_bool).unwrap_or(false);
@@ -793,6 +864,9 @@ async fn session(
     .await;
     status.abort();
     pusher.abort();
+    if let Some(t) = view.take() {
+        t.abort();
+    }
     if let (Some((g, task)), Some(mid)) = (control.take(), phone_mid) {
         task.abort();
         if let Some(a) = app.try_state::<AppState>() {
@@ -1025,6 +1099,60 @@ fn on_message(app: &AppHandle, v: &Value) -> Option<Value> {
         "cs" => {
             if let Some(text) = v.get("c").and_then(Value::as_str) {
                 s.engine.set_clipboard_text(text.to_string());
+            }
+        }
+        // "Use as a screen": this PC's monitors to choose from.
+        "vl" => {
+            let screens: Vec<Value> = s
+                .engine
+                .monitors()
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    json!({ "id": m.id, "n": i + 1, "w": m.width, "h": m.height, "primary": m.primary })
+                })
+                .collect();
+            return Some(json!({ "screens": screens }));
+        }
+        // A touch on the screen shown on the phone: k = d (down), m (move), u (up), r (right
+        // click), w (scroll, dy); x and y from 0 to 1 across the picture.
+        "vt" => {
+            let id = v.get("m").and_then(Value::as_str).unwrap_or("");
+            let mon = s.engine.monitors().into_iter().find(|m| m.id == id)?;
+            let (x, y) = flowkvm_core::screenview::touch_point(&mon, num("x"), num("y"));
+            ev.push(InputEvent::Move(MouseMove {
+                mode: MoveMode::Absolute,
+                x,
+                y,
+            }));
+            match v.get("k").and_then(Value::as_str).unwrap_or("") {
+                "d" => ev.push(InputEvent::Button(MouseButtonEvent {
+                    button: MouseButton::Left,
+                    down: true,
+                })),
+                "u" => ev.push(InputEvent::Button(MouseButtonEvent {
+                    button: MouseButton::Left,
+                    down: false,
+                })),
+                "r" => {
+                    for down in [true, false] {
+                        ev.push(InputEvent::Button(MouseButtonEvent {
+                            button: MouseButton::Right,
+                            down,
+                        }));
+                    }
+                }
+                "w" => {
+                    let delta = num("dy").round() as i32;
+                    if delta != 0 {
+                        ev.push(InputEvent::Wheel(MouseWheel {
+                            axis: WheelAxis::Vertical,
+                            delta,
+                            continuous: true,
+                        }));
+                    }
+                }
+                _ => {}
             }
         }
         // This PC's clipboard text to the phone.
