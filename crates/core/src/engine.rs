@@ -354,6 +354,7 @@ impl Engine {
         engine.inner.spawn_profiles_and_power();
         engine.inner.spawn_keep_awake();
         engine.inner.spawn_screens_off();
+        engine.inner.watch_notifications();
         engine.inner.spawn_transfer_pacing();
         tracing::info!(
             version = crate::session::APP_VERSION,
@@ -1173,6 +1174,28 @@ Uptime: {} s
     /// Put text on this PC's clipboard (it is shared with the other PCs as usual).
     pub fn set_clipboard_text(&self, text: String) {
         self.inner.platform.clipboard_write(text);
+    }
+
+    /// A notification from a phone connected to this PC: shown here if the pointer is here,
+    /// and sent to the other PCs (one of them may have it).
+    pub fn phone_notification(&self, from: &str, app: &str, title: &str, body: &str) {
+        let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+        let (from, app, title, body) = (
+            cut(from, 60),
+            cut(app, 60),
+            cut(title, 250),
+            cut(body, 1000),
+        );
+        if !self.inner.cfg.read().app.share_notifications {
+            return;
+        }
+        self.inner.hub.emit(EngineEvent::PeerNotification {
+            from: from.clone(),
+            app: app.clone(),
+            title: title.clone(),
+            body: body.clone(),
+        });
+        self.inner.share_notification(from, app, title, body);
     }
 
     /// Sleep, restart or shut down every connected PC, then this one.
@@ -2370,6 +2393,54 @@ impl Inner {
             }
         });
         self.discovery_tasks.lock().push(task);
+    }
+
+    /// Notifications shown on this PC go to the PC that has the pointer (where the OS lets
+    /// FlowKVM read them).
+    fn watch_notifications(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let ok = self
+            .platform
+            .watch_notifications(Box::new(move |app, title, body| {
+                if let Some(i) = weak.upgrade() {
+                    let from = i.name();
+                    i.share_notification(from, app, title, body);
+                }
+            }));
+        tracing::info!(ok, "notifications from this PC");
+    }
+
+    /// A notification shown here or on a phone connected to this PC: send it to the other PCs
+    /// while the pointer is on one of them (each shows it if the pointer is there).
+    pub fn share_notification(
+        self: &Arc<Self>,
+        from: String,
+        app: String,
+        title: String,
+        body: String,
+    ) {
+        if !self.cfg.read().app.share_notifications || self.hub.session_count() == 0 {
+            return;
+        }
+        // FlowKVM's own (including the ones it shows for other PCs) aren't passed on.
+        if app.to_lowercase().contains("flowkvm") {
+            return;
+        }
+        if self
+            .hub
+            .last_peer_notification
+            .lock()
+            .as_ref()
+            .is_some_and(|(t, at)| *t == title && at.elapsed() < Duration::from_secs(5))
+        {
+            return;
+        }
+        self.send_to_peers(crate::sync::Control::Notify {
+            from,
+            app,
+            title,
+            body,
+        });
     }
 
     /// "Screens off together": when this PC, in use until now, starts its screensaver or turns

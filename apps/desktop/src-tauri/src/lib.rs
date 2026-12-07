@@ -1122,6 +1122,42 @@ pub fn run() {
                         spotlight::show(&handle);
                         continue;
                     }
+                    if let EngineEvent::PeerNotification {
+                        from,
+                        app,
+                        title,
+                        body,
+                    } = &ev
+                    {
+                        // Shown on the PC you're using: the one with the pointer.
+                        let here = handle
+                            .try_state::<AppState>()
+                            .is_some_and(|s| s.engine.pointer_here());
+                        if here {
+                            use tauri_plugin_notification::NotificationExt;
+                            let source = if app.is_empty() {
+                                from.clone()
+                            } else {
+                                format!("{app} on {from}")
+                            };
+                            let title = if title.is_empty() { app } else { title };
+                            let body = if body.is_empty() {
+                                source
+                            } else {
+                                format!(
+                                    "{body}
+{source}"
+                                )
+                            };
+                            let _ = handle
+                                .notification()
+                                .builder()
+                                .title(title)
+                                .body(body)
+                                .show();
+                        }
+                        continue;
+                    }
                     if let EngineEvent::DragAtEdge {
                         machine_id,
                         name,

@@ -298,6 +298,8 @@ pub mod caps {
     pub const POWER: u32 = 32768;
     /// Understands [`crate::PowerAction::ScreenOff`].
     pub const SCREEN_OFF: u32 = 65536;
+    /// Understands [`crate::Message::Notify`].
+    pub const NOTIFY: u32 = 131072;
 }
 
 /// A game controller in XInput terms (what Xbox controllers report on every OS).
@@ -513,6 +515,14 @@ pub enum Message {
     FindPointer,
     /// Sleep, restart or shut down along with the sender.
     Power(PowerAction),
+    /// A notification shown on the sender (see [`crate::MessageType::Notify`]).
+    Notify {
+        /// The PC (or phone) it was shown on.
+        from: String,
+        app: String,
+        title: String,
+        body: String,
+    },
     Gamepad(GamepadState),
     /// The host's screens, and where each of the client's screens is in the host's arrangement
     /// (x, y, width, height in the host's units, in the client's screen order).
@@ -615,6 +625,7 @@ impl Message {
             Message::PointerHere(_) => T::PointerHere,
             Message::FindPointer => T::FindPointer,
             Message::Power(_) => T::Power,
+            Message::Notify { .. } => T::Notify,
             Message::Gamepad(_) => T::Gamepad,
             Message::Arrangement { .. } => T::Arrangement,
             Message::Disconnect(_) => T::Disconnect,
@@ -677,6 +688,7 @@ impl Message {
             | Message::PointerHere(_)
             | Message::FindPointer
             | Message::Power(_)
+            | Message::Notify { .. }
             | Message::Gamepad(_)
             | Message::Arrangement { .. }
             | Message::Audio { .. }
@@ -796,6 +808,17 @@ impl Message {
             Message::SettingSync { name, on } => {
                 w.str16(name, 64);
                 w.u8(*on as u8);
+            }
+            Message::Notify {
+                from,
+                app,
+                title,
+                body,
+            } => {
+                w.str16(from, crate::MAX_NAME_BYTES);
+                w.str16(app, crate::NOTIFY_APP_MAX as usize);
+                w.str16(title, crate::NOTIFY_TITLE_MAX as usize);
+                w.str16(body, crate::NOTIFY_BODY_MAX as usize);
             }
             Message::PointerHere(here) => w.u8(*here as u8),
             Message::Power(a) => w.u8(*a as u8),
@@ -1110,6 +1133,12 @@ impl Message {
                 on: r.u8()? != 0,
             },
             MessageType::PointerHere => Message::PointerHere(r.u8()? != 0),
+            MessageType::Notify => Message::Notify {
+                from: r.str16(crate::MAX_NAME_BYTES)?,
+                app: r.str16(crate::NOTIFY_APP_MAX as usize)?,
+                title: r.str16(crate::NOTIFY_TITLE_MAX as usize)?,
+                body: r.str16(crate::NOTIFY_BODY_MAX as usize)?,
+            },
             MessageType::FindPointer => Message::FindPointer,
             MessageType::Power => Message::Power(match r.u8()? {
                 1 => PowerAction::Sleep,

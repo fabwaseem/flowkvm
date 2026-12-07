@@ -5,6 +5,9 @@
 //! active window changes or goes in or out of full screen: a GNOME Shell extension or a KWin
 //! script (`shell/`), installed from Settings. The helper sends whether the window is full screen
 //! and its process ID; the app's name comes from the process, as under X11.
+//!
+//! Also: notifications shown on this PC, read by watching the session bus (as `dbus-monitor`
+//! does) for calls to `org.freedesktop.Notifications.Notify`.
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -222,4 +225,61 @@ pub fn install_helper() -> Result<String, String> {
         }
         _ => Err("Full-screen detection under Wayland works with GNOME and KDE Plasma.".into()),
     }
+}
+
+/// Call `cb(app, title, body)` for every notification shown on this PC from now on.
+pub fn watch_notifications(cb: Box<dyn Fn(String, String, String) + Send + Sync>) -> bool {
+    std::thread::Builder::new()
+        .name("flowkvm-notifications".into())
+        .spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            rt.block_on(async move {
+                if let Err(e) = monitor_notifications(&cb).await {
+                    eprintln!("flowkvm: watching notifications: {e}");
+                }
+            });
+        })
+        .is_ok()
+}
+
+async fn monitor_notifications(
+    cb: &(dyn Fn(String, String, String) + Send + Sync),
+) -> zbus::Result<()> {
+    use futures_util::StreamExt;
+    let conn = zbus::connection::Builder::session().build().await?;
+    let rule = zbus::MatchRule::try_from(
+        "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
+    )?;
+    zbus::fdo::MonitoringProxy::new(&conn)
+        .await?
+        .become_monitor(&[rule], 0)
+        .await?;
+    type NotifyArgs = (
+        String,
+        u32,
+        String,
+        String,
+        String,
+        Vec<String>,
+        std::collections::HashMap<String, zbus::OwnedVariant>,
+        i32,
+    );
+    let mut stream = zbus::MessageStream::from(&conn);
+    while let Some(msg) = stream.next().await {
+        let Ok(msg) = msg else { continue };
+        if msg.header().member().is_none_or(|m| m.as_str() != "Notify") {
+            continue;
+        }
+        if let Ok((app, _, _, title, body, ..)) = msg.body().deserialize::<NotifyArgs>() {
+            if !title.is_empty() || !body.is_empty() {
+                cb(app, title, body);
+            }
+        }
+    }
+    Ok(())
 }

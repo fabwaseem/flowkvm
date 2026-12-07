@@ -34,6 +34,14 @@ pub enum Control {
     FindPointer,
     /// Sleep, restart or shut down along with this PC.
     Power(flowkvm_protocol::PowerAction),
+    /// A notification shown on this PC (or a phone connected to it), for the PC with the
+    /// pointer to show.
+    Notify {
+        from: String,
+        app: String,
+        title: String,
+        body: String,
+    },
     /// Two-way control: the host's screens and where the client's are (host → client).
     Arrangement {
         host: Vec<MonitorInfo>,
@@ -82,6 +90,27 @@ pub fn action_words(a: flowkvm_protocol::PowerAction) -> &'static str {
         flowkvm_protocol::PowerAction::ShutDown => "shut down",
         flowkvm_protocol::PowerAction::ScreenOff => "turn its screen off",
     }
+}
+
+/// A notification from another PC: shown here (by the app) if the pointer is on this PC.
+pub fn notification_for_peer(
+    hub: &crate::status::StatusHub,
+    cfg: &parking_lot::RwLock<crate::config::Config>,
+    from: String,
+    app: String,
+    title: String,
+    body: String,
+) {
+    if !cfg.read().app.share_notifications {
+        return;
+    }
+    *hub.last_peer_notification.lock() = Some((title.clone(), std::time::Instant::now()));
+    hub.emit(crate::status::EngineEvent::PeerNotification {
+        from,
+        app,
+        title,
+        body,
+    });
 }
 
 /// Someone using this PC within this long keeps its screen on whatever the others do.

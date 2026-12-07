@@ -826,6 +826,22 @@ async fn run_session<R, W>(
                             w.flush().await?;
                         }
                     }
+                    Control::Notify {
+                        from,
+                        app,
+                        title,
+                        body,
+                    } => {
+                        if wlive.peer_can(flowkvm_protocol::caps::NOTIFY) {
+                            w.push(&Message::Notify {
+                                from,
+                                app,
+                                title,
+                                body,
+                            });
+                            w.flush().await?;
+                        }
+                    }
                     Control::FindPointer => {
                         if wlive.peer_can(flowkvm_protocol::caps::FIND_POINTER) {
                             w.push(&Message::FindPointer);
@@ -943,6 +959,25 @@ async fn run_session<R, W>(
                 }),
                 Message::LockScreen => {
                     crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform)
+                }
+                Message::Notify {
+                    from,
+                    app,
+                    title,
+                    body,
+                } => {
+                    // The pointer may be on another connected PC: pass it on too.
+                    for (id, (_, tx)) in rctx.controls.lock().iter() {
+                        if *id != client_id {
+                            let _ = tx.try_send(Control::Notify {
+                                from: from.clone(),
+                                app: app.clone(),
+                                title: title.clone(),
+                                body: body.clone(),
+                            });
+                        }
+                    }
+                    crate::sync::notification_for_peer(&rctx.hub, &rctx.cfg, from, app, title, body)
                 }
                 Message::Power(a) => {
                     // A connected PC asked for all PCs: the other connected PCs too.
@@ -1139,7 +1174,8 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
             | flowkvm_protocol::caps::POINTER_HERE
             | flowkvm_protocol::caps::FIND_POINTER
             | flowkvm_protocol::caps::POWER
-            | flowkvm_protocol::caps::SCREEN_OFF,
+            | flowkvm_protocol::caps::SCREEN_OFF
+            | flowkvm_protocol::caps::NOTIFY,
         detail,
     }
 }

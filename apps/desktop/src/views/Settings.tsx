@@ -14,6 +14,7 @@ import {
   KeyboardIcon,
   LanguageSquareIcon,
   LockIcon,
+  Notification01Icon,
   Mouse01Icon,
   PinIcon,
   RefreshIcon,
@@ -307,6 +308,19 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
         </SettingsCard>
         <SettingsCard icon={LockIcon} both title="Lock together" description={`Locking one PC locks the connected PCs too.${bothNote}`} keywords="lock screen security">
           <Toggle disabled={controlled} checked={cfg.input.lock_together} onChange={(v) => update((c) => (c.input.lock_together = v))} label="Lock together" />
+        </SettingsCard>
+        <SettingsCard
+          icon={Notification01Icon}
+          synced
+          title="Notifications from other PCs"
+          description={
+            os === "linux"
+              ? "Notifications on this PC also show on the PC you're using, and theirs show here."
+              : "Notifications from Linux PCs show on the PC you're using. Windows and macOS don't let apps read other apps' notifications, so this PC's own aren't sent."
+          }
+          keywords="notification notifications alert message toast banner"
+        >
+          <Toggle checked={cfg.app.share_notifications} onChange={(v) => update((c) => (c.app.share_notifications = v))} label="Notifications from other PCs" />
         </SettingsCard>
       </Section>
 
