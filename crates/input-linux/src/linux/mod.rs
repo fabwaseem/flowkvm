@@ -5,6 +5,7 @@ mod device;
 mod display;
 mod gamepad;
 mod inject;
+pub mod shell;
 mod system;
 pub(crate) mod uinput;
 mod wayland;

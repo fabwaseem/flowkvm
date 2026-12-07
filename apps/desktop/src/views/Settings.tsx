@@ -180,10 +180,11 @@ export function Settings({ status, refresh, push }: { status: StatusSnapshot; re
           <SubRow title="Shortcut" description="Turns it on and off from anywhere. Leave empty for none.">
             <CommitText value={cfg.input.stay_hotkey} className="w-[200px] font-mono" placeholder="None" onCommit={(v) => update((c) => (c.input.stay_hotkey = v))} />
           </SubRow>
-          <SubRow title="While a full-screen app is in front" description={os === "linux" ? "Games, videos and presentations keep the pointer on this PC (X11)" : "Games, videos and presentations keep the pointer on this PC"}>
+          <SubRow title="While a full-screen app is in front" description="Games, videos and presentations keep the pointer on this PC">
             <Toggle checked={cfg.input.stay_in_fullscreen} onChange={(v) => update((c) => (c.input.stay_in_fullscreen = v))} label="Stay during full-screen apps" />
           </SubRow>
-          <SubRow title="While one of these apps is in front" description={os === "linux" ? "App names, separated by commas (X11 only)" : "App names, separated by commas, for example photoshop, blender"}>
+          {os === "linux" && <WaylandFullscreenRow push={push} />}
+          <SubRow title="While one of these apps is in front" description="App names, separated by commas, for example photoshop, blender">
             <CommitText
               value={cfg.input.stay_apps.join(", ")}
               className="w-[260px]"
@@ -815,6 +816,43 @@ function UpdateGlyph() {
 
 /** Windows: a SYSTEM helper so the other PC's mouse and keyboard work on UAC prompts and the
  * sign-in screen here (they are on a separate desktop that ordinary programs can't reach). */
+/** Wayland: full-screen windows and the app in front are reported by a small GNOME extension or
+ * KWin script, installed here. Hidden where it isn't needed (X11, other desktops). */
+function WaylandFullscreenRow({ push }: { push: Push }) {
+  const [state, setState] = useState<[boolean, boolean, boolean] | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.fullscreenHelperState().then(setState).catch(() => {});
+  }, []);
+  if (!state?.[0]) return null;
+  const [, installed, heard] = state;
+  const setup = () => {
+    setBusy(true);
+    api
+      .setupFullscreenHelper()
+      .then((m) => {
+        push("success", m);
+        return api.fullscreenHelperState().then(setState);
+      })
+      .catch((e) => push("error", errorText(e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <SubRow
+      title="Full-screen apps under Wayland"
+      description={
+        heard
+          ? "Working: your desktop tells FlowKVM which app is in front and when it is full screen."
+          : installed
+            ? "Installed. On GNOME, sign out and back in once to start it."
+            : "Wayland hides other apps' windows. A small helper for your desktop (GNOME extension or KWin script) tells FlowKVM which app is in front and when it is full screen."
+      }
+    >
+      {busy ? <ProgressRing /> : !heard && <Button onClick={setup}>{installed ? "Set up again" : "Set up"}</Button>}
+    </SubRow>
+  );
+}
+
 function SecureDesktopCard({ push }: { push: Push }) {
   const [state, setState] = useState<[boolean, boolean] | null>(null);
   const [busy, setBusy] = useState(false);

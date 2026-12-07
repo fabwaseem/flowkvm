@@ -11,6 +11,10 @@ All notable changes are documented here. The format follows
   saver or turns its screen off, the connected PCs turn theirs off too; with Keep awake
   together that makes one screen timer for all your PCs. A PC someone is using keeps its
   screen on.
+- **Full-screen detection on Linux Wayland** (GNOME and KDE Plasma): "Stay on this PC while a
+  full-screen app is in front" and "while one of these apps is in front" now work under
+  Wayland. Settings → Stay on this PC → Set up installs a small GNOME Shell extension or KWin
+  script that tells FlowKVM which app is in front (on GNOME, sign out and in once).
 
 ## [0.9.3] - 2026-12-05
 
