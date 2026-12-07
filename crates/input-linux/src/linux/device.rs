@@ -152,9 +152,12 @@ pub fn lock_screen() -> bool {
     run("loginctl", &["lock-session"]) || run("xdg-screensaver", &["lock"])
 }
 
-/// A full-screen window is in front (X11: the active window has _NET_WM_STATE_FULLSCREEN).
-/// Not detected under Wayland.
+/// A full-screen window is in front (X11: the active window has _NET_WM_STATE_FULLSCREEN;
+/// Wayland: as the desktop's helper reports it, see [`super::shell`]).
 pub fn foreground_is_fullscreen() -> bool {
+    if super::session() == super::Session::Wayland {
+        return super::shell::fullscreen();
+    }
     if super::session() != super::Session::X11 {
         return false;
     }
@@ -179,6 +182,9 @@ pub fn power_action(action: u8) -> bool {
 pub fn foreground_app() -> Option<String> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+    if super::session() == super::Session::Wayland {
+        return super::shell::app();
+    }
     if super::session() != super::Session::X11 {
         return None;
     }
