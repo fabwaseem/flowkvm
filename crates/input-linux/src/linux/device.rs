@@ -297,6 +297,36 @@ pub fn screen_off() -> bool {
     screensaver_call("SetActive", &["true"]).is_some()
 }
 
+/// The pixels of the desktop rectangle `(x, y, w, h)` as BGRA rows from the top (X11; under
+/// Wayland apps can't read the screen without asking each time).
+pub fn capture_rect(x: i32, y: i32, w: u32, h: u32) -> Option<Vec<u8>> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConnectionExt, ImageFormat};
+    if super::session() != super::Session::X11 || w == 0 || h == 0 || w > 16_384 || h > 16_384 {
+        return None;
+    }
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let s = conn.setup().roots.get(screen)?;
+    if s.root_depth != 24 && s.root_depth != 32 {
+        return None;
+    }
+    let img = conn
+        .get_image(
+            ImageFormat::Z_PIXMAP,
+            s.root,
+            i16::try_from(x).ok()?,
+            i16::try_from(y).ok()?,
+            u16::try_from(w).ok()?,
+            u16::try_from(h).ok()?,
+            !0,
+        )
+        .ok()?
+        .reply()
+        .ok()?;
+    // 24-bit depth is stored as 32 bits per pixel, blue first (little-endian servers).
+    (img.data.len() == w as usize * h as usize * 4).then_some(img.data)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

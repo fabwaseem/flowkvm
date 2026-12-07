@@ -21,6 +21,7 @@ pub mod nearby;
 pub mod permissions;
 pub mod platform;
 pub mod router;
+pub mod screenview;
 pub mod session;
 pub mod status;
 pub mod store;

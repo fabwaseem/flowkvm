@@ -100,6 +100,11 @@ pub trait Platform: Send + Sync {
     fn watch_notifications(&self, _cb: NotificationCallback) -> bool {
         false
     }
+    /// The pixels of a rectangle of this PC's desktop (in the units of [`Platform::monitors`]),
+    /// as BGRA rows from the top. `None` where it can't be read.
+    fn capture_rect(&self, _x: i32, _y: i32, _w: u32, _h: u32) -> Option<Vec<u8>> {
+        None
+    }
     /// The screensaver is running or the screen turned itself off.
     fn screen_resting(&self) -> bool {
         false
@@ -437,6 +442,10 @@ mod native {
         }
         fn screen_resting(&self) -> bool {
             w::screen_resting()
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        fn capture_rect(&self, x: i32, y: i32, wd: u32, h: u32) -> Option<Vec<u8>> {
+            w::capture_rect(x, y, wd, h)
         }
         #[cfg(target_os = "linux")]
         fn watch_notifications(&self, cb: NotificationCallback) -> bool {

@@ -1176,6 +1176,17 @@ Uptime: {} s
         self.inner.platform.clipboard_write(text);
     }
 
+    /// This PC's monitors (desktop units: Windows pixels, macOS points).
+    pub fn monitors(&self) -> Vec<flowkvm_protocol::MonitorInfo> {
+        self.inner.platform.monitors()
+    }
+
+    /// "Use a phone as a screen": a JPEG of monitor `id`, at most `max_w` × `max_h`.
+    pub fn screen_frame(&self, id: &str, max_w: u32, max_h: u32, quality: u8) -> Option<Vec<u8>> {
+        let mon = self.monitors().into_iter().find(|m| m.id == id)?;
+        crate::screenview::frame(&*self.inner.platform, &mon, max_w, max_h, quality)
+    }
+
     /// A notification from a phone connected to this PC: shown here if the pointer is here,
     /// and sent to the other PCs (one of them may have it).
     pub fn phone_notification(&self, from: &str, app: &str, title: &str, body: &str) {
