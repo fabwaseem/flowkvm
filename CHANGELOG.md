@@ -6,6 +6,28 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-07
+
+### Added
+- **Screens off together** (Settings → All PCs): when the PC you're using starts its screen
+  saver or turns its screen off, the connected PCs turn theirs off too; with Keep awake
+  together that makes one screen timer for all your PCs. A PC someone is using keeps its
+  screen on.
+- **Full-screen detection on Linux Wayland** (GNOME and KDE Plasma): "Stay on this PC while a
+  full-screen app is in front" and "while one of these apps is in front" now work under
+  Wayland. Settings → Stay on this PC → Set up installs a small GNOME Shell extension or KWin
+  script that tells FlowKVM which app is in front (on GNOME, sign out and in once).
+- **Notifications from other PCs and your phone**: a notification on a Linux PC, or on the
+  Android phone running FlowKVM Remote (with "Let the PC control this phone" on), shows on the
+  PC you're using. Windows and macOS show them; they can't send their own (Windows only lets
+  Store-packaged apps read notifications, macOS doesn't at all). Settings → Notifications from
+  other PCs (synced).
+- **Phone or tablet as a screen** (phone page → Screen): see a PC's screen on the phone and
+  use it by touch: tap to click, drag, hold for a right click, two fingers to scroll. Pick which
+  screen to show. Works with Windows and Linux X11 PCs for now. For an extra screen instead of
+  a copy, install a virtual display driver on the PC and pick its screen.
+- **More languages**: Italian, Dutch, Polish, Japanese and Simplified Chinese.
+
 ## [0.9.3] - 2026-12-05
 
 ### Added

@@ -101,6 +101,26 @@ pub fn wake_display() {
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayIsAsleep(display: u32) -> u32;
+}
+
+/// The screen is asleep or the screen saver is running.
+pub fn screen_resting() -> bool {
+    // SAFETY: plain queries.
+    if unsafe { CGDisplayIsAsleep(CGMainDisplayID()) } != 0 {
+        return true;
+    }
+    std::process::Command::new("pgrep")
+        .args(["-x", "ScreenSaverEngine"])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Turn the screen off now.
+pub fn screen_off() -> bool {
+    command("pmset", &["displaysleepnow"]).is_some()
 }
 
 /// Milliseconds since the last keyboard or mouse input.

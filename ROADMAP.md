@@ -22,25 +22,24 @@ Have an idea or need one of these sooner? Open an issue or a discussion on GitHu
 | 0.7 (also) | **Two-way control** (both PCs' keyboards and mice drive both, no swap); **drag files across the screen edge** (drop zone); **Linux Wayland** can control other PCs (InputCapture portal + libei); **phone remote** (touchpad and keyboard in a phone's browser); connect across networks by name (Tailscale, WireGuard, port forwarding); **game controllers** and **sound** follow the pointer; arrangements per network; keep awake together; commands on events (plugins) and a **local API**; managed settings (`policy.toml`) and an **MSI** installer; German and Spanish; formatted text from Mac and Linux; full-screen detection on Linux X11 |
 | 0.9 | **One phone remote** for the browser and the app (every touchpad gesture, keys, media, layouts, themes), the phone's pointer crosses PCs at the edge; **dim the other screens**, **find my pointer** (Ctrl or shake), **stay on a PC for chosen apps**, **hot corners**, **sleep / restart / shut down all PCs**, a label showing **where the pointer will go**; live phone typing |
 | 0.9.2 | Phone remote: **presentation mode** and laser pointer, **air mouse**, **number pad** and your own buttons, **clipboard both ways**, **photos and files** to the PC, **wake a PC** from the app; **UAC prompts and the sign-in screen** on Windows (optional SYSTEM helper); **clipboard history across PCs**; **type on all PCs at once**; **key mappings per PC**; full-screen detection on **macOS**; **pre-paired fleets** (`fleet_code`); **French and Portuguese** |
+| 0.9.3 | **Synced settings** (changed on one PC, changed on all); **another PC's microphone and camera**; the **phone as a connected device**; **Mac sound without a loopback device** (Core Audio taps, macOS 14.2+); find my pointer as a spotlight |
+| 0.9.4 | **Screens off together** (one screen timer for all PCs); **full-screen detection on Linux Wayland** (GNOME extension, KDE script, set up from Settings); **notifications from other PCs and the phone**; **a phone or tablet as a screen**; Italian, Dutch, Polish, Japanese and Simplified Chinese |
 
 ## Next
 
-| Feature | What it does | Effort |
-|---|---|---|
-| **Code signing** | Removes "Windows protected your PC" and unlocks an EXE listing in the Microsoft Store; needs a paid certificate in Anjum Labs' name (SignPath's free programme was ruled out because it would show SignPath Foundation as the publisher); signing step in the release workflow | S (+ certificate cost) |
-| **Microsoft Store** | EXE listing after code signing; Store updates from CI via the submission API | S |
-| **Phone apps in the stores** | The app's source is in `apps/mobile` since 0.8; store listings need developer accounts, signing and store review | M (+ accounts) |
-| **More languages** | German, Spanish, French and Portuguese since 0.9.2; more languages, the installer, and longer help texts | S per language |
-| **Full-screen detection on Wayland** | Windows, macOS and Linux X11 have it; Wayland has no way for an app to see other apps' windows (would need one per desktop: GNOME extension, KDE script) | M |
-| **Mac sound without a loopback device** | Capture what a Mac plays with Core Audio taps (macOS 14.2+) instead of BlackHole | M |
-
-## Bigger features
+These need something only the maintainer can get: a paid certificate, store accounts or a
+kernel-signed driver. The code side is ready or small.
 
 | Feature | What it does | What it needs | Effort |
 |---|---|---|---|
-| **Notifications from other PCs** | A notification on the laptop shows on the screen you are using | Windows only lets packaged (Store/MSIX) apps read notifications; macOS has no API for other apps' notifications | M (+ MSIX packaging) |
-| **A phone or tablet as a screen** | Use a phone or tablet as a small extra screen for a PC | A virtual display driver on Windows (signed by Microsoft) and screen capture + video streaming | L |
+| **Code signing** | Removes "Windows protected your PC" and unlocks an EXE listing in the Microsoft Store | A paid certificate in Anjum Labs' name (SignPath's free programme was ruled out because it would show SignPath Foundation as the publisher); then a signing step in the release workflow | S (+ certificate cost) |
+| **Microsoft Store** | EXE listing; Store updates from CI via the submission API | Code signing and a Partner Center account | S |
+| **Notifications sent from Windows** | Windows PCs send their notifications too (they already show other PCs' and the phone's) | Windows only lets packaged (MSIX) apps read notifications: an MSIX build, which needs code signing. macOS has no API for other apps' notifications | M |
+| **Phone apps in the stores** | FlowKVM Remote on Google Play and the App Store (source in `apps/mobile` since 0.8) | Developer accounts, signing keys and store review | M (+ accounts) |
+| **Phone as a screen on a Mac** | The Screen view on the phone page for Mac PCs (Windows and Linux X11 have it) | Screen capture through ScreenCaptureKit and the Screen Recording permission | S |
+| **A phone or tablet as an extra screen** | A real extra screen rather than a copy of one | A virtual display driver signed by Microsoft; works today with a third-party driver (pick its screen in the Screen view) | L |
 | **Share a USB device** | Use a webcam, printer or other USB device of one PC from another | A USB-over-network driver (like usbip-win), kernel-signed | L |
+| **More languages** | Nine besides English now; more on request, the installer, and longer help texts | Translators to check the wording | S per language |
 
 ## Cross-platform (macOS and Linux)
 
@@ -58,8 +57,9 @@ per-OS designs, risks and costs.
 
 ## Later / ideas
 
-- **Shared screensaver**: one screensaver timer across all PCs (0.7 keeps connected PCs awake
-  while one is in use).
+- **Phone screen view in video**: H.264 instead of JPEG frames for smoother motion on large
+  screens.
+- **Full-screen detection on more Wayland desktops** (Sway, Hyprland).
 
 ## Principles
 

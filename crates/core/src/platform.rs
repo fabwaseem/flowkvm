@@ -20,6 +20,9 @@ pub type SysEventCallback = Box<dyn Fn(SysEvent) + Send + Sync>;
 /// Receives camera frames: (width, height, JPEG).
 pub type CamSink = Box<dyn FnMut(u16, u16, Vec<u8>) + Send>;
 
+/// See [`Platform::watch_notifications`]: (app, title, body).
+pub type NotificationCallback = Box<dyn Fn(String, String, String) + Send + Sync>;
+
 pub trait Platform: Send + Sync {
     fn monitors(&self) -> Vec<MonitorInfo>;
     fn machine_info(&self) -> MachineInfo;
@@ -91,6 +94,25 @@ pub trait Platform: Send + Sync {
     }
     /// Turn the display on if it went to sleep (the pointer just arrived here).
     fn wake_display(&self) {}
+    /// Call `cb(app, title, body)` for each notification shown on this PC, from now on.
+    /// Returns whether this PC can (Linux; Windows only lets packaged apps read them, and
+    /// macOS doesn't at all).
+    fn watch_notifications(&self, _cb: NotificationCallback) -> bool {
+        false
+    }
+    /// The pixels of a rectangle of this PC's desktop (in the units of [`Platform::monitors`]),
+    /// as BGRA rows from the top. `None` where it can't be read.
+    fn capture_rect(&self, _x: i32, _y: i32, _w: u32, _h: u32) -> Option<Vec<u8>> {
+        None
+    }
+    /// The screensaver is running or the screen turned itself off.
+    fn screen_resting(&self) -> bool {
+        false
+    }
+    /// Turn the screen off now (another PC did). Returns whether it worked.
+    fn screen_off(&self) -> bool {
+        false
+    }
     /// How this PC captures and injects input (shown in Diagnostics).
     fn backend(&self) -> String {
         "test".into()
@@ -417,6 +439,20 @@ mod native {
         }
         fn wake_display(&self) {
             w::wake_display();
+        }
+        fn screen_resting(&self) -> bool {
+            w::screen_resting()
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        fn capture_rect(&self, x: i32, y: i32, wd: u32, h: u32) -> Option<Vec<u8>> {
+            w::capture_rect(x, y, wd, h)
+        }
+        #[cfg(target_os = "linux")]
+        fn watch_notifications(&self, cb: NotificationCallback) -> bool {
+            w::shell::watch_notifications(cb)
+        }
+        fn screen_off(&self) -> bool {
+            w::screen_off()
         }
         fn backend(&self) -> String {
             w::backend_name()

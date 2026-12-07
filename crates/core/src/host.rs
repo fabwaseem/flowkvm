@@ -803,7 +803,7 @@ async fn run_session<R, W>(
                         }
                     }
                     Control::Power(a) => {
-                        if wlive.peer_can(flowkvm_protocol::caps::POWER) {
+                        if wlive.peer_can(power_cap(a)) {
                             w.push(&Message::Power(a));
                             w.flush().await?;
                         }
@@ -823,6 +823,22 @@ async fn run_session<R, W>(
                     Control::Setting(name, on) => {
                         if wlive.peer_can(flowkvm_protocol::caps::SETTINGS_SYNC) {
                             w.push(&Message::SettingSync { name, on });
+                            w.flush().await?;
+                        }
+                    }
+                    Control::Notify {
+                        from,
+                        app,
+                        title,
+                        body,
+                    } => {
+                        if wlive.peer_can(flowkvm_protocol::caps::NOTIFY) {
+                            w.push(&Message::Notify {
+                                from,
+                                app,
+                                title,
+                                body,
+                            });
                             w.flush().await?;
                         }
                     }
@@ -944,9 +960,33 @@ async fn run_session<R, W>(
                 Message::LockScreen => {
                     crate::sync::lock_for_peer(&rctx.hub, &rctx.cfg, &rctx.platform)
                 }
+                Message::Notify {
+                    from,
+                    app,
+                    title,
+                    body,
+                } => {
+                    // The pointer may be on another connected PC: pass it on too.
+                    for (id, (_, tx)) in rctx.controls.lock().iter() {
+                        if *id != client_id {
+                            let _ = tx.try_send(Control::Notify {
+                                from: from.clone(),
+                                app: app.clone(),
+                                title: title.clone(),
+                                body: body.clone(),
+                            });
+                        }
+                    }
+                    crate::sync::notification_for_peer(&rctx.hub, &rctx.cfg, from, app, title, body)
+                }
                 Message::Power(a) => {
                     // A connected PC asked for all PCs: the other connected PCs too.
-                    if rctx.cfg.read().input.accept_power_actions {
+                    let pass_on = if a == flowkvm_protocol::PowerAction::ScreenOff {
+                        rctx.cfg.read().input.screens_off_together
+                    } else {
+                        rctx.cfg.read().input.accept_power_actions
+                    };
+                    if pass_on {
                         for (id, (_, tx)) in rctx.controls.lock().iter() {
                             if *id != client_id {
                                 let _ = tx.try_send(Control::Power(a));
@@ -1133,8 +1173,19 @@ pub fn local_peer_info(platform: &dyn Platform, _host: bool) -> PeerInfo {
             | flowkvm_protocol::caps::SETTINGS_SYNC
             | flowkvm_protocol::caps::POINTER_HERE
             | flowkvm_protocol::caps::FIND_POINTER
-            | flowkvm_protocol::caps::POWER,
+            | flowkvm_protocol::caps::POWER
+            | flowkvm_protocol::caps::SCREEN_OFF
+            | flowkvm_protocol::caps::NOTIFY,
         detail,
+    }
+}
+
+/// What a peer must announce to be sent `a`.
+pub fn power_cap(a: flowkvm_protocol::PowerAction) -> u32 {
+    if a == flowkvm_protocol::PowerAction::ScreenOff {
+        flowkvm_protocol::caps::SCREEN_OFF
+    } else {
+        flowkvm_protocol::caps::POWER
     }
 }
 

@@ -353,6 +353,8 @@ impl Engine {
         engine.inner.spawn_device_status();
         engine.inner.spawn_profiles_and_power();
         engine.inner.spawn_keep_awake();
+        engine.inner.spawn_screens_off();
+        engine.inner.watch_notifications();
         engine.inner.spawn_transfer_pacing();
         tracing::info!(
             version = crate::session::APP_VERSION,
@@ -1172,6 +1174,39 @@ Uptime: {} s
     /// Put text on this PC's clipboard (it is shared with the other PCs as usual).
     pub fn set_clipboard_text(&self, text: String) {
         self.inner.platform.clipboard_write(text);
+    }
+
+    /// This PC's monitors (desktop units: Windows pixels, macOS points).
+    pub fn monitors(&self) -> Vec<flowkvm_protocol::MonitorInfo> {
+        self.inner.platform.monitors()
+    }
+
+    /// "Use a phone as a screen": a JPEG of monitor `id`, at most `max_w` × `max_h`.
+    pub fn screen_frame(&self, id: &str, max_w: u32, max_h: u32, quality: u8) -> Option<Vec<u8>> {
+        let mon = self.monitors().into_iter().find(|m| m.id == id)?;
+        crate::screenview::frame(&*self.inner.platform, &mon, max_w, max_h, quality)
+    }
+
+    /// A notification from a phone connected to this PC: shown here if the pointer is here,
+    /// and sent to the other PCs (one of them may have it).
+    pub fn phone_notification(&self, from: &str, app: &str, title: &str, body: &str) {
+        let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+        let (from, app, title, body) = (
+            cut(from, 60),
+            cut(app, 60),
+            cut(title, 250),
+            cut(body, 1000),
+        );
+        if !self.inner.cfg.read().app.share_notifications {
+            return;
+        }
+        self.inner.hub.emit(EngineEvent::PeerNotification {
+            from: from.clone(),
+            app: app.clone(),
+            title: title.clone(),
+            body: body.clone(),
+        });
+        self.inner.share_notification(from, app, title, body);
     }
 
     /// Sleep, restart or shut down every connected PC, then this one.
@@ -2366,6 +2401,92 @@ impl Inner {
                 } else {
                     quiet_s = quiet_s.saturating_add(1);
                 }
+            }
+        });
+        self.discovery_tasks.lock().push(task);
+    }
+
+    /// Notifications shown on this PC go to the PC that has the pointer (where the OS lets
+    /// FlowKVM read them).
+    fn watch_notifications(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let ok = self
+            .platform
+            .watch_notifications(Box::new(move |app, title, body| {
+                if let Some(i) = weak.upgrade() {
+                    let from = i.name();
+                    i.share_notification(from, app, title, body);
+                }
+            }));
+        tracing::info!(ok, "notifications from this PC");
+    }
+
+    /// A notification shown here or on a phone connected to this PC: send it to the other PCs
+    /// while the pointer is on one of them (each shows it if the pointer is there).
+    pub fn share_notification(
+        self: &Arc<Self>,
+        from: String,
+        app: String,
+        title: String,
+        body: String,
+    ) {
+        if !self.cfg.read().app.share_notifications || self.hub.session_count() == 0 {
+            return;
+        }
+        // FlowKVM's own (including the ones it shows for other PCs) aren't passed on.
+        if app.to_lowercase().contains("flowkvm") {
+            return;
+        }
+        if self
+            .hub
+            .last_peer_notification
+            .lock()
+            .as_ref()
+            .is_some_and(|(t, at)| *t == title && at.elapsed() < Duration::from_secs(5))
+        {
+            return;
+        }
+        self.send_to_peers(crate::sync::Control::Notify {
+            from,
+            app,
+            title,
+            body,
+        });
+    }
+
+    /// "Screens off together": when this PC, in use until now, starts its screensaver or turns
+    /// its screen off by itself, the connected PCs turn theirs off too. Not passed on when
+    /// another PC turned this one's off (that PC already told the others).
+    fn spawn_screens_off(self: &Arc<Self>) {
+        let inner = Arc::downgrade(self);
+        let task = self.rt.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(3));
+            let mut was = true; // don't send for a screen that was already off at start
+            loop {
+                tick.tick().await;
+                let Some(i) = inner.upgrade() else { break };
+                if !i.cfg.read().input.screens_off_together || i.hub.session_count() == 0 {
+                    was = true;
+                    continue;
+                }
+                let p = i.platform.clone();
+                let resting = tokio::task::spawn_blocking(move || p.screen_resting())
+                    .await
+                    .unwrap_or(false);
+                let by_peer = i
+                    .hub
+                    .screen_off_by_peer
+                    .lock()
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(60));
+                // Input sent to another PC means someone is using the PCs.
+                let idle = i.platform.idle_ms().unwrap_or(u64::MAX);
+                if resting && !was && !by_peer && idle >= crate::sync::SCREEN_OFF_IDLE_MS {
+                    tracing::info!("screen off here: turning the other PCs' screens off");
+                    i.send_to_peers(crate::sync::Control::Power(
+                        flowkvm_protocol::PowerAction::ScreenOff,
+                    ));
+                }
+                was = resting;
             }
         });
         self.discovery_tasks.lock().push(task);
