@@ -1,0 +1,265 @@
+@import "tailwindcss";
+
+/*
+ * FlowKVM website. The same tokens as the desktop app: the lime accent on a near-black window in
+ * dark (the default), and the light Windows 11 palette in light. The theme follows the system
+ * until the visitor picks one (html[data-theme]).
+ */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121212;
+  --bg-2: #181818;
+  --surface: rgba(255, 255, 255, 0.035);
+  --surface-2: rgba(255, 255, 255, 0.06);
+  --card: #1a1a1a;
+  --card-2: #202020;
+  --stroke: rgba(255, 255, 255, 0.075);
+  --stroke-2: rgba(255, 255, 255, 0.12);
+
+  --fg: #ffffff;
+  --fg-2: rgba(255, 255, 255, 0.74);
+  --fg-3: rgba(255, 255, 255, 0.5);
+  --fg-4: rgba(255, 255, 255, 0.3);
+
+  --accent: #cfff1a;
+  --accent-hover: #c3f20f;
+  --on-accent: #151b00;
+  --accent-text: #d6ff4d;
+  --accent-soft: rgba(207, 255, 26, 0.12);
+  --accent-glow: rgba(207, 255, 26, 0.22);
+  --grad-a: #e4ff6b;
+  --grad-b: #9dff3a;
+  --grad-c: #3fe0a8;
+
+  --panel: #0c0c0c;
+
+  --success: #6ccb5f;
+  --danger: #ff99a4;
+  --info: #60cdff;
+
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 20px 50px -24px rgba(0, 0, 0, 0.7);
+  --shadow-pop: 0 30px 80px -30px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --dot: rgba(255, 255, 255, 0.06);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --bg: #f3f3f1;
+    --bg-2: #ecece8;
+    --surface: rgba(255, 255, 255, 0.6);
+    --surface-2: rgba(0, 0, 0, 0.035);
+    --card: #fbfbfa;
+    --card-2: #ffffff;
+    --stroke: rgba(0, 0, 0, 0.07);
+    --stroke-2: rgba(0, 0, 0, 0.11);
+    --fg: #141414;
+    --fg-2: rgba(0, 0, 0, 0.64);
+    --fg-3: rgba(0, 0, 0, 0.46);
+    --fg-4: rgba(0, 0, 0, 0.28);
+    --accent: #bdf000;
+    --accent-hover: #b2e300;
+    --on-accent: #182000;
+    --accent-text: #4a6800;
+    --accent-soft: rgba(126, 170, 0, 0.13);
+    --accent-glow: rgba(160, 210, 0, 0.28);
+    --grad-a: #6f9e00;
+    --grad-b: #4d8a00;
+    --grad-c: #0d8f6c;
+    --panel: #e8ebe1;
+    --success: #0f7b0f;
+    --danger: #c42b1c;
+    --info: #0067c0;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 20px 50px -28px rgba(0, 0, 0, 0.22);
+    --shadow-pop: 0 30px 80px -30px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.06);
+    --dot: rgba(0, 0, 0, 0.07);
+  }
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f3f1;
+  --bg-2: #ecece8;
+  --surface: rgba(255, 255, 255, 0.6);
+  --surface-2: rgba(0, 0, 0, 0.035);
+  --card: #fbfbfa;
+  --card-2: #ffffff;
+  --stroke: rgba(0, 0, 0, 0.07);
+  --stroke-2: rgba(0, 0, 0, 0.11);
+  --fg: #141414;
+  --fg-2: rgba(0, 0, 0, 0.64);
+  --fg-3: rgba(0, 0, 0, 0.46);
+  --fg-4: rgba(0, 0, 0, 0.28);
+  --accent: #bdf000;
+  --accent-hover: #b2e300;
+  --on-accent: #182000;
+  --accent-text: #4a6800;
+  --accent-soft: rgba(126, 170, 0, 0.13);
+  --accent-glow: rgba(160, 210, 0, 0.28);
+  --grad-a: #6f9e00;
+  --grad-b: #4d8a00;
+  --grad-c: #0d8f6c;
+  --panel: #e8ebe1;
+  --success: #0f7b0f;
+  --danger: #c42b1c;
+  --info: #0067c0;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 20px 50px -28px rgba(0, 0, 0, 0.22);
+  --shadow-pop: 0 30px 80px -30px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --dot: rgba(0, 0, 0, 0.07);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-2: var(--bg-2);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-card: var(--card);
+  --color-card-2: var(--card-2);
+  --color-stroke: var(--stroke);
+  --color-stroke-2: var(--stroke-2);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-fg-4: var(--fg-4);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
+  --color-panel: var(--panel);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-urbanist), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 96px;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* The word in a headline that carries the brand colour. */
+.text-grad {
+  background: linear-gradient(100deg, var(--grad-a), var(--grad-b) 45%, var(--grad-c));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Soft colour fields behind sections, like light through frosted glass. */
+.glow {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(90px);
+  pointer-events: none;
+}
+
+.dots {
+  background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--stroke);
+  border-radius: 24px;
+  box-shadow: var(--shadow-card);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--stroke-2);
+  background: var(--surface);
+  border-radius: 9999px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg-2);
+  backdrop-filter: blur(8px);
+}
+
+/* Show panels: a deeper tone of the page, in either theme. */
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  color: var(--fg);
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--stroke-2);
+  border-bottom-width: 3px;
+  background: var(--card-2);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--fg);
+}
+
+@keyframes marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.caret::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--accent-text);
+  animation: blink 1s steps(1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

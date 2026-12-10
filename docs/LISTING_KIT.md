@@ -15,7 +15,7 @@ a new install command), update this file first, then the listings that show it.
 | Publisher / company | Anjum Labs |
 | Developer / author | fabwaseem |
 | Publisher website | https://fabwaseem.com |
-| Product website | https://fabwaseem.github.io/flowkvm/ |
+| Product website | https://flowkvm.fabwaseem.com/ |
 | Source code | https://github.com/fabwaseem/flowkvm |
 | Download (always the newest) | https://github.com/fabwaseem/flowkvm/releases/latest |
 | Direct installer (current version) | https://github.com/fabwaseem/flowkvm/releases/download/v0.3.0/FlowKVM_0.3.0_x64-setup.exe |
