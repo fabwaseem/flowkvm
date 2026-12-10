@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.9.4",
   "author": "fabwaseem (Anjum Labs) (https://fabwaseem.com)",
-  "homepage": "https://fabwaseem.github.io/flowkvm/",
+  "homepage": "https://flowkvm.fabwaseem.com/",
   "type": "module",
   "scripts": {
     "dev": "vite",

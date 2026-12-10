@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://fabwaseem.github.io/flowkvm/">Website</a> ·
+  <a href="https://flowkvm.fabwaseem.com/">Website</a> ·
   <a href="https://github.com/fabwaseem/flowkvm/releases/latest">Download</a> ·
   <a href="#install">Install</a> ·
   <a href="#getting-started">Getting started</a> ·
@@ -89,7 +89,7 @@ video, so it feels like the other PC is plugged in.
 
 | Method | Command or link |
 |---|---|
-| Installer | [Download the latest release](https://github.com/fabwaseem/flowkvm/releases/latest) or visit [the website](https://fabwaseem.github.io/flowkvm/) |
+| Installer | [Download the latest release](https://github.com/fabwaseem/flowkvm/releases/latest) or visit [the website](https://flowkvm.fabwaseem.com/) |
 | winget | `winget install AnjumLabs.FlowKVM` |
 | Scoop | `scoop bucket add flowkvm https://github.com/fabwaseem/flowkvm` then `scoop install flowkvm` |
 | Chocolatey | `choco install flowkvm` |

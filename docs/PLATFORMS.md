@@ -11,7 +11,7 @@ Status: ✅ live · ⏳ submitted, waiting · ⬜ to do · ⛔ not eligible or b
 | | Platform | Status | Next step | Who |
 |---|---|---|---|---|
 | ✅ | GitHub Releases + in-app updates | Live (0.3.1) | Nothing; CI releases every push to `main` | CI |
-| ✅ | Website: https://fabwaseem.github.io/flowkvm/ | Live | Nothing | CI |
+| ✅ | Website: https://flowkvm.fabwaseem.com/ | Live | Nothing | CI |
 | ✅ | Scoop (bucket in this repo) | Live (0.3.1) | Nothing; CI updates it | CI |
 | ✅ | SourceForge: https://sourceforge.net/projects/flowkvm/ | Live, syncs releases | Nothing | Automatic |
 | ⏳ | winget (`AnjumLabs.FlowKVM`): [PR #492506](https://github.com/microsoft/winget-pkgs/pull/492506) | Validation checks 1–7 passed; install test running, then moderator review | Wait. For automatic later versions, add the `WINGET_TOKEN` secret (classic token, `public_repo` only) | You (token) |
@@ -55,6 +55,6 @@ Status: ✅ live · ⏳ submitted, waiting · ⬜ to do · ⛔ not eligible or b
 | | Item | Status | Next step |
 |---|---|---|---|
 | ⬜ | Topics | None set | Add: `kvm`, `software-kvm`, `mouse-sharing`, `keyboard-sharing`, `clipboard`, `windows`, `rust`, `tauri` |
-| ⬜ | Website link | Empty | Set to https://fabwaseem.github.io/flowkvm/ |
+| ⬜ | Website link | Empty | Set to https://flowkvm.fabwaseem.com/ |
 | ⬜ | Description | Old wording | "One keyboard and mouse for all your Windows PCs. Free, open-source software KVM." |
 | ⬜ | Social preview image | None | Upload a 1280×640 image (for example the clipboard screenshot with the logo) in Settings → General |

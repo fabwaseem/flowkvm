@@ -7,7 +7,7 @@
     <title>FlowKVM</title>
     <authors>Anjum Labs (fabwaseem)</authors>
     <owners>fabwaseem</owners>
-    <projectUrl>https://fabwaseem.github.io/flowkvm/</projectUrl>
+    <projectUrl>https://flowkvm.fabwaseem.com/</projectUrl>
     <bugTrackerUrl>https://github.com/fabwaseem/flowkvm/issues</bugTrackerUrl>
     <docsUrl>https://github.com/fabwaseem/flowkvm#readme</docsUrl>
     <releaseNotes>https://github.com/fabwaseem/flowkvm/releases/tag/v__VERSION__</releaseNotes>

@@ -4,7 +4,7 @@
 
 Everything is in [`fabwaseem/flowkvm`](https://github.com/fabwaseem/flowkvm) (public, MIT): the
 source, CI and the release pipeline (`.github/workflows`), releases (installers, update manifest
-`latest.json`), the website (`site/`) and the Scoop bucket (`bucket/`). Installed copies, the
+`latest.json`), the website (`apps/website`) and the Scoop bucket (`bucket/`). Installed copies, the
 website, Scoop, winget and Chocolatey all download from it, so its name must stay
 `fabwaseem/flowkvm`.
 
@@ -26,7 +26,7 @@ how a commit is never released twice.
 | `WINGET_TOKEN`, `CHOCO_API_KEY` | As below (optional channels) |
 | `APPLE_*` | macOS signing, as below (optional) |
 
-To edit the website, change `site/`; its own workflow deploys it.
+The website is `apps/website` (Next.js, static export, served by nginx). Coolify on the maintainer's server builds its Dockerfile from `main` and serves it at https://flowkvm.fabwaseem.com/. The old address, fabwaseem.github.io/flowkvm, redirects there (`site/`, deployed by `pages.yml`).
 
 The full checklist of platforms, with what is done and what is left, is in
 [PLATFORMS.md](PLATFORMS.md).
@@ -40,7 +40,7 @@ one at a time.
 |---|---|---|---|
 | GitHub Releases | Live | Yes (CI) | Nothing |
 | In-app updates | Live | Yes | Nothing |
-| Website: https://fabwaseem.github.io/flowkvm/ | Live | Yes (`pages.yml`; always shows the newest release) | Nothing |
+| Website: https://flowkvm.fabwaseem.com/ | Live | Yes (Coolify builds `apps/website` from `main`; the page reads the newest release itself) | Nothing |
 | Scoop (`bucket/`) | Live | Yes (CI updates `bucket/flowkvm.json` there) | Nothing |
 | winget | First version submitted: [microsoft/winget-pkgs#492506](https://github.com/microsoft/winget-pkgs/pull/492506) | Yes, with `WINGET_TOKEN` | Accept the CLA on that PR; add the token |
 | Chocolatey | 0.3.1 in moderation; 0.4.0 waits for it | Yes (`CHOCO_API_KEY` is set) | Once 0.3.1 is approved, run **Actions → Publish** for the newest version |
@@ -176,7 +176,7 @@ is:
      `https://github.com/fabwaseem/flowkvm/releases/download/v0.3.0/FlowKVM_0.3.0_x64-setup.exe`.
    - Silent install switch: `/S`.
    - Category: Utilities & tools.
-   - Privacy policy: FlowKVM collects nothing. A short policy page can go in `site/`.
+   - Privacy policy: FlowKVM collects nothing. A short policy page can go in `apps/website`.
 3. **Automating Store updates** needs an Azure AD app registered to the Partner Center account. A
    Store job can then be added to `publish.yml` using the Microsoft Store submission API
    (`msstore` CLI). That job is not written yet because it can't be tested without the account.
