@@ -839,9 +839,11 @@ async fn a_connecting_pc_gets_the_sharing_pcs_settings() {
         while let Ok(e) = events.recv().await {
             if let crate::status::EngineEvent::PeerSetting { name, .. } = e {
                 seen.insert(name);
-                if crate::config::SYNCED_SETTINGS
-                    .iter()
-                    .all(|n| seen.contains(*n))
+                // The shared ones can come after the synced ones: wait for both.
+                if seen.contains("two_way")
+                    && crate::config::SYNCED_SETTINGS
+                        .iter()
+                        .all(|n| seen.contains(*n))
                 {
                     break;
                 }
