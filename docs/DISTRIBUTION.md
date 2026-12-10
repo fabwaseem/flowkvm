@@ -1,42 +1,37 @@
 # Distribution: where FlowKVM is published
 
-## Repositories
+## Repository
 
-| Repository | Visibility | Holds |
-|---|---|---|
-| `fabwaseem/flowkvm-src` | private | All source code |
-| [`fabwaseem/flowkvm`](https://github.com/fabwaseem/flowkvm) | public | CI and the release pipeline (`.github/workflows`), releases (installers, update manifest `latest.json`), the user README, the website (`site/`) and the Scoop bucket (`bucket/`) |
+Everything is in [`fabwaseem/flowkvm`](https://github.com/fabwaseem/flowkvm) (public, MIT): the
+source, CI and the release pipeline (`.github/workflows`), releases (installers, update manifest
+`latest.json`), the website (`site/`) and the Scoop bucket (`bucket/`). Installed copies, the
+website, Scoop, winget and Chocolatey all download from it, so its name must stay
+`fabwaseem/flowkvm`.
 
-Installed copies, the website, Scoop, winget and Chocolatey all download from the public
-repository, so its name must stay `fabwaseem/flowkvm`. GitHub Actions are free there and not in
-the private one, so **all builds run in the public repository**, checking out the private source:
-
-- Every 15 minutes, *Build and release* checks `main` of the source. When it moved since the
-  last release (and its newest commit doesn't say `[skip release]`), it runs the checks on
-  Windows, macOS and Linux, builds and publishes a release, then winget, Scoop and Chocolatey.
+- Every push to `main` runs *Build and release*: the checks on Windows, macOS and Linux, then
+  (unless the newest commit says `[skip release]`) a release, then winget, Scoop and Chocolatey.
+- Every pull request runs the checks.
 - *Actions → Build and release → Run workflow* checks any branch or commit by hand (for example
   `dev`), optionally with test packages, and releases it when it is `main`.
 
-Each release records the source commit it was built from (`<!-- source: … -->` in its notes),
-which is how a commit is never released twice. Workflow files and build logs are public; the
-code is not.
+Each release records the commit it was built from (`<!-- source: … -->` in its notes), which is
+how a commit is never released twice.
 
-### Secrets (in the public repository: Settings → Secrets and variables → Actions)
+### Secrets (Settings → Secrets and variables → Actions)
 
 | Secret | What it is |
 |---|---|
-| `SOURCE_TOKEN` | [Fine-grained token](https://github.com/settings/personal-access-tokens/new): *Repository access* only `fabwaseem/flowkvm-src`, *Contents: Read-only* |
 | `TAURI_SIGNING_PRIVATE_KEY` | Contents of `%USERPROFILE%\.tauri\flowkvm.key` (signs updates; installed copies only accept updates signed with it) |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Its password |
 | `WINGET_TOKEN`, `CHOCO_API_KEY` | As below (optional channels) |
 | `APPLE_*` | macOS signing, as below (optional) |
 
-To edit the website, change `site/` in the public repository; its own workflow deploys it.
+To edit the website, change `site/`; its own workflow deploys it.
 
 The full checklist of platforms, with what is done and what is left, is in
 [PLATFORMS.md](PLATFORMS.md).
 
-Every change to `main` that passes the checks is released (see Repositories above). The
+Every change to `main` that passes the checks is released (see Repository above). The
 **Publish** workflow then sends that version to each package manager. A channel
 whose secret is missing is skipped with a notice, never an error, so channels can be switched on
 one at a time.
@@ -45,8 +40,8 @@ one at a time.
 |---|---|---|---|
 | GitHub Releases | Live | Yes (CI) | Nothing |
 | In-app updates | Live | Yes | Nothing |
-| Website: https://fabwaseem.github.io/flowkvm/ | Live | Yes (`pages.yml` in the public repository; always shows the newest release) | Nothing |
-| Scoop (bucket in the public repo) | Live | Yes (CI updates `bucket/flowkvm.json` there) | Nothing |
+| Website: https://fabwaseem.github.io/flowkvm/ | Live | Yes (`pages.yml`; always shows the newest release) | Nothing |
+| Scoop (`bucket/`) | Live | Yes (CI updates `bucket/flowkvm.json` there) | Nothing |
 | winget | First version submitted: [microsoft/winget-pkgs#492506](https://github.com/microsoft/winget-pkgs/pull/492506) | Yes, with `WINGET_TOKEN` | Accept the CLA on that PR; add the token |
 | Chocolatey | 0.3.1 in moderation; 0.4.0 waits for it | Yes (`CHOCO_API_KEY` is set) | Once 0.3.1 is approved, run **Actions → Publish** for the newest version |
 | SourceForge: https://sourceforge.net/projects/flowkvm/ | Live | Yes (SourceForge's own GitHub sync) | Done |
@@ -116,7 +111,7 @@ The in-app updater keeps working for winget installs, because winget runs the sa
 
 ## Scoop
 
-Nothing to do. CI updates `bucket/flowkvm.json` in the public repository after each release.
+Nothing to do. CI updates `bucket/flowkvm.json` after each release.
 
 ```powershell
 scoop bucket add flowkvm https://github.com/fabwaseem/flowkvm
