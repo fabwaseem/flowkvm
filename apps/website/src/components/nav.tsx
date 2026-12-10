@@ -65,7 +65,7 @@ export function Nav() {
 
   return (
     <>
-      <a href="#phone" className="relative z-50 flex items-center justify-center gap-2 bg-panel px-4 py-2 text-[13px] text-white/80 transition hover:text-white">
+      <a href="#phone" className="relative z-50 flex items-center justify-center gap-2 border-b border-stroke bg-surface px-4 py-2 text-[13px] text-fg-2 transition hover:text-fg">
         <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-bold text-on-accent">New{release.version ? ` in ${release.version}` : ""}</span>
         <span className="truncate">Use your phone or tablet as a screen for any PC</span>
         <Icon icon={ArrowRight01Icon} size={14} />
