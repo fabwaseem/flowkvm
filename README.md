@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/fabwaseem/flowkvm/releases/latest"><img src="https://img.shields.io/github/v/release/fabwaseem/flowkvm?label=download&color=cfff1a" alt="Latest release"></a>
-  <a href="https://github.com/fabwaseem/flowkvm/actions/workflows/ci.yml"><img src="https://github.com/fabwaseem/flowkvm/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/fabwaseem/flowkvm/actions/workflows/build.yml"><img src="https://github.com/fabwaseem/flowkvm/actions/workflows/build.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-cfff1a.svg" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/macOS-11%2B-555555" alt="macOS 11 or later">
@@ -30,11 +30,6 @@
 <p align="center">
   <img src="assets/screenshots/5-clipboard.png" width="820" alt="FlowKVM connected to a laptop and sending a folder through the shared clipboard">
 </p>
-
-> **Source repository (private).** Users get FlowKVM from the public
-> [fabwaseem/flowkvm](https://github.com/fabwaseem/flowkvm): releases, update manifest, website
-> and Scoop bucket. CI runs there too (free for public repositories) and checks out this code;
-> see [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
 
 FlowKVM is a free, open-source software KVM for Windows, macOS and Linux. It turns the keyboard and mouse of one PC
 into the keyboard and mouse for all your PCs: a desktop and a laptop, a work PC and a home PC, or a

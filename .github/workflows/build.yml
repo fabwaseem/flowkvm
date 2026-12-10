@@ -1,0 +1,100 @@
+name: Build and release
+
+# Checks every push to main and every pull request, and releases main (unless the newest commit
+# says [skip release]). Also builds the website and the Scoop bucket after a release.
+#
+#   By hand (Actions → Build and release → Run workflow): check any branch or commit, with test
+#   packages, and release it when it is main.
+#
+# Secrets: TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD (update signatures),
+# and optionally WINGET_TOKEN, CHOCO_API_KEY and the APPLE_* secrets (see docs/DISTRIBUTION.md).
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["site/**", "bucket/**", ".github/workflows/pages.yml"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or commit
+        default: main
+      release:
+        description: Release it (main only; skipped if already released)
+        type: boolean
+        default: true
+      test_builds:
+        description: Also build test packages
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ inputs.ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  source:
+    name: What to build
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.s.outputs.sha }}
+      check: ${{ steps.s.outputs.check }}
+      release: ${{ steps.s.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          path: src
+      - id: s
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref || github.ref_name }}
+          WANT_RELEASE: ${{ github.event_name == 'push' || inputs.release == true }}
+        run: |
+          set -euo pipefail
+          sha=$(git -C src rev-parse HEAD)
+          msg=$(git -C src log -1 --pretty=%B)
+          # Commit of the newest release (recorded in its notes).
+          last=$(gh release view --repo "$GITHUB_REPOSITORY" --json body --jq .body 2>/dev/null                  | grep -oE 'source: [0-9a-f]{40}' | head -1 | cut -d' ' -f2 || true)
+          new=$([ "$sha" != "$last" ] && echo true || echo false)
+          skip=$(echo "$msg" | grep -qF '[skip release]' && echo true || echo false)
+          is_main=$([ "$REF" = "main" ] && echo true || echo false)
+          release=false
+          if [ "$WANT_RELEASE" = "true" ] && [ "$is_main" = "true" ] && [ "$new" = "true" ] && [ "$skip" = "false" ]; then
+            release=true
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "check=true" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "$REF = $sha (last released: ${last:-none}); release=$release"
+
+  checks:
+    name: Checks
+    needs: source
+    if: needs.source.outputs.check == 'true'
+    uses: ./.github/workflows/checks.yml
+    with:
+      sha: ${{ needs.source.outputs.sha }}
+      test_builds: ${{ inputs.test_builds == true }}
+    secrets: inherit
+
+  release:
+    name: Release
+    needs: [source, checks]
+    if: needs.source.outputs.release == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      sha: ${{ needs.source.outputs.sha }}
+    secrets: inherit
+
+  publish:
+    name: Publish
+    needs: [source, release]
+    uses: ./.github/workflows/publish.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+      sha: ${{ needs.source.outputs.sha }}
+    secrets: inherit
