@@ -65,23 +65,26 @@ export function Nav() {
 
   return (
     <>
-      <a href="#phone" className="relative z-50 flex items-center justify-center gap-2 border-b border-stroke bg-surface px-4 py-2 text-[13px] text-fg-2 transition hover:text-fg">
-        <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-bold text-on-accent">New{release.version ? ` in ${release.version}` : ""}</span>
-        <span className="truncate">Use your phone or tablet as a screen for any PC</span>
-        <Icon icon={ArrowRight01Icon} size={14} />
+      <a href="#phone" className="relative z-50 flex min-w-0 items-center justify-center gap-2 border-b border-stroke bg-surface px-4 py-2 text-[13px] text-fg-2 transition hover:text-fg">
+        <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[11px] font-bold text-on-accent">New{release.version ? ` in ${release.version}` : ""}</span>
+        <span className="truncate">
+          <span className="sm:hidden">Your phone as a PC screen</span>
+          <span className="hidden sm:inline">Use your phone or tablet as a screen for any PC</span>
+        </span>
+        <Icon icon={ArrowRight01Icon} size={14} className="shrink-0" />
       </a>
       <header className="sticky top-3 z-40 px-3">
         <nav
-          className={`mx-auto flex h-14 max-w-6xl items-center justify-between rounded-full border pl-4 pr-2 transition-all duration-300 ${
+          className={`mx-auto flex h-14 max-w-6xl items-center justify-between rounded-full border pl-3 pr-1.5 sm:pl-4 sm:pr-2 transition-all duration-300 ${
             scrolled ? "border-stroke bg-[color-mix(in_oklab,var(--bg)_78%,transparent)] shadow-[0_10px_40px_-18px_rgba(0,0,0,0.5)] backdrop-blur-xl" : "border-transparent bg-transparent"
           }`}
         >
           <a href="#top" aria-label="FlowKVM home">
             <Logo />
           </a>
-          <div className="hidden items-center gap-1 md:flex">
+          <div className="hidden items-center gap-1 lg:flex">
             {LINKS.map(([label, href]) => (
-              <a key={href} href={href} className="rounded-full px-3.5 py-2 text-sm font-medium text-fg-2 transition hover:bg-surface-2 hover:text-fg">
+              <a key={href} href={href} className="whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-medium text-fg-2 transition hover:bg-surface-2 hover:text-fg">
                 {label}
               </a>
             ))}
@@ -95,8 +98,10 @@ export function Nav() {
               <Icon icon={DiscordIcon} size={18} />
             </a>
             <ThemeToggle />
-            <DownloadButton className="ml-1 hidden sm:inline-flex" label="Download" />
-            <button className="grid size-9 place-items-center rounded-full text-fg md:hidden" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>
+            <span className="ml-1 hidden sm:block">
+              <DownloadButton label="Download" />
+            </span>
+            <button className="grid size-9 place-items-center rounded-full text-fg lg:hidden" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>
               <Icon icon={open ? Cancel01Icon : Menu01Icon} size={20} />
             </button>
           </div>
@@ -107,7 +112,7 @@ export function Nav() {
               initial={{ opacity: 0, y: -8, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8, scale: 0.98 }}
-              className="card mx-auto mt-2 max-w-6xl p-2 md:hidden"
+              className="card mx-auto mt-2 max-w-6xl p-2 lg:hidden"
             >
               {LINKS.map(([label, href]) => (
                 <a key={href} href={href} onClick={() => setOpen(false)} className="block rounded-2xl px-4 py-3 font-medium text-fg-2 hover:bg-surface-2 hover:text-fg">

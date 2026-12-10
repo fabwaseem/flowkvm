@@ -13,7 +13,7 @@ const POINTS = [
 
 export function Security() {
   return (
-    <section id="security" className="relative mx-auto max-w-6xl px-5 py-28">
+    <section id="security" className="relative mx-auto max-w-6xl px-5 py-20 sm:py-28">
       <SectionHead
         chip="Private by design"
         chipIcon={Shield01Icon}
@@ -24,7 +24,7 @@ export function Security() {
         }
         sub="FlowKVM talks straight from one PC to the other over your own network. There is no server in between, so there is nothing to leak and nothing to wait for."
       />
-      <div className="mt-16 grid items-stretch gap-4 lg:grid-cols-[1.25fr_1fr]">
+      <div className="mt-16 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[1.25fr_1fr] [&>*]:min-w-0">
         <Reveal className="card dots relative overflow-hidden p-6 sm:p-8">
           <div className="flex justify-end">
             <div className="flex items-center gap-2 text-[12px] text-fg-3">
@@ -67,7 +67,7 @@ export function Security() {
               </div>
               <Node icon={AppleIcon} label="MacBook" />
             </div>
-            <div className="mt-6 grid grid-cols-2 gap-2 text-[12px]">
+            <div className="mt-6 grid gap-2 text-[11px] min-[400px]:grid-cols-2 sm:text-[12px]">
               <div className="rounded-xl bg-surface-2 px-3 py-2 font-mono text-fg-3">key down · W</div>
               <div className="rounded-xl bg-surface-2 px-3 py-2 font-mono text-fg-3">
                 <span className="text-accent-text">▲</span> 17 bytes, encrypted

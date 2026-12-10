@@ -17,7 +17,7 @@ function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
     <div className="flex items-center gap-2 rounded-xl border border-stroke bg-bg-2 py-1.5 pl-3.5 pr-1.5">
-      <code className="flex-1 overflow-x-auto whitespace-nowrap font-mono text-[13px] text-fg-2">
+      <code className="min-w-0 flex-1 break-all font-mono text-[12px] text-fg-2 sm:whitespace-nowrap sm:break-normal sm:overflow-x-auto sm:text-[13px]">
         <span className="select-none text-fg-4">&gt; </span>
         {text}
       </code>
@@ -63,7 +63,7 @@ export function Download() {
   const a = release.assets;
 
   return (
-    <section id="download" className="relative mx-auto max-w-6xl px-5 py-28">
+    <section id="download" className="relative mx-auto max-w-6xl px-5 py-20 sm:py-28">
       <SectionHead
         chip={release.version ? `Version ${release.version}` : "Download"}
         chipIcon={Download04Icon}

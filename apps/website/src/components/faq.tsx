@@ -22,7 +22,7 @@ const QA = [
 export function Faq() {
   const [open, setOpen] = useState(0);
   return (
-    <section id="faq" className="relative mx-auto grid max-w-6xl gap-12 px-5 py-28 lg:grid-cols-[1fr_1.4fr]">
+    <section id="faq" className="relative mx-auto grid max-w-6xl grid-cols-1 gap-12 px-5 py-20 sm:py-28 lg:grid-cols-[1fr_1.4fr] [&>*]:min-w-0">
       <div className="lg:sticky lg:top-28 lg:self-start">
         <SectionHead
           align="left"
@@ -87,7 +87,7 @@ export function OpenSource() {
   const { release } = useRelease();
   return (
     <section className="relative mx-auto max-w-6xl px-5 pb-10">
-      <Reveal className="card relative grid items-center gap-8 overflow-hidden p-8 sm:p-12 md:grid-cols-[1.3fr_1fr]">
+      <Reveal className="card relative grid grid-cols-1 items-center gap-8 overflow-hidden p-6 sm:p-12 md:grid-cols-[1.3fr_1fr] [&>*]:min-w-0">
         <div className="glow -right-10 -top-10 h-64 w-64 bg-[var(--accent-glow)] opacity-60" />
         <div className="relative">
           <span className="chip">
@@ -138,7 +138,7 @@ export function OpenSource() {
 export function FinalCta() {
   return (
     <section className="px-3 pb-8 pt-20">
-      <div className="panel relative mx-auto max-w-[1400px] overflow-hidden rounded-[36px] px-5 py-28 text-center">
+      <div className="panel relative mx-auto max-w-[1400px] overflow-hidden rounded-[28px] px-5 py-20 text-center sm:rounded-[36px] sm:py-28">
         <div className="glow left-1/2 top-1/2 h-[420px] w-[720px] -translate-x-1/2 -translate-y-1/2 bg-[var(--accent-glow)]" />
         <motion.div initial={{ opacity: 0, scale: 0.8, rotate: -8 }} whileInView={{ opacity: 1, scale: 1, rotate: 0 }} viewport={{ once: true }} transition={{ type: "spring", bounce: 0.4 }} className="relative mx-auto grid size-20 place-items-center rounded-[24px] bg-[#cfff1a] shadow-[0_20px_60px_-10px_rgba(207,255,26,0.5)]">
           <Mark className="w-12" color="#141414" />
@@ -170,8 +170,8 @@ export function Footer() {
   ];
   return (
     <footer className="mx-auto max-w-6xl px-5 pb-12 pt-16">
-      <div className="grid gap-10 md:grid-cols-[1.4fr_repeat(3,1fr)]">
-        <div>
+      <div className="grid grid-cols-2 gap-10 md:grid-cols-[1.4fr_repeat(3,1fr)] [&>*]:min-w-0">
+        <div className="col-span-2 md:col-span-1">
           <Logo />
           <p className="mt-4 max-w-xs text-[14px] leading-relaxed text-fg-3">One keyboard and mouse for all your PCs and Macs. Free and open source.</p>
           <div className="mt-5 flex gap-2">

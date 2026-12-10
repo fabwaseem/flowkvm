@@ -143,10 +143,10 @@ export function Phone() {
 
   return (
     <section id="phone" className="px-3 py-8">
-      <div className="panel relative mx-auto max-w-[1400px] overflow-hidden rounded-[36px] px-5 py-24">
+      <div className="panel relative mx-auto max-w-[1400px] overflow-hidden rounded-[28px] px-5 py-16 sm:rounded-[36px] sm:py-24">
         <div className="glow -right-24 top-10 h-[420px] w-[420px] bg-[var(--accent-glow)]" />
         <div className="glow -left-24 bottom-0 h-[380px] w-[380px] bg-[#3fe0a8]/15" />
-        <div className="relative mx-auto grid max-w-6xl items-center gap-16 lg:grid-cols-[1.1fr_1fr]">
+        <div className="relative mx-auto grid max-w-6xl grid-cols-1 items-center gap-16 lg:grid-cols-[1.1fr_1fr] [&>*]:min-w-0">
           <div>
             <SectionHead
               align="left"
@@ -182,11 +182,11 @@ export function Phone() {
                     setMode(m.id);
                     setAuto(false);
                   }}
-                  className={`relative flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition ${mode === m.id ? "text-[#151b00]" : "text-fg-3 hover:text-fg"}`}
+                  className={`relative flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-medium transition sm:px-4 sm:text-sm ${mode === m.id ? "text-[#151b00]" : "text-fg-3 hover:text-fg"}`}
                 >
                   {mode === m.id && <motion.span layoutId="mode" className="absolute inset-0 rounded-full bg-[#cfff1a]" transition={{ type: "spring", bounce: 0.2, duration: 0.5 }} />}
                   <span className="relative flex items-center gap-1.5">
-                    <Icon icon={m.icon} size={15} />
+                    <Icon icon={m.icon} size={15} className="hidden min-[400px]:block" />
                     {m.label}
                     {"isNew" in m && <span className={`rounded-full px-1.5 text-[9px] font-bold ${mode === m.id ? "bg-[#151b00] text-[#cfff1a]" : "bg-[#cfff1a] text-[#151b00]"}`}>NEW</span>}
                   </span>
@@ -195,7 +195,7 @@ export function Phone() {
             </div>
             <div className="relative">
               <div className="absolute -inset-10 rounded-full bg-[var(--accent-glow)] blur-3xl" />
-              <div className="relative h-[560px] w-[276px] rounded-[48px] border border-white/15 bg-[#0a0a0a] p-3 shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9),inset_0_0_0_2px_#1f1f1f]">
+              <div className="relative h-[520px] w-[256px] rounded-[44px] sm:h-[560px] sm:w-[276px] sm:rounded-[48px] border border-white/15 bg-[#0a0a0a] p-3 shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9),inset_0_0_0_2px_#1f1f1f]">
                 <div className="absolute left-1/2 top-5 z-10 h-6 w-24 -translate-x-1/2 rounded-full bg-black" />
                 <div className="h-full overflow-hidden rounded-[38px] bg-[#141414] pt-10">
                   <AnimatePresence mode="wait">

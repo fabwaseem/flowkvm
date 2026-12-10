@@ -6,9 +6,9 @@ import { useEffect, useRef, useState } from "react";
 import { Icon, Reveal, SectionHead } from "./ui";
 
 const STEPS = [
-  { n: "01", title: "Install it on each PC", body: "Download it once. FlowKVM serves its own installer over your network, so the next PC doesn't even need the internet." },
-  { n: "02", title: "Click Connect", body: "Your PCs find each other. Click Connect on one, Allow on the other, and check that both show the same security number." },
-  { n: "03", title: "Move the pointer", body: "Push the pointer off the edge of the screen. It's on the other PC now, and so are your keyboard and clipboard." },
+  { n: "01", short: "Install", title: "Install it on each PC", body: "Download it once. FlowKVM serves its own installer over your network, so the next PC doesn't even need the internet." },
+  { n: "02", short: "Connect", title: "Click Connect", body: "Your PCs find each other. Click Connect on one, Allow on the other, and check that both show the same security number." },
+  { n: "03", short: "Move", title: "Move the pointer", body: "Push the pointer off the edge of the screen. It's on the other PC now, and so are your keyboard and clipboard." },
 ];
 
 function Install() {
@@ -45,15 +45,15 @@ function Install() {
 
 function Connect() {
   return (
-    <div className="card w-full max-w-md p-6 text-center">
+    <div className="card w-full min-w-0 max-w-md p-4 text-center sm:p-6">
       <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-accent-soft text-accent-text">
         <Icon icon={AppleIcon} size={24} />
       </div>
       <div className="mt-4 text-lg font-semibold">MacBook wants to connect</div>
       <div className="mt-1 text-[13px] text-fg-3">Check that the MacBook shows the same number</div>
-      <div className="mt-5 flex justify-center gap-2 font-mono text-2xl font-semibold tracking-wider">
+      <div className="mt-5 flex justify-center gap-1.5 font-mono text-xl font-semibold tracking-wider sm:gap-2 sm:text-2xl">
         {["482", "197", "730"].map((g, i) => (
-          <motion.span key={g} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 + i * 0.15 }} className="rounded-lg border border-stroke-2 bg-surface-2 px-3 py-1.5">
+          <motion.span key={g} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 + i * 0.15 }} className="rounded-lg border border-stroke-2 bg-surface-2 px-2 py-1.5 sm:px-3">
             {g}
           </motion.span>
         ))}
@@ -108,7 +108,7 @@ export function HowItWorks() {
 
   return (
     <section id="how" className="px-3 py-8">
-      <div ref={ref} className="panel relative mx-auto max-w-[1400px] overflow-hidden rounded-[36px] px-5 py-24">
+      <div ref={ref} className="panel relative mx-auto max-w-[1400px] overflow-hidden rounded-[28px] px-5 py-16 sm:rounded-[36px] sm:py-24">
         <div className="glow -left-20 -top-20 h-96 w-96 bg-[var(--accent-glow)]" />
         <div className="glow -right-20 bottom-0 h-96 w-96 bg-[#3fe0a8]/15" />
         <div className="relative mx-auto max-w-5xl">
@@ -131,11 +131,14 @@ export function HowItWorks() {
                     setOn(i);
                     setPaused(true);
                   }}
-                  className={`rounded-2xl border px-4 py-3 text-left transition ${i === on ? "border-stroke-2 bg-card shadow-[var(--shadow-card)]" : "border-stroke hover:bg-surface"}`}
+                  className={`min-w-0 rounded-2xl border px-3 py-3 text-left transition sm:px-4 ${i === on ? "border-stroke-2 bg-card shadow-[var(--shadow-card)]" : "border-stroke hover:bg-surface"}`}
                 >
                   <div className="flex items-center gap-2 text-sm font-semibold">
-                    <span className="font-mono text-[11px] text-accent-text">{s.n}</span>
-                    <span className={i === on ? "text-fg" : "text-fg-3"}>{s.title}</span>
+                    <span className="hidden font-mono text-[11px] text-accent-text min-[400px]:inline">{s.n}</span>
+                    <span className={`truncate ${i === on ? "text-fg" : "text-fg-3"}`}>
+                      <span className="sm:hidden">{s.short}</span>
+                      <span className="hidden sm:inline">{s.title}</span>
+                    </span>
                   </div>
                   <div className="mt-3 h-0.5 overflow-hidden rounded-full bg-stroke-2">
                     {i === on && <motion.div key={`${on}-${paused}`} className="h-full bg-accent" initial={{ width: paused ? "100%" : "0%" }} animate={{ width: "100%" }} transition={{ duration: paused ? 0 : 5.2, ease: "linear" }} />}
@@ -144,7 +147,7 @@ export function HowItWorks() {
                 </button>
               ))}
             </div>
-            <div className="dots relative mt-4 grid min-h-[340px] place-items-center overflow-hidden rounded-[24px] border border-stroke bg-surface p-6">
+            <div className="dots relative mt-4 grid min-h-[340px] place-items-center overflow-hidden rounded-[24px] border border-stroke bg-surface p-3 sm:p-6 [&>*]:min-w-0">
               <AnimatePresence mode="wait">
                 <motion.div key={on} initial={{ opacity: 0, y: 16, filter: "blur(6px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }} exit={{ opacity: 0, y: -10, filter: "blur(6px)" }} transition={{ duration: 0.45 }} className="flex w-full justify-center">
                   {on === 0 ? <Install /> : on === 1 ? <Connect /> : <Move />}
@@ -155,7 +158,7 @@ export function HowItWorks() {
               {STEPS.map((s, i) => (
                 <div key={s.n} className={`transition-opacity ${i === on ? "opacity-100" : "opacity-55"}`}>
                   <div className="flex items-center gap-2 font-semibold">
-                    <span className="font-mono text-[11px] text-accent-text">{s.n}</span>
+                    <span className="hidden font-mono text-[11px] text-accent-text min-[400px]:inline">{s.n}</span>
                     {s.title}
                   </div>
                   <p className="mt-1.5 text-[14px] leading-relaxed text-fg-2">{s.body}</p>

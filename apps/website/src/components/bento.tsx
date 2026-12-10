@@ -53,7 +53,7 @@ function LayoutDemo() {
   ];
   return (
     <div ref={box} className="dots relative m-3 grid h-64 place-items-center overflow-hidden rounded-[18px] border border-stroke bg-bg-2">
-      <div className="relative" style={{ width: 168, height: 104 }}>
+      <div className="relative origin-center scale-[0.62] min-[420px]:scale-[0.8] sm:scale-100" style={{ width: 168, height: 104 }}>
         {screens.map((s) =>
           s.main ? (
             <div key={s.id} className="absolute inset-0 grid place-items-center rounded-xl border-2 border-accent bg-card-2 shadow-[0_10px_40px_-12px_var(--accent-glow)]">
@@ -85,8 +85,14 @@ function LayoutDemo() {
           ),
         )}
       </div>
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-stroke bg-card px-3 py-1 text-[12px] text-fg-3">
-        {near ? "Drag a screen. The pointer crosses where they touch." : "Let go to place it"}
+      <div className="absolute bottom-3 left-1/2 max-w-[calc(100%-24px)] -translate-x-1/2 truncate whitespace-nowrap rounded-full border border-stroke bg-card px-3 py-1 text-[12px] text-fg-3">
+        {near ? (
+          <>
+            Drag a screen<span className="hidden sm:inline">. The pointer crosses where they touch.</span>
+          </>
+        ) : (
+          "Let go to place it"
+        )}
       </div>
     </div>
   );
@@ -261,7 +267,7 @@ function StayDemo() {
 
 export function Bento() {
   return (
-    <section id="features" className="relative mx-auto max-w-6xl px-5 py-28">
+    <section id="features" className="relative mx-auto max-w-6xl px-5 py-20 sm:py-28">
       <SectionHead
         chip="Feels like one computer"
         chipIcon={FlashIcon}
@@ -272,8 +278,8 @@ export function Bento() {
         }
         sub="FlowKVM sends only keyboard and mouse events, so the next PC feels plugged in. Everything else you'd expect from one computer comes along."
       />
-      <div className="mt-16 grid gap-4 md:grid-cols-3">
-        <Card className="md:col-span-2">
+      <div className="mt-16 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <Card className="md:col-span-2 lg:col-span-2">
           <LayoutDemo />
           <CardText icon={Layout01Icon} title="Arrange screens like they sit on your desk" body="Every monitor of every PC, side by side or stacked, mixed sizes and scaling. Move the pointer across the edge where two screens touch." />
         </Card>
@@ -285,24 +291,27 @@ export function Bento() {
           <HotkeyDemo />
           <CardText icon={KeyboardIcon} title="Jump with a shortcut" body="Ctrl+Alt+1, 2, 3 goes straight to a PC. Edge rules stop accidental switches." />
         </Card>
-        <Card delay={0.08} className="md:col-span-2">
+        <Card delay={0.08} className="md:col-span-2 lg:col-span-2">
           <ClipboardDemo />
           <CardText icon={ClipboardIcon} title="One clipboard for every PC" body="Copy text, screenshots, files or whole folders on one PC and paste on another. Files copy when you paste them, with progress on both screens." />
         </Card>
-        <Card className="md:col-span-1">
+        <Card className="md:col-span-2 lg:col-span-1">
           <StayDemo />
           <CardText icon={GameController03Icon} title="Stays put in games" body="Full-screen apps keep the pointer, so a flick of the mouse never leaves your game." />
         </Card>
-        <Card delay={0.08} className="md:col-span-2">
-          <div className="m-3 flex h-64 items-center justify-center gap-6 overflow-hidden rounded-[18px] border border-stroke bg-bg-2 px-6">
-            <motion.div animate={{ x: [0, 120, 120, 0], opacity: [1, 1, 0, 0] }} transition={{ duration: 3.2, repeat: Infinity, times: [0, 0.45, 0.5, 1], ease: "easeInOut" }} className="flex items-center gap-2 rounded-xl border border-stroke-2 bg-card-2 px-3 py-2 text-[13px] font-medium shadow-[var(--shadow-card)]">
+        <Card delay={0.08} className="md:col-span-2 lg:col-span-2">
+          <div className="m-3 flex h-64 flex-col items-center justify-center gap-4 overflow-hidden rounded-[18px] border border-stroke bg-bg-2 px-6 sm:flex-row sm:gap-6">
+            <motion.div animate={{ x: [0, 120, 120, 0], opacity: [1, 1, 0, 0] }} transition={{ duration: 3.2, repeat: Infinity, times: [0, 0.45, 0.5, 1], ease: "easeInOut" }} className="hidden items-center gap-2 sm:flex rounded-xl border border-stroke-2 bg-card-2 px-3 py-2 text-[13px] font-medium shadow-[var(--shadow-card)]">
               <Icon icon={File01Icon} size={16} className="text-accent-text" /> Report.pdf
             </motion.div>
-            <div className="h-40 w-px bg-gradient-to-b from-transparent via-accent to-transparent" />
-            <div className="text-left">
+            <motion.div animate={{ y: [0, 56, 56, 0], opacity: [1, 1, 0, 0] }} transition={{ duration: 3.2, repeat: Infinity, times: [0, 0.45, 0.5, 1], ease: "easeInOut" }} className="flex items-center gap-2 rounded-xl border border-stroke-2 bg-card-2 px-3 py-2 text-[13px] font-medium shadow-[var(--shadow-card)] sm:hidden">
+              <Icon icon={File01Icon} size={16} className="text-accent-text" /> Report.pdf
+            </motion.div>
+            <div className="h-px w-40 shrink-0 bg-gradient-to-r from-transparent via-accent to-transparent sm:h-40 sm:w-px sm:bg-gradient-to-b" />
+            <div className="text-center sm:text-left">
               <div className="text-[12px] uppercase tracking-wider text-fg-3">Drop zone</div>
               <div className="mt-1 text-lg font-semibold">Drag files across the edge</div>
-              <div className="mt-1 max-w-[220px] text-[13px] text-fg-3">Or send them from Explorer and Finder with Send to FlowKVM.</div>
+              <div className="mx-auto mt-1 max-w-[220px] text-[13px] text-fg-3 sm:mx-0">Or send them from Explorer and Finder with Send to FlowKVM.</div>
             </div>
           </div>
           <CardText icon={DragDropIcon} title="Drag and drop between PCs" body="Grab a file on one screen, carry it over the edge and drop it on the other. It lands in a safe folder, encrypted on the way." />

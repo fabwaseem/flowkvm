@@ -219,7 +219,7 @@ export function Hero() {
         <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}>
           <span className="chip">
             <span className="size-1.5 rounded-full bg-accent shadow-[0_0_10px_var(--accent)]" />
-            Free and open source · Windows, macOS and Linux
+            Free and open source<span className="hidden min-[400px]:inline"> · Windows, macOS and Linux</span>
           </span>
         </motion.div>
         <motion.h1
@@ -235,19 +235,19 @@ export function Hero() {
         <motion.p initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, delay: 0.15 }} className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-fg-2 text-pretty sm:text-xl">
           Move the pointer off the edge of your screen and keep working on the next PC or Mac. Your keyboard, mouse, clipboard and files follow it, over your own network, with no lag you can feel.
         </motion.p>
-        <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, delay: 0.25 }} className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
+        <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, delay: 0.25 }} className="mx-auto mt-9 flex w-full max-w-sm flex-col items-stretch justify-center gap-3 sm:max-w-none sm:flex-row sm:items-center">
           <DownloadButton size="lg" />
           <Button variant="ghost" size="lg" href="#how">
             See how it works <Icon icon={ArrowDown01Icon} size={16} />
           </Button>
         </motion.div>
-        <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.5 }} className="mt-4 h-5 text-[13px] text-fg-3">
+        <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.5 }} className="mt-4 min-h-5 text-[13px] text-fg-3">
           {release.version && `Version ${release.version}${size ? ` · ${mb(size)}` : ""} · `}
           <a href="#download" className="underline decoration-fg-4 underline-offset-4 hover:text-fg">
             Other systems and package managers
           </a>
         </motion.p>
-        <motion.ul initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.6 }} className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-fg-2">
+        <motion.ul initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.6 }} className="mx-auto mt-6 flex w-fit flex-col items-start gap-x-6 gap-y-2 text-sm text-fg-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-center">
           {["No account, no cloud", "Encrypted end to end", "Any mix of Windows, Mac and Linux"].map((t) => (
             <li key={t} className="flex items-center gap-1.5">
               <Icon icon={CheckmarkCircle02Icon} size={16} className="text-accent-text" />

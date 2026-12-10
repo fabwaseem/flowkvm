@@ -42,7 +42,7 @@ const ITEMS = [
 
 export function Everything() {
   return (
-    <section className="relative mx-auto max-w-6xl px-5 py-28">
+    <section className="relative mx-auto max-w-6xl px-5 py-20 sm:py-28">
       <SectionHead
         chip="Follows the pointer"
         chipIcon={ArrowLeftRightIcon}
