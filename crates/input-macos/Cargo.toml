@@ -23,4 +23,4 @@ objc2 = "0.6"
 objc2-game-controller = { version = "0.3", default-features = false, features = ["std", "GCController", "GCExtendedGamepad", "GCPhysicalInputProfile", "GCControllerElement", "GCControllerButtonInput", "GCControllerAxisInput", "GCControllerDirectionPad"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray"] }
 # Sound that follows the pointer (Core Audio).
-cpal = "0.15"
+cpal = "0.18"
