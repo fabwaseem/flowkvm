@@ -1,0 +1,314 @@
+name: Release
+
+# Builds FlowKVM for Windows, macOS and Linux into one release of this repository from one
+# commit, then writes latest.json (which installed copies poll for updates) and publishes it.
+# Called by build.yml.
+#
+# Version: the version in tauri.conf.json if it is newer than the latest release (bumped with
+# scripts/release.ps1, notes taken from that CHANGELOG section); otherwise the next patch version
+# after the latest release (notes = commit subjects since then). Put [skip release] in a commit
+# message to push to main without releasing.
+#
+# Order: prepare (version, draft release) → build (3 OSes in parallel, upload to the draft) →
+# finalize (latest.json from the signatures that exist, then publish). Windows is required:
+# without it nothing is published, so a broken Mac or Linux build can never break Windows
+# updates. A missing Mac or Linux build only leaves that OS out of this release.
+#
+# macOS signing and notarization run when these secrets exist (otherwise the Mac build is
+# ad-hoc signed): APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD,
+# APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID.
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: Commit to release
+        required: true
+        type: string
+    outputs:
+      version:
+        description: The version that was released
+        value: ${{ jobs.prepare.outputs.version }}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Version and draft release
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release_id: ${{ steps.draft.outputs.id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+
+      - name: Choose version and notes
+        id: v
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $confPath = "apps/desktop/src-tauri/tauri.conf.json"
+          $fileVersion = (Get-Content $confPath -Raw | ConvertFrom-Json).version
+          $latestTag = gh release list --repo "${{ github.repository }}" --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName'
+          $global:LASTEXITCODE = 0
+          $latest = if ($latestTag) { [version]$latestTag.TrimStart("v") } else { [version]"0.0.0" }
+
+          if ([version]$fileVersion -gt $latest) {
+            $version = $fileVersion
+            # Notes: this version's CHANGELOG section.
+            $log = Get-Content CHANGELOG.md -Raw
+            $m = [regex]::Match($log, "(?s)## \[$([regex]::Escape($version))\][^\n]*\n(.*?)(?=\n## \[|\z)")
+            $notes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "" }
+          } else {
+            $version = "$($latest.Major).$($latest.Minor).$($latest.Build + 1)"
+            $notes = ""
+          }
+          if (-not $notes) {
+            # The previous release records the source commit it was built from.
+            $prevBody = if ($latestTag) { gh release view $latestTag --repo "${{ github.repository }}" --json body --jq .body } else { "" }
+            $global:LASTEXITCODE = 0
+            $m2 = [regex]::Match("$prevBody", "source: ([0-9a-f]{40})")
+            $range = if ($m2.Success) { "$($m2.Groups[1].Value)..HEAD" } else { "HEAD~20..HEAD" }
+            $notes = (git log $range --no-merges --pretty="- %s" | Where-Object { $_ -notmatch "^- Build\(deps\)" }) -join "`n"
+          }
+          gh release view "v$version" --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) { throw "v$version already exists" }
+          $global:LASTEXITCODE = 0
+          Write-Host "Releasing v$version (previous: $latestTag)"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          $body = "$notes`n`n---`n**New to FlowKVM?** Download the installer for your system below (Windows: **FlowKVM_$($version)_x64-setup.exe**, macOS: the **.dmg**, Linux: the **.deb** or **.AppImage**) and install it on one PC, then use **Add a PC** in the app for the others. Installed copies update themselves.`n`n<!-- source: ${{ inputs.sha }} -->"
+          [IO.File]::WriteAllText("release-notes.md", $body)
+
+      - name: Create draft release
+        id: draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = "${{ steps.v.outputs.version }}"
+          $id = gh api -X POST "repos/${{ github.repository }}/releases" `
+            -f tag_name="v$v" -f target_commitish="${{ inputs.sha }}" -f name="FlowKVM v$v" `
+            -F body=@release-notes.md -F draft=true --jq .id
+          if (-not $id) { throw "could not create the draft release" }
+          "id=$id" >> $env:GITHUB_OUTPUT
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            runner: windows-latest
+            args: ""
+          - name: macOS
+            runner: macos-latest
+            args: "--target universal-apple-darwin"
+          - name: Linux
+            runner: ubuntu-22.04
+            args: ""
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: System libraries for Tauri
+        if: matrix.name == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+      - name: Stamp version
+        shell: pwsh
+        run: ./scripts/stamp-version.ps1 -Version "${{ needs.prepare.outputs.version }}"
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Apple signing (only when the secrets exist)
+        if: matrix.name == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+              [ -n "${!v}" ] && echo "$v=${!v}" >> "$GITHUB_ENV"
+            done
+            echo "Signing with Developer ID"
+          else
+            echo "::notice title=macOS not notarized::Add the APPLE_* secrets to sign and notarize the Mac build (docs/DISTRIBUTION.md)."
+          fi
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        with:
+          projectPath: apps/desktop
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          args: ${{ matrix.args }}
+          includeUpdaterJson: false
+
+
+  android:
+    name: Build (Android phone app)
+    needs: prepare
+    runs-on: ubuntu-latest
+    # The desktop release never waits on the phone app.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Android NDK (already on the runner)
+        run: |
+          ndk="${ANDROID_NDK_LATEST_HOME:-}"
+          [ -d "$ndk" ] || ndk="$ANDROID_HOME/ndk/$(ls "$ANDROID_HOME/ndk" | sort -V | tail -1)"
+          echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "Using $ndk"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/mobile/src-tauri
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - name: Build the APK
+        working-directory: apps/mobile
+        run: |
+          npm ci
+          npx tauri android init --ci
+          npx tauri icon app-icon.png
+          node scripts/patch-android.mjs
+          npx tauri android build --apk --ci
+      - name: Sign the APK
+        # ANDROID_KEYSTORE_B64 (base64 of a .jks), ANDROID_KEYSTORE_PASSWORD and
+        # ANDROID_KEY_ALIAS keep the same signature from build to build, so the app updates in
+        # place. Without them a throwaway key is used: fine for testing, but each build then has
+        # to be uninstalled before installing the next.
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          unsigned=$(find apps/mobile/src-tauri/gen/android -name "*-release-unsigned.apk" | head -1)
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > release.jks
+            alias="${KEY_ALIAS:-flowkvm}"
+          else
+            echo "::notice title=Android signing::No ANDROID_KEYSTORE_B64 secret: signed with a throwaway key."
+            KEYSTORE_PASSWORD=throwaway-pass
+            alias=flowkvm
+            keytool -genkeypair -keystore release.jks -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" \
+              -alias "$alias" -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=FlowKVM Remote test" > /dev/null
+          fi
+          "$tools/zipalign" -f -p 4 "$unsigned" aligned.apk
+          "$tools/apksigner" sign --ks release.jks --ks-pass "pass:$KEYSTORE_PASSWORD" --ks-key-alias "$alias" \
+            --out FlowKVM-Remote.apk aligned.apk
+          "$tools/apksigner" verify FlowKVM-Remote.apk
+          rm -f release.jks
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "v${{ needs.prepare.outputs.version }}" FlowKVM-Remote.apk --clobber --repo "${{ github.repository }}"
+
+  finalize:
+    name: Update manifest and publish
+    needs: [prepare, build]
+    if: always() && needs.prepare.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write latest.json and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          ID: ${{ needs.prepare.outputs.release_id }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/releases/$ID" > release.json
+          mkdir -p sigs
+          python3 - <<'PY'
+          import json, os, subprocess, datetime
+          rel = json.load(open("release.json"))
+          repo, version = os.environ["REPO"], os.environ["VERSION"]
+          assets = {a["name"]: a for a in rel["assets"]}
+          def sig(name):
+              a = assets.get(name + ".sig")
+              if not a:
+                  return None
+              out = subprocess.run(
+                  ["gh", "api", "-H", "Accept: application/octet-stream", a["url"]],
+                  check=True, capture_output=True, text=True,
+              ).stdout.strip()
+              return out or None
+          def url(name):
+              return f"https://github.com/{repo}/releases/download/v{version}/{name}"
+          platforms = {}
+          def add(keys, name):
+              s = sig(name)
+              if s:
+                  for k in keys:
+                      platforms[k] = {"signature": s, "url": url(name)}
+          for n in assets:
+              if n.endswith("-setup.exe"):
+                  add(["windows-x86_64", "windows-x86_64-nsis"], n)
+              elif n.endswith(".msi"):
+                  add(["windows-x86_64-msi"], n)
+              elif n.endswith(".app.tar.gz"):
+                  add(["darwin-aarch64", "darwin-x86_64", "darwin-aarch64-app", "darwin-x86_64-app"], n)
+              elif n.endswith(".AppImage"):
+                  add(["linux-x86_64", "linux-x86_64-appimage"], n)
+          if "windows-x86_64" not in platforms:
+              raise SystemExit("The Windows build is missing: not publishing (the draft stays for inspection).")
+          manifest = {
+              "version": version,
+              "notes": rel.get("body", "").split("\n---\n")[0].strip(),
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+              "platforms": platforms,
+          }
+          json.dump(manifest, open("latest.json", "w"), indent=2)
+          print("platforms:", ", ".join(sorted(platforms)))
+          PY
+          old=$(jq -r '.assets[] | select(.name=="latest.json") | .id' release.json)
+          [ -n "$old" ] && gh api -X DELETE "repos/$REPO/releases/assets/$old"
+          gh api -X POST "https://uploads.github.com/repos/$REPO/releases/$ID/assets?name=latest.json" \
+            -H "Content-Type: application/json" --input latest.json > /dev/null
+          gh api -X PATCH "repos/$REPO/releases/$ID" -F draft=false -f make_latest=true > /dev/null
+          echo "Published v$VERSION"

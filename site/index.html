@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlowKVM: one keyboard and mouse for all your PCs</title>
+<meta name="description" content="FlowKVM is a free software KVM for Windows, macOS and Linux. Share one keyboard and mouse between computers on your network with near-zero latency, and copy text, pictures and files between them.">
+<meta name="author" content="fabwaseem (Anjum Labs)">
+<meta property="og:title" content="FlowKVM: one keyboard and mouse for all your PCs">
+<meta property="og:description" content="Free software KVM for Windows, macOS and Linux. Move the pointer off the screen edge and keep working on the next PC.">
+<meta property="og:image" content="icon-128.png">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<style>
+  :root {
+    color-scheme: dark light;
+    --bg: #111111; --bg2: #181818; --card: #1d1d1d; --stroke: rgba(255,255,255,.08);
+    --fg: #f4f4ef; --fg2: rgba(244,244,239,.72); --fg3: rgba(244,244,239,.5);
+    --accent: #cfff1a; --on-accent: #151b00; --accent-text: #d6ff4d; --soft: rgba(207,255,26,.1);
+    --radius: 14px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f6f2; --bg2: #ffffff; --card: #ffffff; --stroke: rgba(0,0,0,.08);
+      --fg: #161616; --fg2: rgba(0,0,0,.66); --fg3: rgba(0,0,0,.48);
+      --accent: #c4f20a; --on-accent: #182000; --accent-text: #4a6800; --soft: rgba(126,170,0,.12); }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; }
+  a { color: inherit; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  header { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(14px);
+    background: color-mix(in srgb, var(--bg) 80%, transparent); border-bottom: 1px solid var(--stroke); }
+  header .wrap { display: flex; align-items: center; gap: 28px; height: 64px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; text-decoration: none; }
+  .logo img { width: 30px; height: 30px; border-radius: 7px; }
+  nav { display: flex; gap: 22px; margin-left: auto; font-size: 15px; }
+  nav a { text-decoration: none; color: var(--fg2); }
+  nav a:hover { color: var(--fg); }
+  .btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; border-radius: 10px;
+    font-weight: 600; text-decoration: none; border: 1px solid var(--stroke); background: var(--card); cursor: pointer;
+    font-size: 15px; color: var(--fg); }
+  .btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent;
+    box-shadow: 0 8px 30px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .btn.primary:hover { filter: brightness(.95); }
+  .btn svg { width: 18px; height: 18px; }
+  .hero { padding: 96px 0 72px; text-align: center;
+    background: radial-gradient(ellipse at 50% 0%, var(--soft), transparent 60%); }
+  .pill { display: inline-flex; gap: 8px; align-items: center; padding: 6px 14px; border-radius: 99px;
+    background: var(--soft); color: var(--accent-text); font-size: 14px; font-weight: 600; margin-bottom: 24px; }
+  h1 { font: 700 clamp(38px, 6vw, 64px)/1.08 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    letter-spacing: -0.02em; margin: 0 auto 20px; max-width: 820px; }
+  .lead { font-size: 20px; color: var(--fg2); max-width: 680px; margin: 0 auto 36px; }
+  .ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .meta { margin-top: 14px; font-size: 14px; color: var(--fg3); }
+  .cmd { display: inline-flex; align-items: center; gap: 12px; margin-top: 26px; padding: 10px 12px 10px 18px;
+    border-radius: 10px; background: var(--card); border: 1px solid var(--stroke);
+    font: 15px "Cascadia Mono", Consolas, ui-monospace, monospace; }
+  .cmd button { border: 0; background: var(--soft); color: var(--accent-text); border-radius: 7px; padding: 6px 10px;
+    font: 600 13px system-ui, sans-serif; cursor: pointer; }
+  .stage { margin: 64px auto 0; max-width: 820px; display: flex; align-items: flex-end; justify-content: center; gap: 28px; }
+  .screen { width: 260px; }
+  .screen .panel { aspect-ratio: 16/10; border-radius: 10px; border: 6px solid #2a2a2a; background: #202020; position: relative; overflow: hidden; }
+  .screen.active .panel { background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 60%, #000)); }
+  .screen .stand { width: 70px; height: 22px; margin: 0 auto; background: #2a2a2a; clip-path: polygon(20% 0, 80% 0, 100% 100%, 0 100%); }
+  .screen .base { width: 120px; height: 8px; margin: 0 auto; background: #2a2a2a; border-radius: 4px; }
+  .screen.laptop .panel { aspect-ratio: 16/10.4; }
+  .screen.laptop .deck { height: 12px; margin: 0 -18px; background: #2a2a2a; border-radius: 0 0 10px 10px; }
+  .screen .label { margin-top: 12px; font-weight: 600; text-align: center; }
+  .screen .sub { font-size: 13px; color: var(--fg3); text-align: center; }
+  .cursor { position: absolute; width: 22px; height: 22px; left: 50%; top: 40%;
+    animation: travel 4.5s cubic-bezier(.6,0,.4,1) infinite; }
+  @keyframes travel { 0%,15% { left: 30%; opacity: 1 } 45% { left: 105%; opacity: 1 } 46%,100% { left: 105%; opacity: 0 } }
+  .cursor2 { animation: travel2 4.5s cubic-bezier(.6,0,.4,1) infinite; }
+  @keyframes travel2 { 0%,45% { left: -10%; opacity: 0 } 46% { left: -10%; opacity: 1 } 80%,100% { left: 55%; opacity: 1 } }
+  .link { flex: 0 0 110px; margin-bottom: 70px; height: 3px; border-radius: 3px;
+    background: repeating-linear-gradient(90deg, var(--accent) 0 12px, transparent 12px 22px); background-size: 22px 3px;
+    animation: dash .6s linear infinite; }
+  @keyframes dash { to { background-position: 22px 0 } }
+  section { padding: 84px 0; }
+  section.alt { background: var(--bg2); border-top: 1px solid var(--stroke); border-bottom: 1px solid var(--stroke); }
+  h2 { font: 700 clamp(28px, 4vw, 40px)/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    letter-spacing: -0.015em; margin: 0 0 14px; text-align: center; }
+  .sublead { text-align: center; color: var(--fg2); max-width: 640px; margin: 0 auto 48px; font-size: 18px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--stroke); border-radius: var(--radius); padding: 26px; }
+  .card h3 { margin: 14px 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--fg2); font-size: 15px; }
+  .icon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center;
+    background: var(--soft); color: var(--accent-text); }
+  .icon svg { width: 20px; height: 20px; }
+  .steps { counter-reset: s; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .step::before { counter-increment: s; content: counter(s); display: grid; place-items: center; width: 36px; height: 36px;
+    border-radius: 50%; background: var(--accent); color: var(--on-accent); font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--stroke); border-radius: var(--radius); overflow: hidden; }
+  td, th { padding: 16px 18px; border-bottom: 1px solid var(--stroke); text-align: left; vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  th { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--fg3); }
+  code { font: 14px "Cascadia Mono", Consolas, ui-monospace, monospace; background: var(--soft); color: var(--accent-text);
+    padding: 3px 8px; border-radius: 6px; white-space: nowrap; }
+  .card code { white-space: normal; overflow-wrap: anywhere; }
+  details { background: var(--card); border: 1px solid var(--stroke); border-radius: 12px; padding: 18px 22px; margin-bottom: 10px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { color: var(--fg2); margin: 12px 0 0; }
+  footer { padding: 40px 0; color: var(--fg3); font-size: 14px; }
+  footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; align-items: center; }
+  footer a { color: var(--fg2); }
+  @media (max-width: 720px) { nav { display: none } .stage { transform: scale(.8); } .link { flex-basis: 50px } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <a class="logo" href="#"><img src="icon.svg" alt="">FlowKVM</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#install">Install</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/fabwaseem/flowkvm">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="hero">
+    <div class="wrap">
+      <div class="pill">Free · Windows, macOS and Linux</div>
+      <h1>One keyboard and mouse for all your PCs</h1>
+      <p class="lead">Move the pointer off the edge of your screen and keep working on the next PC. Copy on one, paste on the other. No setup, no lag.</p>
+      <div class="ctas">
+        <a class="btn primary" id="download" href="https://github.com/fabwaseem/flowkvm/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19h14"/></svg>
+          <span id="download-label">Download for Windows</span>
+        </a>
+        <a class="btn" href="https://github.com/fabwaseem/flowkvm/releases">All releases</a>
+      </div>
+      <div class="meta" id="download-meta">Latest version · about 4 MB</div>
+      <div class="meta" id="other-os">Also for <a href="https://github.com/fabwaseem/flowkvm/releases/latest">Windows, macOS and Linux</a></div>
+      <div class="cmd"><span>winget install AnjumLabs.FlowKVM</span><button data-copy="winget install AnjumLabs.FlowKVM">Copy</button></div>
+
+      <div class="stage" aria-hidden="true">
+        <div class="screen active">
+          <div class="panel"><svg class="cursor" viewBox="0 0 24 24"><path d="M3 2l7 19 2.8-8.2L21 10z" fill="#151b00" stroke="#cfff1a" stroke-width="1"/></svg></div>
+          <div class="stand"></div><div class="base"></div>
+          <div class="label">Desktop</div><div class="sub">Your keyboard and mouse</div>
+        </div>
+        <div class="link"></div>
+        <div class="screen laptop">
+          <div class="panel"><svg class="cursor cursor2" viewBox="0 0 24 24"><path d="M3 2l7 19 2.8-8.2L21 10z" fill="#ffffff" stroke="#111" stroke-width="1"/></svg></div>
+          <div class="deck"></div>
+          <div class="label">Laptop</div><div class="sub">Controlled over your network</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <section id="features" class="alt">
+    <div class="wrap">
+      <h2>Feels like one computer</h2>
+      <p class="sublead">FlowKVM sends only keyboard and mouse input over your local network, so it is instant, private and light.</p>
+      <div class="grid">
+        <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg></div>
+          <h3>Near-zero latency</h3><p>A Rust engine with sub-millisecond overhead in the input path. Games and drawing feel local, even on Wi-Fi.</p></div>
+        <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16V5a1 1 0 0 1 1-1h11"/></svg></div>
+          <h3>Shared clipboard</h3><p>Copy text, screenshots, pictures and whole folders on one PC, paste on the other. Files stream in the background.</p></div>
+        <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></div>
+          <h3>One-click connect</h3><p>PCs on your network find each other automatically. Click Connect, accept on the other PC, done.</p></div>
+        <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+          <h3>Private and secure</h3><p>TLS 1.3 with certificate pinning between paired PCs only. Nothing goes to the cloud; no account needed.</p></div>
+        <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="9" height="7" rx="1"/><rect x="13" y="4" width="9" height="7" rx="1"/><rect x="7" y="14" width="10" height="7" rx="1"/></svg></div>
+          <h3>Any screen layout</h3><p>Multiple monitors, mixed resolutions and scaling. Drag your PCs into place to match your desk.</p></div>
+        <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+          <h3>Never a stuck key</h3><p>Every disconnect releases held keys and buttons on the other PC, and an emergency shortcut always brings control back.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <h2>Up and running in a minute</h2>
+      <p class="sublead">Install on one PC. FlowKVM can hand the installer to your other PC itself.</p>
+      <div class="steps">
+        <div class="card step"><h3>Install on your main PC</h3><p>Download FlowKVM, or run <code>winget install AnjumLabs.FlowKVM</code>.</p></div>
+        <div class="card step"><h3>Add your other PC</h3><p>Click <b>Add a PC</b> and open the link it shows in a browser on the other PC. The download comes straight from your main PC.</p></div>
+        <div class="card step"><h3>Connect</h3><p>Click <b>Connect</b>, accept on the other PC, then drag it next to the screen edge you want. Updates install themselves.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="install" class="alt">
+    <div class="wrap">
+      <h2>Install your way</h2>
+      <p class="sublead">Every channel installs the same release, built by GitHub Actions from the public source.</p>
+      <table>
+        <tr><th>Method</th><th>Command or link</th></tr>
+        <tr><td>Installer</td><td><a href="https://github.com/fabwaseem/flowkvm/releases/latest">Latest release on GitHub</a></td></tr>
+        <tr><td>winget</td><td><code>winget install AnjumLabs.FlowKVM</code></td></tr>
+        <tr><td>Scoop</td><td><code>scoop bucket add flowkvm https://github.com/fabwaseem/flowkvm</code> then <code>scoop install flowkvm</code></td></tr>
+        <tr><td>Chocolatey</td><td><code>choco install flowkvm</code></td></tr>
+      </table>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap" style="max-width: 820px">
+      <h2>Questions</h2>
+      <p class="sublead"></p>
+      <details><summary>Is FlowKVM free?</summary><p>Yes. No account, ads or tracking.</p></details>
+      <details><summary>Does it work over Wi-Fi?</summary><p>Yes. FlowKVM sends only input events (a few bytes each) and can keep Wi-Fi in a low-latency mode while connected. A wired connection on at least one PC is best.</p></details>
+      <details><summary>Windows says "Windows protected your PC". Is it safe?</summary><p>That warning appears for new apps that are not code-signed yet. Every release is built by GitHub Actions and signed for updates. Click <b>More info</b> then <b>Run anyway</b>; installed copies then update themselves with signature checks.</p></details>
+      <details><summary>Does anything leave my network?</summary><p>No. PCs talk to each other directly over your local network. The only internet access is the optional update check against GitHub Releases.</p></details>
+      <details><summary>Mac or Linux?</summary><p>Both, since version 0.4 (beta), in any mix with Windows. On a Mac, open the <b>.dmg</b> and allow <b>Accessibility</b> and <b>Input Monitoring</b> when FlowKVM asks. On Linux, install the <b>.deb</b> (or run the AppImage) and log out and back in once. Under Wayland a Linux PC can be controlled but can't yet control others; X11 does both.</p></details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© 2026 <a href="https://fabwaseem.com">Anjum Labs</a> · made by <a href="https://fabwaseem.com">fabwaseem</a> · MIT license</span>
+    <a href="https://github.com/fabwaseem/flowkvm">GitHub</a>
+    <a href="https://github.com/fabwaseem/flowkvm/releases">Releases</a>
+    <a href="https://github.com/fabwaseem/flowkvm/blob/main/ROADMAP.md">Roadmap</a>
+    <a href="https://github.com/fabwaseem/flowkvm/issues">Report an issue</a>
+  </div>
+</footer>
+
+<script>
+  // Point the download button at the newest build for the visitor's system, and list the others.
+  const ua = navigator.userAgent;
+  const os = /Mac OS X|Macintosh/.test(ua) ? "mac" : /Linux|X11/.test(ua) && !/Android/.test(ua) ? "linux" : "windows";
+  const kinds = {
+    windows: { label: "Windows", re: /_x64-setup\.exe$/, req: "Windows 10 and 11" },
+    mac: { label: "macOS", re: /\.dmg$/, req: "macOS 11 or later, Apple silicon and Intel" },
+    linux: { label: "Linux", re: /\.deb$/, req: ".deb for Ubuntu and Debian" },
+  };
+  if (os !== "windows") document.getElementById("download-label").textContent = `Download for ${kinds[os].label}`;
+  fetch("https://api.github.com/repos/fabwaseem/flowkvm/releases/latest")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((rel) => {
+      if (!rel) return;
+      const assets = rel.assets || [];
+      const find = (re) => assets.find((a) => re.test(a.name));
+      const version = rel.tag_name.replace(/^v/, "");
+      const asset = find(kinds[os].re);
+      if (asset) {
+        document.getElementById("download").href = asset.browser_download_url;
+        document.getElementById("download-meta").textContent =
+          `Version ${version} · ${(asset.size / 1048576).toFixed(1)} MB · ${kinds[os].req}`;
+      }
+      const links = [
+        ["Windows", find(kinds.windows.re)],
+        ["macOS", find(kinds.mac.re)],
+        ["Linux .deb", find(kinds.linux.re)],
+        ["AppImage", find(/\.AppImage$/)],
+      ].filter(([, a]) => a);
+      if (links.length > 1) {
+        const el = document.getElementById("other-os");
+        el.textContent = "Also for ";
+        links.forEach(([name, a], i) => {
+          if (i) el.append(" · ");
+          const l = document.createElement("a");
+          l.href = a.browser_download_url;
+          l.textContent = name;
+          el.append(l);
+        });
+      }
+    })
+    .catch(() => {});
+  document.querySelectorAll("[data-copy]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy);
+        b.textContent = "Copied";
+        setTimeout(() => (b.textContent = "Copy"), 1600);
+      } catch {}
+    }),
+  );
+</script>
+</body>
+</html>
