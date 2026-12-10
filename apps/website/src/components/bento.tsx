@@ -30,14 +30,14 @@ function Card({ children, className = "", delay = 0 }: { children: React.ReactNo
 
 function CardText({ icon, title, body }: { icon: typeof FlashIcon; title: string; body: string }) {
   return (
-    <div className="flex gap-3 p-6 pt-0">
-      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-text">
-        <Icon icon={icon} size={18} />
-      </span>
-      <div>
+    <div className="p-6 pt-1">
+      <div className="flex items-center gap-2.5">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-text">
+          <Icon icon={icon} size={17} />
+        </span>
         <h3 className="text-[17px] font-semibold tracking-tight">{title}</h3>
-        <p className="mt-1 text-[15px] leading-relaxed text-fg-2">{body}</p>
       </div>
+      <p className="mt-2.5 text-[15px] leading-relaxed text-fg-2">{body}</p>
     </div>
   );
 }
@@ -121,7 +121,7 @@ function ClipboardDemo() {
   }, [k, inView, kinds.length]);
   const it = kinds[k];
   return (
-    <div ref={ref} className="m-3 grid h-64 grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-[18px] border border-stroke bg-bg-2 p-4">
+    <div ref={ref} className="m-3 grid grid-cols-1 items-center gap-3 rounded-[18px] border border-stroke bg-bg-2 p-4 sm:h-64 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
       <div className="rounded-xl border border-stroke bg-card-2 p-3">
         <div className="flex items-center gap-1.5 text-[11px] text-fg-3">
           <Icon icon={WindowsNewIcon} size={12} /> Studio PC
@@ -136,7 +136,10 @@ function ClipboardDemo() {
           <span className="kbd !h-6 !min-w-0 !px-1.5 !text-[10px]">Ctrl</span>+<span className="kbd !h-6 !min-w-0 !px-1.5 !text-[10px]">C</span>
         </div>
       </div>
-      <div className="relative h-px w-10 bg-stroke-2 sm:w-16">
+      <div className="relative mx-auto h-8 w-px bg-stroke-2 sm:hidden">
+        <motion.span key={k} className="absolute -left-1 size-2 rounded-full bg-accent shadow-[0_0_12px_var(--accent)]" initial={{ top: 0 }} animate={{ top: "100%" }} transition={{ duration: 0.8, repeat: Infinity, ease: "easeInOut" }} />
+      </div>
+      <div className="relative hidden h-px w-10 bg-stroke-2 sm:block md:w-16">
         <motion.span key={k} className="absolute -top-1 size-2 rounded-full bg-accent shadow-[0_0_12px_var(--accent)]" initial={{ left: 0 }} animate={{ left: "100%" }} transition={{ duration: 0.8, repeat: Infinity, ease: "easeInOut" }} />
       </div>
       <div className="rounded-xl border border-stroke bg-card-2 p-3">
@@ -144,7 +147,7 @@ function ClipboardDemo() {
           <Icon icon={AppleIcon} size={12} /> MacBook
         </div>
         <div className="mt-3 rounded-lg bg-surface-2 p-2">
-          <div className="flex items-center justify-between text-[12px]">
+          <div className="flex items-center justify-between gap-2 whitespace-nowrap text-[12px]">
             <span className="font-medium">{pct >= 100 ? "Pasted" : "Pasting…"}</span>
             <span className="tabular-nums text-fg-3">{it.detail}</span>
           </div>

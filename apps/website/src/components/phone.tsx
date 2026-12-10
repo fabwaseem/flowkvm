@@ -161,14 +161,14 @@ export function Phone() {
             />
             <div className="mt-10 grid gap-x-6 gap-y-5 sm:grid-cols-2">
               {PERKS.map((p, i) => (
-                <Reveal key={p.title} delay={i * 0.05} className="flex gap-3">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-text">
-                    <Icon icon={p.icon} size={17} />
-                  </span>
-                  <div>
+                <Reveal key={p.title} delay={i * 0.05}>
+                  <div className="flex items-center gap-2.5">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-text">
+                      <Icon icon={p.icon} size={16} />
+                    </span>
                     <div className="font-semibold">{p.title}</div>
-                    <div className="mt-0.5 text-[14px] leading-relaxed text-fg-2">{p.body}</div>
                   </div>
+                  <div className="mt-2 text-[14px] leading-relaxed text-fg-2">{p.body}</div>
                 </Reveal>
               ))}
             </div>

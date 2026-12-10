@@ -77,14 +77,14 @@ export function Security() {
         </Reveal>
         <div className="grid gap-3">
           {POINTS.map((p, i) => (
-            <Reveal key={p.title} delay={i * 0.06} className="card flex gap-4 p-5">
-              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-text">
-                <Icon icon={p.icon} size={19} />
-              </span>
-              <div>
+            <Reveal key={p.title} delay={i * 0.06} className="card p-5">
+              <div className="flex items-center gap-2.5">
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-text">
+                  <Icon icon={p.icon} size={17} />
+                </span>
                 <h3 className="font-semibold tracking-tight">{p.title}</h3>
-                <p className="mt-1 text-[14px] leading-relaxed text-fg-2">{p.body}</p>
               </div>
+              <p className="mt-2.5 text-[14px] leading-relaxed text-fg-2">{p.body}</p>
             </Reveal>
           ))}
         </div>

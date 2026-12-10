@@ -17,7 +17,7 @@ function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
     <div className="flex items-center gap-2 rounded-xl border border-stroke bg-bg-2 py-1.5 pl-3.5 pr-1.5">
-      <code className="min-w-0 flex-1 break-all font-mono text-[12px] text-fg-2 sm:whitespace-nowrap sm:break-normal sm:overflow-x-auto sm:text-[13px]">
+      <code className="min-w-0 flex-1 break-words font-mono text-[12px] leading-relaxed text-fg-2 [overflow-wrap:anywhere] sm:text-[13px]">
         <span className="select-none text-fg-4">&gt; </span>
         {text}
       </code>
