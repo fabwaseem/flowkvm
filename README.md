@@ -12,7 +12,8 @@
 
 <p align="center">
   <a href="https://github.com/fabwaseem/flowkvm/releases/latest"><img src="https://img.shields.io/github/v/release/fabwaseem/flowkvm?label=download&color=cfff1a" alt="Latest release"></a>
-  <a href="https://github.com/fabwaseem/flowkvm/actions/workflows/build.yml"><img src="https://github.com/fabwaseem/flowkvm/actions/workflows/build.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/fabwaseem/flowkvm/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/fabwaseem/flowkvm/build.yml?branch=main&label=CI" alt="CI"></a>
+  <a href="https://discord.gg/hg7FWrExKN"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-cfff1a.svg" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/macOS-11%2B-555555" alt="macOS 11 or later">
@@ -24,7 +25,8 @@
   <a href="https://github.com/fabwaseem/flowkvm/releases/latest">Download</a> ·
   <a href="#install">Install</a> ·
   <a href="#getting-started">Getting started</a> ·
-  <a href="ROADMAP.md">Roadmap</a>
+  <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="https://discord.gg/hg7FWrExKN">Discord</a>
 </p>
 
 <p align="center">
