@@ -15,7 +15,7 @@ thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
-x11rb = { version = "0.13", features = ["randr", "xtest", "xkb", "xinput", "xfixes"] }
+x11rb = { version = "0.14", features = ["randr", "xtest", "xkb", "xinput", "xfixes"] }
 # Wayland: InputCapture portal (controlling other PCs) and libei for the captured events.
 ashpd = { version = "0.14", default-features = false, features = ["input_capture", "tokio"] }
 reis = { version = "0.7", features = ["tokio"] }
