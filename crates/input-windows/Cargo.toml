@@ -15,7 +15,7 @@ png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 # The #[implement] macro (COM objects for the clipboard) refers to windows-core by name.
-windows-core = "0.58"
+windows-core = "0.62"
 windows = { workspace = true, features = [
     "implement",
     "Win32_Foundation",
@@ -57,5 +57,5 @@ windows = { workspace = true, features = [
 # Virtual Xbox controllers (needs the ViGEmBus driver; game controller sharing).
 vigem-client = "0.1"
 # Sound that follows the pointer (WASAPI loopback capture and playback).
-cpal = "0.15"
+cpal = "0.18"
 
